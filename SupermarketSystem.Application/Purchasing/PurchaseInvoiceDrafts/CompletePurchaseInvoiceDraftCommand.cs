@@ -20,16 +20,27 @@ public sealed class CompletePurchaseInvoiceDraftHandler
     private readonly IApplicationDbContext _context;
     private readonly CompletePurchaseInvoiceHandler _completeInvoiceHandler;
     private readonly ICurrentUserContext _currentUser;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     public CompletePurchaseInvoiceDraftHandler(
-        IApplicationDbContext context, CompletePurchaseInvoiceHandler completeInvoiceHandler, ICurrentUserContext currentUser)
+        IApplicationDbContext context, CompletePurchaseInvoiceHandler completeInvoiceHandler, ICurrentUserContext currentUser,
+        ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _completeInvoiceHandler = completeInvoiceHandler;
         _currentUser = currentUser;
     }
 
-    public async Task<Result<CompletePurchaseInvoiceResponse>> HandleAsync(
+    /// <summary>
+    /// الفاتورة والمخزون والدفعة وحالة المسودة بمعاملة وحدة: أي فشل بيرجّع الكل، فإعادة المحاولة ما بتكرر فاتورة.
+    /// اعتمادين متزامنين لنفس المسودة: التاني بيفشل بـRowVersion المسودة وبتنلغى فاتورته معه.
+    /// </summary>
+    public Task<Result<CompletePurchaseInvoiceResponse>> HandleAsync(
+        CompletePurchaseInvoiceDraftCommand command, CancellationToken cancellationToken) =>
+        _transactionalExecutor.ExecuteAsync(ct => CompleteAsync(command, ct), cancellationToken);
+
+    private async Task<Result<CompletePurchaseInvoiceResponse>> CompleteAsync(
         CompletePurchaseInvoiceDraftCommand command, CancellationToken cancellationToken)
     {
         var draft = await _context.PurchaseInvoiceDrafts
@@ -114,16 +125,17 @@ public sealed class CompletePurchaseInvoiceDraftHandler
 
             try
             {
-                invoice.AddPayment(
+                var payment = invoice.AddPayment(
                     paidNowMethodId, paidNowAmount, actorUserId, invoice.BranchId,
                     externalReference: "AI-Draft-PaidNow", clientRequestId: Guid.NewGuid());
+                // صريح: دفعة على فاتورة محفوظة أصلًا بيعتبرها EF تعديل (409) لو ما انضافت هيك - راجع RecordPurchaseInvoicePayment.
+                _context.PurchaseInvoicePayments.Add(payment);
             }
             catch (Domain.Common.DomainException)
             {
                 // المبلغ المدفوع مسبقًا أكبر من إجمالي الفاتورة الفعلي (بعد
                 // ما راجع المستخدم الكميات/الأسعار) - حالة نادرة بس ممكنة.
-                // الفاتورة والمخزون خلص انسجّلوا بنجاح فعلًا (SaveChangesAsync
-                // بـ_completeInvoiceHandler خلص) - ما بنوقف الاعتماد لأجل
+                // ما بنوقف الاعتماد (الفاتورة والمخزون) لأجل
                 // هالتفصيل، بنسيبها بلا دفعة تلقائية والمستخدم يسجّلها يدويًا
                 // من شاشة دفعات المورد العادية (المبلغ نفسه مسجَّل أصلًا
                 // بحركة الدرج لحظة الرفع، فمافي كاش ضايع أو مخفي).

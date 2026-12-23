@@ -77,9 +77,11 @@ public class ReturnInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
         TotalRefundedAmount = 0;
     }
 
-    public ReturnInvoiceItem AddItem(Guid saleInvoiceItemId, Guid productId, Guid productUnitId, decimal quantity, decimal unitPriceSnapshot)
+    /// <summary>lineTotal = القيمة المرجَّعة فعليًا لو بتختلف عن الكمية × السعر (خصومات)؛ وقتها سعر الوحدة المخزَّن مشتق منها.</summary>
+    public ReturnInvoiceItem AddItem(
+        Guid saleInvoiceItemId, Guid productId, Guid productUnitId, decimal quantity, decimal unitPriceSnapshot, decimal? lineTotal = null)
     {
-        var item = new ReturnInvoiceItem(Id, saleInvoiceItemId, productId, productUnitId, quantity, unitPriceSnapshot);
+        var item = new ReturnInvoiceItem(Id, saleInvoiceItemId, productId, productUnitId, quantity, unitPriceSnapshot, lineTotal);
         _items.Add(item);
         TotalAmount += item.LineTotal;
         return item;
@@ -137,7 +139,7 @@ public class ReturnInvoiceItem : Entity
 
     private ReturnInvoiceItem() { } // EF Core
 
-    internal ReturnInvoiceItem(Guid returnInvoiceId, Guid saleInvoiceItemId, Guid productId, Guid productUnitId, decimal quantity, decimal unitPriceSnapshot)
+    internal ReturnInvoiceItem(Guid returnInvoiceId, Guid saleInvoiceItemId, Guid productId, Guid productUnitId, decimal quantity, decimal unitPriceSnapshot, decimal? lineTotal)
     {
         if (quantity <= 0)
         {
@@ -149,7 +151,7 @@ public class ReturnInvoiceItem : Entity
         ProductId = productId;
         ProductUnitId = productUnitId;
         Quantity = quantity;
-        UnitPriceSnapshot = unitPriceSnapshot;
-        LineTotal = quantity * unitPriceSnapshot;
+        UnitPriceSnapshot = lineTotal is { } total ? Math.Round(total / quantity, 4, MidpointRounding.AwayFromZero) : unitPriceSnapshot;
+        LineTotal = lineTotal ?? quantity * unitPriceSnapshot;
     }
 }

@@ -144,7 +144,7 @@ public sealed record PreparedOrdersResult(bool Success, List<PreparedOrderDto> O
 /// <summary>مطابق حرفيًا لـSaleInvoiceItemDetailDto (GetSaleInvoiceByIdQuery) - Quantity - QuantityReturned هي الكمية القابلة للإرجاع.</summary>
 public sealed record SaleInvoiceItemDetailDto(
     Guid SaleInvoiceItemId, Guid ProductId, string ProductName,
-    decimal Quantity, decimal QuantityReturned, decimal UnitPriceSnapshot, decimal LineTotal);
+    decimal Quantity, decimal QuantityReturned, decimal UnitPriceSnapshot, decimal LineTotal, decimal NetLineTotal);
 
 /// <summary>مطابق حرفيًا لـSaleInvoiceDetailDto.</summary>
 public sealed record SaleInvoiceDetailDto(

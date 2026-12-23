@@ -111,7 +111,7 @@ public static class ProcessReturnValidator
 ///    بالذاكرة (SaleInvoiceItem.RecordReturn) موجود كطبقة ثانية، لكنه
 ///    ليس الحارس الفعلي هون.
 ///
-/// 2) السعر يُؤخذ من *لقطة البيع الأصلية* (UnitPriceSnapshot)، لا من
+/// 2) القيمة تُؤخذ من *لقطة البيع الأصلية* (صافي السطر بعد الخصومات)، لا من
 ///    سعر المنتج الحالي. لو تغيّر سعر المنتج بعد البيعة، الزبون يسترجع
 ///    بالضبط ما دفعه، لا أكثر ولا أقل — وهذا هو المقصود بـ"الفاتورة
 ///    المكتملة حقيقة تاريخية".
@@ -217,8 +217,13 @@ public sealed class ProcessReturnHandler
             }
         }
 
-        // === 3. الحساب من لقطة البيع الأصلية، لا من الأسعار الحالية ===
-        var returnTotal = command.Items.Sum(i => i.Quantity * saleItemsById[i.SaleInvoiceItemId].UnitPriceSnapshot);
+        // === 3. الحساب من لقطة البيع الأصلية بعد كل الخصومات، لا من الأسعار الحالية ولا من سعر ما قبل الخصم ===
+        var netTotals = originalInvoice.NetLineTotals();
+        var returnValues = command.Items
+            .GroupBy(i => i.SaleInvoiceItemId)
+            .ToDictionary(g => g.Key, g => SaleInvoice.ReturnValue(
+                netTotals[g.Key], saleItemsById[g.Key].Quantity, saleItemsById[g.Key].QuantityReturned, g.Sum(x => x.Quantity)));
+        var returnTotal = returnValues.Values.Sum();
         var refundsTotal = command.Refunds.Sum(r => r.Amount);
 
         if (refundsTotal > returnTotal)
@@ -377,7 +382,7 @@ public sealed class ProcessReturnHandler
 
                 returnInvoice.AddItem(
                     saleItem.Id, saleItem.ProductId, saleItem.ProductUnitId,
-                    requested.Quantity, saleItem.UnitPriceSnapshot);
+                    requested.Quantity, saleItem.UnitPriceSnapshot, returnValues[saleItem.Id]);
 
                 var quantityBase = requested.Quantity * unitFactors[saleItem.ProductUnitId];
                 var batchId = batchBySaleItem.GetValueOrDefault(saleItem.Id);

@@ -190,6 +190,13 @@ public sealed class CompleteCashClosingHandler
             return Result.Failure<CompleteCashClosingResponse>(validationError);
         }
 
+        // الكتابة على فرع غير فرع المستخدم ممنوعة: قراءة الحركات مفلترة بفرعه، فكان التقفيل يطلع "متوقع صفر" ويخفي العجز.
+        if (!_currentUser.IsCrossBranchAccessAllowed && _currentUser.BranchId != command.BranchId)
+        {
+            return Result.Failure<CompleteCashClosingResponse>(
+                Error.Forbidden("CashClosing.BranchNotAllowed", "ما بتقدر تقفّل صندوق فرع غير فرعك."));
+        }
+
         var branchExists = await _context.Branches.AsNoTracking()
             .AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)

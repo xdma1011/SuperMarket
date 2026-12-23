@@ -14,7 +14,9 @@ public sealed record SaleInvoiceItemDetailDto(
     decimal Quantity,
     decimal QuantityReturned,
     decimal UnitPriceSnapshot,
-    decimal LineTotal);
+    decimal LineTotal,
+    // صافي السطر بعد خصم السطر والعرض وحصته من خصم الفاتورة - أساس حساب مبلغ الإرجاع بالشاشات.
+    decimal NetLineTotal);
 
 public sealed record SaleInvoiceDetailDto(
     Guid Id,
@@ -57,10 +59,11 @@ public sealed class GetSaleInvoiceByIdHandler
             .Where(p => productIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
 
+        var netTotals = invoice.NetLineTotals();
         var items = invoice.Items
             .Select(i => new SaleInvoiceItemDetailDto(
                 i.Id, i.ProductId, productNames.GetValueOrDefault(i.ProductId, "(غير معروف)"),
-                i.Quantity, i.QuantityReturned, i.UnitPriceSnapshot, i.LineTotal))
+                i.Quantity, i.QuantityReturned, i.UnitPriceSnapshot, i.LineTotal, netTotals[i.Id]))
             .ToList();
 
         var dto = new SaleInvoiceDetailDto(

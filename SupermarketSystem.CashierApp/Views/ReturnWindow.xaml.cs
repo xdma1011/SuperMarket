@@ -195,7 +195,7 @@ public partial class ReturnWindow : Window
             AddCell(row, item.Quantity.ToString("0.###", CultureInfo.InvariantCulture), 1, bold: false, center: true);
             AddCell(row, item.QuantityReturned.ToString("0.###", CultureInfo.InvariantCulture), 2, bold: false, center: true);
             AddCell(row, returnable.ToString("0.###", CultureInfo.InvariantCulture), 3, bold: true, center: true);
-            AddCell(row, item.UnitPriceSnapshot.ToString("0.000", CultureInfo.InvariantCulture), 4, bold: false, center: true);
+            AddCell(row, (item.NetLineTotal / item.Quantity).ToString("0.000", CultureInfo.InvariantCulture), 4, bold: false, center: true);
 
             var qtyBox = new TextBox
             {
@@ -216,7 +216,7 @@ public partial class ReturnWindow : Window
                 SaleInvoiceItemId = item.SaleInvoiceItemId,
                 Quantity = item.Quantity,
                 QuantityReturned = item.QuantityReturned,
-                UnitPriceSnapshot = item.UnitPriceSnapshot,
+                NetLineTotal = item.NetLineTotal,
                 QuantityBox = qtyBox
             });
         }
@@ -270,7 +270,7 @@ public partial class ReturnWindow : Window
         {
             if (decimal.TryParse(row.QuantityBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var qty) && qty > 0)
             {
-                total += qty * row.UnitPriceSnapshot;
+                total += row.RefundFor(qty);
             }
         }
 
@@ -328,7 +328,7 @@ public partial class ReturnWindow : Window
             }
 
             items.Add(new ProcessReturnItemRequestDto(row.SaleInvoiceItemId, qty));
-            total += qty * row.UnitPriceSnapshot;
+            total += row.RefundFor(qty);
         }
 
         if (items.Count == 0)
@@ -437,8 +437,17 @@ public partial class ReturnWindow : Window
         public Guid SaleInvoiceItemId { get; init; }
         public decimal Quantity { get; init; }
         public decimal QuantityReturned { get; init; }
-        public decimal UnitPriceSnapshot { get; init; }
+        public decimal NetLineTotal { get; init; }
         public TextBox QuantityBox { get; init; } = null!;
+
+        /// <summary>نفس معادلة SaleInvoice.ReturnValue بالسيرفر: من صافي السطر بعد الخصومات.</summary>
+        public decimal RefundFor(decimal returning)
+        {
+            decimal ValueOf(decimal returned) => returned >= Quantity
+                ? NetLineTotal
+                : Math.Round(NetLineTotal * returned / Quantity, 3, MidpointRounding.AwayFromZero);
+            return ValueOf(QuantityReturned + returning) - ValueOf(QuantityReturned);
+        }
     }
 
     private sealed record ReasonOption(ReturnReasonDto Value, string Label);

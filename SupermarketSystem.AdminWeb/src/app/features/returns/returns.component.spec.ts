@@ -17,8 +17,8 @@ describe('ReturnsComponent', () => {
     totalReturnedAmount: 0,
     createdAtUtc: '',
     items: [
-      { saleInvoiceItemId: 'i1', productId: 'p1', productName: 'سكر', quantity: 5, quantityReturned: 0, unitPriceSnapshot: 2, lineTotal: 10 },
-      { saleInvoiceItemId: 'i2', productId: 'p2', productName: 'ملح', quantity: 3, quantityReturned: 3, unitPriceSnapshot: 1, lineTotal: 3 }
+      { saleInvoiceItemId: 'i1', productId: 'p1', productName: 'سكر', quantity: 5, quantityReturned: 0, unitPriceSnapshot: 2, lineTotal: 10, netLineTotal: 10 },
+      { saleInvoiceItemId: 'i2', productId: 'p2', productName: 'ملح', quantity: 3, quantityReturned: 3, unitPriceSnapshot: 1, lineTotal: 3, netLineTotal: 3 }
     ]
   };
 

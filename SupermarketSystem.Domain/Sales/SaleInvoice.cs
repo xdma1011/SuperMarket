@@ -168,6 +168,44 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
         return item;
     }
 
+    /// <summary>
+    /// صافي كل سطر = حصته من اللي على الزبون فعلًا: LineTotal (بعد خصم السطر والعرض) موزّع عليه خصم الفاتورة والكوبون
+    /// بالتناسب. التوزيع تراكمي، فمجموع الصوافي = TotalAmount بالضبط بلا فرق تقريب.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal> NetLineTotals()
+    {
+        var subtotal = _items.Sum(i => i.LineTotal);
+        if (subtotal == TotalAmount || subtotal <= 0)
+        {
+            return _items.ToDictionary(i => i.Id, i => i.LineTotal);
+        }
+
+        var result = new Dictionary<Guid, decimal>();
+        decimal cumulative = 0, allocated = 0;
+        var ordered = _items.OrderBy(i => i.Id).ToList();
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            cumulative += ordered[index].LineTotal;
+            var upToHere = index == ordered.Count - 1 ? TotalAmount : RoundMoney(cumulative * TotalAmount / subtotal);
+            result[ordered[index].Id] = upToHere - allocated;
+            allocated = upToHere;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// قيمة إرجاع كمية من سطر = الفرق بين قيمة (المرجَّع بعد هالعملية) و(المرجَّع قبلها) من صافي السطر - فالإرجاع على دفعات
+    /// مجموعه بيساوي المدفوع بالضبط. الشاشات (الويب والكاشير) بتحسب بنفس المعادلة.
+    /// </summary>
+    public static decimal ReturnValue(decimal netLineTotal, decimal quantity, decimal alreadyReturned, decimal returning)
+    {
+        decimal ValueOf(decimal returned) => returned >= quantity ? netLineTotal : RoundMoney(netLineTotal * returned / quantity);
+        return ValueOf(alreadyReturned + returning) - ValueOf(alreadyReturned);
+    }
+
+    private static decimal RoundMoney(decimal value) => Math.Round(value, 3, MidpointRounding.AwayFromZero);
+
     public void MarkAsAtCostWithdrawal(bool deductFromShare)
     {
         IsAtCostWithdrawal = true;

@@ -32,9 +32,8 @@ public sealed record GetProductMarginReportResponse(
 /// تعريف كل رقم:
 /// ═══════════════════════════════════════════════════════════════════
 /// - QuantitySold: صافي الكمية المباعة (Quantity - QuantityReturned) لكل سطر.
-/// - NetRevenue لكل سطر = LineTotal - (QuantityReturned × UnitPriceSnapshot) -
-///   بالضبط نفس صيغة حساب مبلغ الاسترجاع الفعلية بـProcessReturnCommand
-///   (`returnTotal = Quantity × UnitPriceSnapshot`)، لا تناسب تقريبي مخترَع.
+/// - NetRevenue لكل سطر = LineTotal × (الكمية غير المرجَّعة ÷ المباعة) - المرجَّع بينطرح من صافي السطر بعد خصمه،
+///   مش بسعر ما قبل الخصم. (خصم الفاتورة نفسه مش موزَّع بهالتقرير.)
 /// - Cost لكل سطر = (Quantity - QuantityReturned) × UnitCostSnapshot - نفس
 ///   صيغة CostOfGoodsSold بـGetMonthlyProfitStatementQuery بالضبط. سطر بلا
 ///   UnitCostSnapshot **يُستبعَد كليًا** من Cost/Margin لهالمنتج (لا صفر) -
@@ -81,7 +80,7 @@ public sealed class GetProductMarginReportHandler
             .Select(g => new
             {
                 ProductId = g.Key,
-                NetRevenue = g.Sum(i => i.LineTotal - (i.QuantityReturned * i.UnitPriceSnapshot)),
+                NetRevenue = g.Sum(i => i.LineTotal - (i.LineTotal * i.QuantityReturned / i.Quantity)),
                 Cost = g.Sum(i => i.UnitCostSnapshot == null ? 0m : (i.Quantity - i.QuantityReturned) * i.UnitCostSnapshot!.Value),
                 LinesExcludedNoCostHistory = g.Sum(i => i.UnitCostSnapshot == null ? 1 : 0)
             });

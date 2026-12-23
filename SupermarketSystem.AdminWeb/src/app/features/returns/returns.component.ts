@@ -26,6 +26,8 @@ interface SaleInvoiceItemDetailDto {
   quantityReturned: number;
   unitPriceSnapshot: number;
   lineTotal: number;
+  /** صافي السطر بعد كل الخصومات - أساس مبلغ الإرجاع. */
+  netLineTotal: number;
 }
 
 interface SaleInvoiceDetailDto {
@@ -78,6 +80,21 @@ interface ReturnLine {
   maxReturnable: number;
   unitPrice: number;
   quantity: number;
+  soldQuantity: number;
+  alreadyReturned: number;
+  netLineTotal: number;
+}
+
+/** نفس معادلة SaleInvoice.ReturnValue بالباك إند: الفرق بين قيمة المرجَّع بعد العملية وقبلها من صافي السطر. */
+function returnValue(line: ReturnLine): number {
+  const valueOf = (returned: number) => returned >= line.soldQuantity
+    ? line.netLineTotal
+    : Math.round((line.netLineTotal * returned * 1000) / line.soldQuantity + 1e-7) / 1000;
+  return roundMoney(valueOf(line.alreadyReturned + line.quantity) - valueOf(line.alreadyReturned));
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 10000) / 10000;
 }
 
 /**
@@ -221,8 +238,11 @@ export class ReturnsComponent {
             saleInvoiceItemId: i.saleInvoiceItemId,
             productName: i.productName,
             maxReturnable: i.quantity - i.quantityReturned,
-            unitPrice: i.unitPriceSnapshot,
-            quantity: 0
+            unitPrice: i.netLineTotal / i.quantity,
+            quantity: 0,
+            soldQuantity: i.quantity,
+            alreadyReturned: i.quantityReturned,
+            netLineTotal: i.netLineTotal
           }))
       );
     } catch (err) {
@@ -238,8 +258,12 @@ export class ReturnsComponent {
     this.searchResults.set([]);
   }
 
+  lineRefund(line: ReturnLine): number {
+    return returnValue(line);
+  }
+
   get selectedTotal(): number {
-    return this.returnLines().reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+    return roundMoney(this.returnLines().reduce((sum, l) => sum + returnValue(l), 0));
   }
 
   get hasAnySelectedQuantity(): boolean {
@@ -265,7 +289,7 @@ export class ReturnsComponent {
     this.submitting.set(true);
     this.submitError.set(null);
 
-    const returnTotal = linesToReturn.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+    const returnTotal = roundMoney(linesToReturn.reduce((sum, l) => sum + returnValue(l), 0));
 
     try {
       await firstValueFrom(
