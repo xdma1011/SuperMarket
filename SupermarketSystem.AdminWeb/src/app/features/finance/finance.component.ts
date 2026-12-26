@@ -106,6 +106,8 @@ interface GetMonthlyProfitStatementResponse {
   /** تكلفة الضيافة بالشهر (29/9/2026) - بتنطرح من صافي الربح. */
   complimentaryCostValue?: number;
   complimentaryMovementsExcludedNoCostHistory?: number;
+  /** فرق تكلفة بضاعة انباعت بالسالب ووصلت هالشهر بسعر تاني (26/12/2026) - موجب بينقص الربح، سالب بيزيده. */
+  negativeStockCostCorrection?: number;
   /** بنود (بيع/جرد/تلف/ضيافة) انحسبت بتكلفة تقديرية من سعر البيع (27/10/2026) - داخلة بالأرقام فوق بس تقدير. */
   estimatedCostItemsCount?: number;
 }

@@ -65,6 +65,7 @@ public interface IApplicationDbContext
     DbSet<StockMovement> StockMovements { get; }
     DbSet<Stock> Stocks { get; }
     DbSet<ShelfCostEntry> ShelfCostEntries { get; }
+    DbSet<NegativeStockCostCorrection> NegativeStockCostCorrections { get; }
     DbSet<Stocktake> Stocktakes { get; }
     DbSet<StocktakeItem> StocktakeItems { get; }
     DbSet<StockTransfer> StockTransfers { get; }

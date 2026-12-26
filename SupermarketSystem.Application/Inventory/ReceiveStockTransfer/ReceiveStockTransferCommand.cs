@@ -161,7 +161,7 @@ public sealed class ReceiveStockTransferHandler
                 await _stockOperations.IncreaseAsync(productId, transfer.DestinationBranchId, stockBatchId, quantity, ct);
             }
 
-            await BatchCostBlender.ApplyAsync(_context, batchReceipts, ct);
+            await BatchCostBlender.ApplyAsync(_context, batchReceipts, occurredAtUtc, ct);
             await ShelfCostRecorder.ApplyAsync(_context, transfer.DestinationBranchId, shelfReceipts, occurredAtUtc, ct);
             await _context.SaveChangesAsync(ct);
             await _catalogVersionService.IncrementVersionAsync(ct);

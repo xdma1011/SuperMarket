@@ -37,18 +37,20 @@ public static class SaleUnitCosts
         return (batchCosts, averageCosts);
     }
 
-    /// <summary>بضاعة راجعة للرف من سطور بيع (إرجاع/إلغاء) بتكلفتها وقت البيع. بلا دفعات بس، وسطر بلا تكلفة أو بتكلفة تقديرية ما بيغيّر المتوسط.</summary>
+    /// <summary>بضاعة راجعة للرف من سطور بيع (إرجاع/إلغاء) بتكلفتها وقت البيع. بلا دفعات بس، وسطر بلا تكلفة أو بتكلفة تقديرية
+    /// ما بيغيّر المتوسط - إلا لو تصحّحت تكلفة صنفه لما وصلت بضاعته (correctedProducts، راجع NegativeStockCosts).</summary>
     public static List<(Guid ProductId, decimal Quantity, decimal UnitCost)> ReturnedToShelf(
-        IEnumerable<Domain.Sales.SaleInvoiceItem> saleItems, IEnumerable<(Guid SaleItemId, Guid? BatchId, decimal Quantity, decimal QuantityBase)> returned)
+        IEnumerable<Domain.Sales.SaleInvoiceItem> saleItems, IEnumerable<(Guid SaleItemId, Guid? BatchId, decimal Quantity, decimal QuantityBase)> returned,
+        IReadOnlySet<Guid> correctedProducts)
     {
         var items = saleItems.ToDictionary(i => i.Id);
         var result = new List<(Guid, decimal, decimal)>();
         foreach (var line in returned.Where(r => r.BatchId is null))
         {
             var item = items[line.SaleItemId];
-            if (item.UnitCostSnapshot is { } unitCost && !item.IsCostEstimated)
+            if ((item.UnitCostSnapshot is not null && !item.IsCostEstimated) || correctedProducts.Contains(item.ProductId))
             {
-                result.Add((item.ProductId, line.QuantityBase, unitCost * line.Quantity / line.QuantityBase));
+                result.Add((item.ProductId, line.QuantityBase, (item.UnitCostSnapshot ?? 0m) * line.Quantity / line.QuantityBase));
             }
         }
 

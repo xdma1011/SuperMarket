@@ -190,6 +190,7 @@ class _ProfitPageState extends State<ProfitPage> {
                 AmountRow('نقص الجرد', _money(p, 'stocktakeShortageValue')),
                 AmountRow('التلف', _money(p, 'wasteLossValue')),
                 AmountRow('الضيافة', _money(p, 'complimentaryCostValue')),
+                if (!Dec.json(p['negativeStockCostCorrection']).isZero) AmountRow('فرق تكلفة بيع بالسالب', _money(p, 'negativeStockCostCorrection')),
                 const Divider(),
                 AmountRow('صافي الربح', _money(p, 'netProfit'), strong: true, color: _signed(p['netProfit'])),
               ]),

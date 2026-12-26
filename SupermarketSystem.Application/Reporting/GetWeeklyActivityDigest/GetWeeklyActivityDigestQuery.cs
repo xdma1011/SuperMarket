@@ -62,7 +62,8 @@ public sealed class GetWeeklyActivityDigestHandler
         // بينضم تلقائيًا هون بلا تغيير.
         var manualMovementQuantities = await _context.StockMovements.AsNoTracking()
             .IgnoreQueryFilters()
-            .Where(m => m.ReferenceType == StockMovementReferenceType.ManualAdjustment && m.OccurredAtUtc >= query.SinceUtc)
+            .Where(m => m.ReferenceType == StockMovementReferenceType.ManualAdjustment && m.OccurredAtUtc >= query.SinceUtc
+                        && m.MovementType != MovementType.AdjustmentIn) // بديل المستبدَل: التلف نفسه محسوب.
             .Select(m => m.QuantityBase)
             .ToListAsync(cancellationToken);
 

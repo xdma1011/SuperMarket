@@ -452,9 +452,9 @@ public sealed class FinanceTests : IntegrationTestBase
             CancellationToken.None);
         Assert.True(lost.IsSuccess && replaced.IsSuccess && noCost.IsSuccess);
 
-        // المستبدَل بينقص المخزون عادي - التلف فعلي، بس الشركة عوّضت.
+        // المستبدَل ما بينقص المخزون: حبة طلعت وبديلها رجع (قرار صاحب المشروع 26/12/2026).
         var stock = await db.Stocks.AsNoTracking().FirstAsync(s => s.ProductId == product.Id && s.BranchId == Fixture.TestBranchId);
-        Assert.Equal(15m, stock.QuantityOnHand);
+        Assert.Equal(17m, stock.QuantityOnHand);
 
         var after = await statementHandler.HandleAsync(
             new GetMonthlyProfitStatementQuery(Fixture.TestBranchId, now.Year, now.Month), CancellationToken.None);

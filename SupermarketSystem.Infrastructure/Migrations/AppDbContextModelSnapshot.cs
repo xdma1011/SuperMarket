@@ -2295,6 +2295,47 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.ToTable("UserSessions", (string)null);
                 });
 
+            modelBuilder.Entity("SupermarketSystem.Domain.Inventory.NegativeStockCostCorrection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("ActualUnitCost")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ProductBatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Quantity")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("RecordedUnitCost")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductBatchId");
+
+                    b.HasIndex("BranchId", "OccurredAtUtc");
+
+                    b.HasIndex("ProductId", "BranchId");
+
+                    b.ToTable("NegativeStockCostCorrections", (string)null);
+                });
+
             modelBuilder.Entity("SupermarketSystem.Domain.Inventory.ProductBatch", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5353,6 +5394,26 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.HasOne("SupermarketSystem.Domain.Identity.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SupermarketSystem.Domain.Inventory.NegativeStockCostCorrection", b =>
+                {
+                    b.HasOne("SupermarketSystem.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SupermarketSystem.Domain.Inventory.ProductBatch", null)
+                        .WithMany()
+                        .HasForeignKey("ProductBatchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SupermarketSystem.Domain.Catalog.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

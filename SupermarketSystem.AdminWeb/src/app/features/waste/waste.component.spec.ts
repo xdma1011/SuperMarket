@@ -146,6 +146,7 @@ describe('WasteComponent', () => {
       const body = apiClientSpy.post.calls.mostRecent().args[2] as { isReplacedBySupplier: boolean };
       expect(body.isReplacedBySupplier).toBeTrue();
       expect(component.isReplacedBySupplier).toBeFalse();
+      expect(component.successMessage()).toContain('المخزون زي ما هو');
     });
 
     it('يعرض رسالة الخطأ التفصيلية من الباك إند لو موجودة (مثلًا تجاوز حد سماح مع مراجعة)', async () => {

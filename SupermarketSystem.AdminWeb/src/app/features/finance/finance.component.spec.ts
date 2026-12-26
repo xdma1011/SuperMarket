@@ -87,6 +87,26 @@ describe('FinanceComponent', () => {
       expect(component.statementError()).toBeNull();
     });
 
+    it('فرق تكلفة البيع بالسالب بيبين بإشارته، وما بيبين لما يكون صفر', async () => {
+      const show = async (negativeStockCostCorrection: number): Promise<string> => {
+        apiClientSpy.get.and.returnValue(of({
+          branchId: 'b1', year: 2026, month: 12, totalSales: 90, totalReturnedAmount: 0, netRevenue: 90, costOfGoodsSold: 30,
+          itemsExcludedNoCostHistory: 0, grossProfit: 60, totalExpenses: 0, expensesByCategory: [], stocktakeSurplusValue: 0,
+          stocktakeShortageValue: 0, stocktakeMovementsExcludedNoCostHistory: 0, wasteLossValue: 0, wasteMovementsExcludedNoCostHistory: 0,
+          netProfit: 60 - negativeStockCostCorrection, negativeStockCostCorrection
+        }));
+        component.statementBranchId = 'b1';
+        await component.loadStatement();
+        fixture.detectChanges();
+        const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.detail-row'));
+        return rows.find(r => r.textContent?.includes('بيع بالسالب'))?.querySelector('.mono')?.textContent ?? '';
+      };
+
+      expect(await show(20)).toBe('-20.000');
+      expect(await show(-15.5)).toBe('+15.500');
+      expect(await show(0)).toBe('');
+    });
+
     it('يعرض رسالة خطأ تفصيلية من الباك إند لو موجودة', async () => {
       component.statementBranchId = 'b1';
       apiClientSpy.get.and.returnValue(throwError(() => ({ error: { detail: 'الفرع غير موجود.' } })));

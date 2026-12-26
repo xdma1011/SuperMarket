@@ -12,7 +12,7 @@ public static class ShelfCostRecorder
 {
     public static async Task ApplyAsync(
         IApplicationDbContext context, Guid branchId, IReadOnlyCollection<(Guid ProductId, decimal Quantity, decimal UnitCost)> receipts,
-        DateTime occurredAtUtc, CancellationToken cancellationToken)
+        DateTime occurredAtUtc, CancellationToken cancellationToken, bool isReturn = false)
     {
         if (receipts.Count == 0)
         {
@@ -36,7 +36,28 @@ public static class ShelfCostRecorder
             decimal? average = averages.TryGetValue(product.Key, out var known) ? known : null;
             foreach (var receipt in product)
             {
-                average = ShelfCostEntry.Blend(onHand, average, receipt.Quantity, receipt.UnitCost);
+                if (onHand < 0 && isReturn && average is { } keptAverage)
+                {
+                    // مرتجع على رصيد سالب: بيغطّي حبة من السالب، ما بيعيد تسعير الباقي بتكلفة بيعة قديمة.
+                    NegativeStockCosts.Record(context, product.Key, branchId, null, occurredAtUtc, receipt.Quantity, keptAverage, receipt.UnitCost);
+                }
+                else
+                {
+                    if (onHand < 0)
+                    {
+                        var (soldQuantity, recordedCost) = average is { } recorded
+                            ? (-onHand, recorded)
+                            : await NegativeStockCosts.UncostedSalesAsync(context, product.Key, branchId, cancellationToken);
+                        var quantity = Math.Min(-onHand, soldQuantity);
+                        if (quantity > 0)
+                        {
+                            NegativeStockCosts.Record(context, product.Key, branchId, null, occurredAtUtc, quantity, recordedCost, receipt.UnitCost);
+                        }
+                    }
+
+                    average = ShelfCostEntry.Blend(onHand, average, receipt.Quantity, receipt.UnitCost);
+                }
+
                 onHand += receipt.Quantity;
             }
 

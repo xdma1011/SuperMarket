@@ -389,9 +389,10 @@ public sealed class ProcessReturnHandler
             var returnedLines = command.Items.Select(i => (
                 i.SaleInvoiceItemId, batchBySaleItem.GetValueOrDefault(i.SaleInvoiceItemId), i.Quantity,
                 i.Quantity * unitFactors[saleItemsById[i.SaleInvoiceItemId].ProductUnitId])).ToList();
-            await BatchCostBlender.ApplyReturnsAsync(_context, SaleUnitCosts.ReturnedToBatches(originalInvoice.Items, returnedLines), ct);
+            await BatchCostBlender.ApplyReturnsAsync(_context, SaleUnitCosts.ReturnedToBatches(originalInvoice.Items, returnedLines), occurredAtUtc, ct);
+            var correctedProducts = await NegativeStockCosts.CorrectedProductsAsync(_context, originalInvoice.BranchId, originalInvoice.Items, ct);
             await ShelfCostRecorder.ApplyAsync(
-                _context, originalInvoice.BranchId, SaleUnitCosts.ReturnedToShelf(originalInvoice.Items, returnedLines), occurredAtUtc, ct);
+                _context, originalInvoice.BranchId, SaleUnitCosts.ReturnedToShelf(originalInvoice.Items, returnedLines, correctedProducts), occurredAtUtc, ct, isReturn: true);
 
             var cashMovements = new List<CashDrawerLog>();
 

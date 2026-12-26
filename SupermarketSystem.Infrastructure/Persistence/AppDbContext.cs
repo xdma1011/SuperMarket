@@ -82,6 +82,7 @@ public class AppDbContext : DbContext, IApplicationDbContext
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<Stock> Stocks => Set<Stock>();
     public DbSet<ShelfCostEntry> ShelfCostEntries => Set<ShelfCostEntry>();
+    public DbSet<NegativeStockCostCorrection> NegativeStockCostCorrections => Set<NegativeStockCostCorrection>();
     public DbSet<Stocktake> Stocktakes => Set<Stocktake>();
     public DbSet<StocktakeItem> StocktakeItems => Set<StocktakeItem>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();

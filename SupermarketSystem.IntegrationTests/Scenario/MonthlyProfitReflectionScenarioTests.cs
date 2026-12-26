@@ -270,7 +270,7 @@ public sealed class MonthlyProfitReflectionScenarioTests : IntegrationTestBase
         Check("مخزون الأرز (50 − 15 − 2 + 1 مرتجع)", 34m, await StockAsync(rice.Id));
         Check("مخزون الحليب (30 − 3 − 2 − 1)", 24m, await StockAsync(milk.Id));
         Check("مخزون اللبن (20 − 4)", 16m, await StockAsync(laban.Id));
-        Check("مخزون الخبز (20، الملغاة رجعت، − 2 − 1 تلف − 1 ضيافة − 1 بالتكلفة)", 15m, await StockAsync(bread.Id));
+        Check("مخزون الخبز (20، الملغاة رجعت، − 2 تلف، والمستبدَل بديله رجع، − 1 ضيافة − 1 بالتكلفة)", 16m, await StockAsync(bread.Id));
         Check("مخزون الشيبس (10 بلا فاتورة − 4)", 6m, await StockAsync(chips.Id));
 
         // ---------- جرد جزئي: حليب ناقص 1، خبز زايد 1 ----------
@@ -288,7 +288,7 @@ public sealed class MonthlyProfitReflectionScenarioTests : IntegrationTestBase
         await PostAsync(admin, $"/api/v1/stocktakes/{stocktakeId}/complete", new { }, "إنهاء الجرد");
         await PostAsync(admin, $"/api/v1/stocktakes/{stocktakeId}/approve", new { }, "اعتماد الجرد");
         Check("مخزون الحليب بعد الجرد", 23m, await StockAsync(milk.Id));
-        Check("مخزون الخبز بعد الجرد", 16m, await StockAsync(bread.Id));
+        Check("مخزون الخبز بعد الجرد", 17m, await StockAsync(bread.Id));
 
         // ================= التقارير (الشهر الحالي) =================
         await VerifyMonthAsync(admin, now.Year, now.Month, "الشهر الحالي");
@@ -328,8 +328,8 @@ public sealed class MonthlyProfitReflectionScenarioTests : IntegrationTestBase
         Check("رأس المال: قيمة الأرز (34 × 0.860)", 29.240m, Math.Round(D(capitalRows[rice.Id], "totalValue"), 3));
         Check("رأس المال: قيمة الحليب (23 × 0.800)", 18.400m, Math.Round(D(capitalRows[milk.Id], "totalValue"), 3));
         Check("رأس المال: قيمة اللبن (16 × 1.200)", 19.200m, Math.Round(D(capitalRows[laban.Id], "totalValue"), 3));
-        Check("رأس المال: قيمة الخبز (16 × 0.300)", 4.800m, Math.Round(D(capitalRows[bread.Id], "totalValue"), 3));
-        Check("رأس المال: الإجمالي", 71.640m, Math.Round(D(capital, "totalCapitalValue"), 3));
+        Check("رأس المال: قيمة الخبز (17 × 0.300)", 5.100m, Math.Round(D(capitalRows[bread.Id], "totalValue"), 3));
+        Check("رأس المال: الإجمالي", 71.940m, Math.Round(D(capital, "totalCapitalValue"), 3));
 
         var customerDebts = await GetAsync(admin, "/api/v1/sales/customer-debts", "ديون الزبائن");
         var debtor = customerDebts.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("customerId").GetGuid() == customerId);

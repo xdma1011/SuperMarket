@@ -450,7 +450,7 @@ public sealed class CompletePurchaseInvoiceHandler
                 await _stockOperations.IncreaseAsync(productId, command.BranchId, batchId, quantity, ct);
             }
 
-            await BatchCostBlender.ApplyAsync(_context, batchReceipts, ct);
+            await BatchCostBlender.ApplyAsync(_context, batchReceipts, occurredAtUtc, ct);
             await ShelfCostRecorder.ApplyAsync(_context, command.BranchId, shelfReceipts, occurredAtUtc, ct);
             await _context.SaveChangesAsync(ct);
 

@@ -103,6 +103,9 @@
         <div class="detail-row"><span>نقص الجرد (خسارة)</span><span class="mono">-{{ s.stocktakeShortageValue | number: '1.3-3' }}</span></div>
         <div class="detail-row"><span>التلف والهلاك (خسارة، غير المستبدَل من الشركة)</span><span class="mono">-{{ s.wasteLossValue | number: '1.3-3' }}</span></div>
         <div class="detail-row"><span>الضيافة والاستهلاك الداخلي (بالتكلفة)</span><span class="mono">-{{ (s.complimentaryCostValue ?? 0) | number: '1.3-3' }}</span></div>
+        @if (s.negativeStockCostCorrection; as correction) {
+          <div class="detail-row"><span>فرق تكلفة بضاعة انباعت قبل ما توصل (بيع بالسالب)</span><span class="mono">{{ correction > 0 ? '-' : '+' }}{{ (correction > 0 ? correction : -correction) | number: '1.3-3' }}</span></div>
+        }
       </div>
 
       @if (s.expensesByType?.length) {

@@ -74,7 +74,7 @@ export class WasteComponent implements OnInit {
   quantity: number | null = null;
   reason: number | null = WASTE_REASONS[0].value;
   notes = '';
-  /** الشركة عوّضت البضاعة - ما بتنحسب خسارة بكشف الربح الشهري. */
+  /** الشركة عوّضت البضاعة - المخزون ما بينقص وما بتنحسب خسارة. */
   isReplacedBySupplier = false;
 
   private readonly issueRequestId = new StableRequestId();
@@ -160,7 +160,9 @@ export class WasteComponent implements OnInit {
       );
       this.issueRequestId.done();
 
-      this.successMessage.set('تم تسجيل التلف/الهلاك بنجاح، ونقص المخزون فورًا.');
+      this.successMessage.set(body.isReplacedBySupplier
+        ? 'تم تسجيل التالف المستبدَل. المخزون زي ما هو لأن البديل وصل.'
+        : 'تم تسجيل التلف/الهلاك بنجاح، ونقص المخزون فورًا.');
       this.quantity = null;
       this.notes = '';
       this.isReplacedBySupplier = false;

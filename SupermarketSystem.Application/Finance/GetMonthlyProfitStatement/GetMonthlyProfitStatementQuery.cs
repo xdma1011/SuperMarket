@@ -68,7 +68,7 @@ public sealed record ExpenseByTypeDto(Guid? ExpenseTypeId, string TypeName, deci
 ///   الضيافة/الاستهلاك الداخلي (`MovementType.ComplimentaryOut`) تكلفة بشهر حدوثها، بنفس تقييم التلف بالضبط،
 ///   و`ComplimentaryMovementsExcludedNoCostHistory` نفس فلسفة الاستبعاد.
 /// - NetProfit = GrossProfit - TotalExpenses + StocktakeSurplusValue -
-///   StocktakeShortageValue - WasteLossValue - ComplimentaryCostValue. هذا الرقم النهائي "ربح الشهر".
+///   StocktakeShortageValue - WasteLossValue - ComplimentaryCostValue - NegativeStockCostCorrection. هذا الرقم النهائي "ربح الشهر".
 /// </summary>
 public sealed class GetMonthlyProfitStatementHandler
 {
@@ -158,9 +158,13 @@ public sealed class GetMonthlyProfitStatementHandler
         var estimatedMarginPercent = await EstimatedCost.LoadMarginPercentAsync(_context, cancellationToken);
         var inventory = await GetInventoryVarianceAndWasteAsync(query.BranchId, periodStartUtc, periodEndUtc, estimatedMarginPercent, cancellationToken);
 
+        var negativeStockCostCorrection = await _context.NegativeStockCostCorrections.AsNoTracking()
+            .Where(c => c.BranchId == query.BranchId && c.OccurredAtUtc >= periodStartUtc && c.OccurredAtUtc < periodEndUtc)
+            .SumAsync(c => (decimal?)c.Amount, cancellationToken) ?? 0m;
+
         var netProfit = grossProfit - totalExpenses
             + inventory.StocktakeSurplusValue - inventory.StocktakeShortageValue - inventory.WasteLossValue
-            - inventory.ComplimentaryCostValue;
+            - inventory.ComplimentaryCostValue - negativeStockCostCorrection;
 
         return Result.Success(new GetMonthlyProfitStatementResponse(
             query.BranchId, query.Year, query.Month,
@@ -173,7 +177,8 @@ public sealed class GetMonthlyProfitStatementHandler
         {
             ComplimentaryCostValue = inventory.ComplimentaryCostValue,
             ComplimentaryMovementsExcludedNoCostHistory = inventory.ComplimentaryExcludedNoCostHistory,
-            EstimatedCostItemsCount = estimatedSaleItems + inventory.EstimatedMovementsCount
+            EstimatedCostItemsCount = estimatedSaleItems + inventory.EstimatedMovementsCount,
+            NegativeStockCostCorrection = negativeStockCostCorrection
         });
     }
 
@@ -291,6 +296,11 @@ public sealed record GetMonthlyProfitStatementResponse(
     /// <summary>تكلفة الضيافة/الاستهلاك الداخلي بالشهر (29/9/2026) - بتنطرح من صافي الربح.</summary>
     public decimal ComplimentaryCostValue { get; init; }
     public int ComplimentaryMovementsExcludedNoCostHistory { get; init; }
+
+    /// <summary>
+    /// فرق تكلفة بضاعة انباعت بالسالب ووصلت هالشهر بسعر غير اللي تسجّلت فيه (26/12/2026). موجب = بينطرح من صافي الربح، سالب = بينضاف.
+    /// </summary>
+    public decimal NegativeStockCostCorrection { get; init; }
 
     /// <summary>
     /// أسطر بيع + حركات (جرد/تلف/ضيافة) انحسبت بتكلفة تقديرية من سعر البيع (27/10/2026) لأن الصنف بلا تاريخ شراء. داخلة بالأرقام فوق

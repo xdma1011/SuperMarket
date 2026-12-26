@@ -159,6 +159,28 @@ public class ShelfCostEntryConfiguration : IEntityTypeConfiguration<ShelfCostEnt
     }
 }
 
+public class NegativeStockCostCorrectionConfiguration : IEntityTypeConfiguration<NegativeStockCostCorrection>
+{
+    public void Configure(EntityTypeBuilder<NegativeStockCostCorrection> builder)
+    {
+        builder.ToTable("NegativeStockCostCorrections");
+        builder.HasKey(c => c.Id);
+
+        builder.Property(c => c.OccurredAtUtc).HasColumnType("datetime2").IsRequired();
+        builder.Property(c => c.Quantity).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(c => c.RecordedUnitCost).HasColumnType("decimal(18,6)").IsRequired();
+        builder.Property(c => c.ActualUnitCost).HasColumnType("decimal(18,6)").IsRequired();
+        builder.Property(c => c.Amount).HasColumnType("decimal(18,6)").IsRequired();
+
+        builder.HasIndex(c => new { c.BranchId, c.OccurredAtUtc });
+        builder.HasIndex(c => new { c.ProductId, c.BranchId });
+
+        builder.HasOne<Product>().WithMany().HasForeignKey(c => c.ProductId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Branch>().WithMany().HasForeignKey(c => c.BranchId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Domain.Inventory.ProductBatch>().WithMany().HasForeignKey(c => c.ProductBatchId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 public class StocktakeConfiguration : IEntityTypeConfiguration<Stocktake>
 {
     public void Configure(EntityTypeBuilder<Stocktake> builder)

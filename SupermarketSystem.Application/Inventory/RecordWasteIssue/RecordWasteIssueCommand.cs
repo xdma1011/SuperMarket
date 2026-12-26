@@ -44,8 +44,8 @@ public sealed record RecordWasteIssueResponse(Guid StockMovementId, decimal Quan
 /// (WasteSettingsKeys.DailyReviewThresholdQuantity) ومجمَّعة على
 /// MovementType.WasteOut فقط (لا تختلط بعدّاد الضيافة).
 ///
-/// IsReplacedBySupplier: الشركة عوّضت البضاعة - الحركة بتنقص المخزون عادي،
-/// بس ما بتنحسب خسارة بكشف الربح الشهري (راجع GetMonthlyProfitStatementHandler).
+/// IsReplacedBySupplier: الشركة عوّضت البضاعة - حبة طلعت وحبة رجعت، فالمخزون ما بيتغيّر (قرار صاحب المشروع 26/12/2026؛ قبلها كان بينقص،
+/// وإدخال البديل بعدها كان ينفخ الربح بقيمته). بيتسجّل بسجل التلف ومعه حركة رجوع بنفس الكمية والدفعة، وما بينحسب خسارة.
 /// </summary>
 public sealed class RecordWasteIssueHandler
 {
@@ -135,6 +135,11 @@ public sealed class RecordWasteIssueHandler
                         Error.BusinessRule("Waste.InsufficientStock", "المخزون غير كافٍ لهذا المنتج بهذا الفرع."));
                 }
 
+                if (command.IsReplacedBySupplier)
+                {
+                    await _stockOperations.IncreaseAsync(command.ProductId, command.BranchId, batchId, batchQuantity, ct);
+                }
+
                 batches.Add((batchId, batchQuantity));
             }
 
@@ -173,7 +178,14 @@ public sealed class RecordWasteIssueHandler
                     isReplacedBySupplier: command.IsReplacedBySupplier));
             }
 
+            var replacements = !command.IsReplacedBySupplier
+                ? new List<StockMovement>()
+                : batches.Select(b => new StockMovement(
+                    command.ProductId, command.BranchId, command.ProductUnitId, b.BatchId, b.Quantity, MovementType.AdjustmentIn,
+                    "بديل تالف من الشركة", occurredAtUtc, userId, StockMovementReferenceType.ManualAdjustment, referenceId)).ToList();
+
             _context.StockMovements.AddRange(movements);
+            _context.StockMovements.AddRange(replacements);
             await _context.SaveChangesAsync(ct);
 
             return Result.Success(new RecordWasteIssueResponse(movements[0].Id, quantityBase, needsReview));

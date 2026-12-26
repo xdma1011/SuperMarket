@@ -102,7 +102,7 @@ public class StockMovement : Entity, IBranchOwned
     /// <summary>
     /// ذو معنى فقط لـMovementType.WasteOut: الشركة/المورد عوّض البضاعة التالفة
     /// (استبدال) - فما في خسارة فعلية على المحل. قرار صاحب المشروع (24/9/2026):
-    /// التلف خسارة بكشف الربح الشهري إلا لو مستبدَل من الشركة.
+    /// التلف خسارة بكشف الربح الشهري إلا لو مستبدَل من الشركة. ومن 26/12/2026 المستبدَل ما بينقص المخزون: معه AdjustmentIn بنفس الكمية.
     /// </summary>
     public bool IsReplacedBySupplier { get; private set; }
 

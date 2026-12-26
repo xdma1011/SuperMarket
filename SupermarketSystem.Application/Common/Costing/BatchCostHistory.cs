@@ -84,7 +84,7 @@ internal static class BatchCostHistory
                 }
                 else if (movement.MovementType is MovementType.ReturnIn or MovementType.VoidReversal
                          && unitCost is { } batchCost && saleCosts.TryGetValue(movement.ReferenceId, out var soldAt)
-                         && BatchCostBlender.ChangesCost(batchCost, soldAt))
+                         && onHand >= 0 && BatchCostBlender.ChangesCost(batchCost, soldAt))
                 {
                     unitCost = ProductBatch.BlendedCost(onHand, batchCost, movement.QuantityBase, soldAt);
                     steps.Add(new Step(movement.OccurredAtUtc, unitCost.Value));

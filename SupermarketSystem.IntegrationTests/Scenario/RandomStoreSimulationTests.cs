@@ -847,7 +847,7 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
             productId = product.Id, productUnitId = product.BaseUnit, branchId = _branchId, quantity = (decimal)qty,
             reason = Pick(new[] { "Expired", "Broken", "StorageDamage", "Other" }), notes = (string?)null, isReplacedBySupplier = replaced
         }, "تلف");
-        product.Stock -= qty;
+        product.Stock -= replaced ? 0 : qty; // المستبدَل: بديله رجع عالرف.
         _movements.Add(new SimMovement(_phase, product, qty, "waste", replaced));
         Log($"تلف {product.Name} {qty}{(replaced ? " (مستبدَل من الشركة)" : "")}");
         return true;
