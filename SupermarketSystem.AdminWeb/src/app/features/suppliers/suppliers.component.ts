@@ -6,6 +6,7 @@ import { ApiClient } from '../../core/api/api-client.service';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { SuppliersOperation } from '../../core/api/operations';
+import { ListSearchComponent, searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 
 interface SupplierListItemDto {
@@ -25,7 +26,7 @@ interface PagedResult<T> {
 @Component({
   selector: 'app-suppliers',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ListSearchComponent],
   templateUrl: './suppliers.component.html',
   styleUrl: './suppliers.component.css'
 })
@@ -63,7 +64,8 @@ export class SuppliersComponent implements OnInit {
       const result = await this.listRequest.run(
         this.apiClient.get<PagedResult<SupplierListItemDto>>(ApiController.Suppliers, SuppliersOperation.List, undefined, {
           pageNumber: this.pageNumber(),
-          pageSize: this.pageSize()
+          pageSize: this.pageSize(),
+          search: this.search || undefined
         })
       );
       this.suppliers.set(result.items);
@@ -74,6 +76,14 @@ export class SuppliersComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  search = searchFromRoute();
+
+  onSearch(value: string): void {
+    this.search = value;
+    this.pageNumber.set(1);
+    void this.loadSuppliers();
   }
 
   onPageChanged(event: { pageNumber: number; pageSize: number }): void {

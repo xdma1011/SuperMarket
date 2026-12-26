@@ -2,46 +2,52 @@
 
 تطبيق طلبات الزبائن - يتكلم مباشرة مع نفس باك إند SupermarketSystem.API.
 
-## ✅ حالة الكود (تحدَّث 13/9/2026)
+## ✅ حالة الكود (تحدَّث 23/12/2026)
 
-الكود **بُني فعليًا وتحقّقنا منه** بعد ما صار متاح Flutter SDK (3.47.4
-stable). تم:
-- `flutter create --platforms=web,linux .` لتوليد مجلدات المنصّات
-  (`web/`, `linux/`) - بلا لمس `pubspec.yaml` أو `lib/` الموجودين، ومُلتزَمة
-  الآن بالمستودع.
-- `flutter analyze` → **صفر أخطاء وتحذيرات**.
-- `flutter build web --release` → **نجح فعليًا** (أول تجميع (compile) حقيقي
-  لهالكود من الأساس - كل الـscreens/providers/services تترجم بلا أي خطأ).
-- `flutter build linux --release` تعذّر فقط لأن حاوية الاختبار ما فيها
-  `libgtk-3-dev` مُثبَّتة (مش مشكلة كود) - مش هدف أساسي لهالتطبيق أصلًا
-  (تطبيق زبائن جوّال، لا سطح مكتب).
-- `android/` و`ios/` ما تولّدوا بعد (يحتاجوا Android SDK/Xcode غير
-  متوفرين بهالبيئة) - `flutter create --platforms=android,ios .` كافي
-  لتوليدهم لاحقًا بلا لمس أي كود موجود.
+Flutter 3.47.5 stable موجود على جهاز التطوير بـ`%USERPROFILE%\flutter`:
+- `flutter analyze` → صفر ملاحظات. `flutter test` → 22 ناجح (واختبار حي واحد بينتخطى لما الـAPI مش شغّال).
+- `flutter build web --release` → ناجح.
+- `android/` جاهز (الاسم "طلبات السوبرماركت"، الأيقونة، الإنترنت والموقع) بس **ما انبنى APK لسه**: Android SDK مش منزَّل.
+- `ios/` مش موجود: بدّه جهاز Mac وXcode (`flutter create --platforms=ios .`).
 
-**لسه بلا Android SDK حقيقي ولا جهاز/محاكي فعلي** - يعني ما تم تشغيله
-فعليًا (`flutter run`) على أي جهاز أو محاكي، بس التجميع الحقيقي (build)
-يثبت صحة الكود نحويًا ونوعيًا (type-safe) بشكل شبه كامل.
+## التشغيل
 
-## خطوات الإعداد عندك (لتشغيل فعلي على جهاز/محاكي)
+شغّل السيرفر أول (`run\1-api.bat`)، وبعدين `run\4-customer-app.bat` واختار:
+
+| الخيار | وين بيشتغل | عنوان السيرفر |
+|---|---|---|
+| 1 | Chrome على نفس الكمبيوتر (http://localhost:5300) | `http://localhost:5000/api/v1` |
+| 2 | محاكي أندرويد | `http://10.0.2.2:5000/api/v1` |
+| 3 | تلفون أندرويد موصول USB (`adb reverse`، بلا إعداد شبكة) | `http://localhost:5000/api/v1` |
+
+- **Chrome:** السيرفر بيقبل المتصفح من عناوين معروفة بس. قبل تشغيله:
+  `set Cors__AdditionalOrigins__0=http://localhost:5300`.
+- **الدخول** بكود تلغرام، فلازم البوت وسر الـWebhook مضبوطين بالسيرفر.
+- الاختبارات: `run\12-customer-app-tests.bat`.
+
+## تجهيز أندرويد (مرة وحدة)
+
+1. نزّل Android Studio: `winget install Google.AndroidStudio`.
+2. افتحه وكمّل المعالج بالإعدادات العادية (بينزّل الـSDK)، وبعدين SDK Manager ← SDK Tools ← **Android SDK Command-line Tools**.
+3. اقرأ الرخص ووافق عليها: `flutter doctor --android-licenses`.
+4. تلفون: خيارات المطوّر ← **USB debugging**، وصّله بالكيبل ووافق على الرسالة. أو اعمل محاكي من Device Manager.
+5. `flutter doctor` لازم يعطي ✓ عند Android toolchain.
+
+## نسخة للزبائن (APK)
 
 ```bash
-cd SupermarketSystem.CustomerApp
-
-# لو بدك تبني لأندرويد/آيفون فعليًا - يولّد android/ و ios/ فقط، بلا تكرار web/linux/ الموجودين
-flutter create --platforms=android,ios .
-
-flutter pub get
-flutter analyze   # تحقق أولي من الأخطاء قبل أي تشغيل
+flutter build apk --release --dart-define=API_BASE_URL=https://عنوان-السيرفر/api/v1
 ```
 
-## قبل التشغيل
+- لازم **https**: http مسموح بنسخة التجربة (debug) بس.
+- النسخة حاليًا موقّعة بمفتاح التجربة. قبل النشر على المتجر لازم مفتاح توقيع خاص (بينحفظ برّا المستودع)، ومعرّف تطبيق نهائي بـ`android/app/build.gradle.kts`.
 
-1. عدّل `lib/config/api_config.dart` وحط عنوان الباك إند الصحيح (محلي أو سيرفر فعلي).
-2. تأكد الباك إند شغّال ويقبل اتصالات من جهاز/محاكي التطوير (CORS، الشبكة).
-3. `flutter run`.
+## المصاري
 
-## ما هو مبني فعليًا (بالكود، بانتظار تجربة حقيقية)
+- كل سطر بيتقرّب لأقرب فلس زي السيرفر (`roundMoney`)، والمجموع مجموع الأسطر. السعر النهائي دايمًا من السيرفر.
+- `placeOrder` بيبعت `clientRequestId`: نفس الطلب لو انعاد إرساله بينبعت بنفس الرقم؛ أي تغيير بالطلب أو نجاحه = رقم جديد.
+
+## ما هو مبني فعليًا
 
 - تسجيل دخول برقم الهاتف + كود تحقق عبر تلغرام (Deep Link لفتح البوت لو الرقم غير مربوط)
 - اختيار فرع، تصفّح كتالوج (بحث + تصنيفات + pagination)
@@ -56,4 +62,4 @@ flutter analyze   # تحقق أولي من الأخطاء قبل أي تشغيل
   موجود وجاهز بالكود، بس ما تم ربطه بـ`firebase_messaging` package فعليًا
   (يحتاج ملفات إعداد Firebase حقيقية - `google-services.json`/`GoogleService-Info.plist`
   - من Firebase Console، ما بقدر أولّدها بدون مشروع Firebase حقيقي).
-- أيقونة التطبيق، splash screen مخصَّصة، توطين (localization) رسمي - حاليًا نص عربي مباشر بالكود بلا `intl` ARB files.
+- توطين (localization) رسمي - حاليًا نص عربي مباشر بالكود بلا `intl` ARB files.

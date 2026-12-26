@@ -36,7 +36,7 @@ public class ReturnInvoicePayment : Entity, IBranchOwned, IHasRowVersion
     {
         if (amount <= 0)
         {
-            throw new DomainException("Refund amount must be positive.");
+            throw new DomainException("مبلغ الاسترجاع لازم يكون أكبر من صفر.");
         }
 
         ReturnInvoiceId = returnInvoiceId;
@@ -54,7 +54,7 @@ public class ReturnInvoicePayment : Entity, IBranchOwned, IHasRowVersion
     {
         if (Status != PaymentStatus.Completed)
         {
-            throw new DomainException("Only a Completed refund can be reversed.");
+            throw new DomainException("الاسترجاع هاد انلغى من قبل.");
         }
 
         Status = PaymentStatus.Reversed;

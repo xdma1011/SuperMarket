@@ -13,6 +13,8 @@
   <div class="alert-banner">{{ errorMessage() }}</div>
 }
 
+<app-list-search [value]="search" placeholder="بحث باسم المورد…" (searched)="onSearch($event)"></app-list-search>
+
 <section class="table-panel">
   <div class="table-scroll">
     <table>

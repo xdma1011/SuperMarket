@@ -58,10 +58,10 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="DeleteButton" Grid.Column="0" Width="140" Height="42" Content="🗑 حذف المحدَّدة"
-                    Style="{StaticResource SecondaryButton}" Click="DeleteButton_Click" />
-            <Button x:Name="ResumeButton" Grid.Column="2" Width="170" Height="42" FontSize="14" Content="↩ رجّعها للشاشة"
-                    Click="ResumeButton_Click" />
+            <Button x:Name="DeleteButton" Grid.Column="0" Width="140" Height="42" Tag="&#xE74D;" Content="حذف المحدَّدة"
+                    Style="{StaticResource IconButton}" Click="DeleteButton_Click" />
+            <Button x:Name="ResumeButton" Grid.Column="2" Width="170" Height="42" FontSize="14" Tag="&#xE7A7;" Content="رجّعها للشاشة"
+                    Style="{StaticResource IconPrimaryButton}" Click="ResumeButton_Click" />
         </Grid>
     </Grid>
 </Window>

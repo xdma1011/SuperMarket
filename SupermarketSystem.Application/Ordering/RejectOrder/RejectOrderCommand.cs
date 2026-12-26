@@ -39,6 +39,13 @@ public sealed class RejectOrderHandler
             return Result.Failure(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));
         }
 
+        // طلب انباع فعلًا (فاتورته موجودة) ما بينرفض: الفاتورة والكاش بيضلوا والكوبون بيرجع للزبون.
+        if (await _context.SaleInvoices.AsNoTracking().AnyAsync(
+                s => s.ClientRequestId == order.Id && s.Status != Domain.Sales.SaleInvoiceStatus.Voided, cancellationToken))
+        {
+            return Result.Failure(Error.Conflict("Order.AlreadySold", "هالطلب انسجّلت فاتورته - كمّله (أو ألغِ الفاتورة من المبيعات) بدل ما ترفضه."));
+        }
+
         var userId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن رفض طلب بلا هوية مستخدم مصادَق عليها.");
 

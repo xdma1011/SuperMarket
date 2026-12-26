@@ -9,6 +9,9 @@ class Product {
   final String baseUnitId;
   final String baseUnitName;
 
+  /// عرض شغّال على الصنف ("3 بسعر 2") - للعرض بس، والسعر النهائي من السيرفر وقت التسليم.
+  final String? promotionTitle;
+
   Product({
     required this.id,
     required this.name,
@@ -18,6 +21,7 @@ class Product {
     required this.baseUnitName,
     this.description,
     this.primaryImageUrl,
+    this.promotionTitle,
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -30,6 +34,7 @@ class Product {
       primaryImageUrl: json['primaryImageUrl'] as String?,
       baseUnitId: json['baseUnitId'] as String? ?? '',
       baseUnitName: json['baseUnitName'] as String? ?? '',
+      promotionTitle: json['activePromotionTitle'] as String?,
     );
   }
 }

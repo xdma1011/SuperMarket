@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.Finance;
 using SupermarketSystem.Domain.Identity;
+using SupermarketSystem.Domain.Notifications;
 
 namespace SupermarketSystem.Application.Finance.CreateCapitalTransaction;
 
@@ -19,7 +21,9 @@ public sealed record CreateCapitalTransactionCommand(
     DateTime OccurredAtUtc,
     string? Notes,
     // رأس مال شريك (اختياري، 28/9/2026) - أساس نسبته من الربح بالكشف الشهري. لازم شريك رأس مال بنفس الفرع.
-    Guid? PartnerId = null);
+    Guid? PartnerId = null,
+    // مفتاح المحاولة (§3.2): بيصير هو نفسه رقم الحركة (Id)، فإعادة الإرسال بعد انقطاع ما بتسجّلها مرتين.
+    Guid? ClientRequestId = null);
 
 public sealed record CreateCapitalTransactionResponse(Guid CapitalTransactionId);
 
@@ -29,12 +33,12 @@ public static class CreateCapitalTransactionValidator
     {
         if (command.BranchId == Guid.Empty)
         {
-            return Error.Validation("CapitalTransaction.BranchRequired", "A branch is required.");
+            return Error.Validation("CapitalTransaction.BranchRequired", "اختار الفرع.");
         }
 
-        if (command.Amount <= 0)
+        if (MoneyInputPolicy.Round(command.Amount) <= 0)
         {
-            return Error.Validation("CapitalTransaction.AmountInvalid", "Capital transaction amount must be positive.");
+            return Error.Validation("CapitalTransaction.AmountInvalid", "المبلغ لازم يكون أكبر من صفر.");
         }
 
         return null;
@@ -67,11 +71,24 @@ public sealed class CreateCapitalTransactionHandler
             return Result.Failure<CreateCapitalTransactionResponse>(validationError);
         }
 
+        if (command.ClientRequestId is { } requestId
+            && await _context.CapitalTransactions.IgnoreQueryFilters().AsNoTracking().AnyAsync(t => t.Id == requestId, cancellationToken))
+        {
+            return Result.Success(new CreateCapitalTransactionResponse(requestId));
+        }
+
+        // تاريخ بالمستقبل كان بينحسب برأس المال الحالي وما بينحسب بالكشف - فالرقمين بيختلفوا.
+        if (!MoneyInputPolicy.IsPlausiblePastDate(command.OccurredAtUtc, _dateTimeProvider.UtcNow))
+        {
+            return Result.Failure<CreateCapitalTransactionResponse>(
+                Error.Validation("CapitalTransaction.DateInvalid", "تاريخ الحركة مش صحيح (لازم يكون اليوم أو قبل)."));
+        }
+
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)
         {
             return Result.Failure<CreateCapitalTransactionResponse>(
-                Error.NotFound("CapitalTransaction.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+                Error.NotFound("CapitalTransaction.BranchNotFound", "الفرع مش موجود."));
         }
 
         if (command.PartnerId is { } partnerId)
@@ -99,7 +116,8 @@ public sealed class CreateCapitalTransactionHandler
         try
         {
             transaction = new CapitalTransaction(
-                command.BranchId, command.Type, command.Amount, command.OccurredAtUtc, command.Notes, actorUserId, command.PartnerId);
+                command.BranchId, command.Type, MoneyInputPolicy.Round(command.Amount), command.OccurredAtUtc, command.Notes, actorUserId,
+                command.PartnerId, command.ClientRequestId);
         }
         catch (Domain.Common.DomainException ex)
         {
@@ -109,6 +127,8 @@ public sealed class CreateCapitalTransactionHandler
         _context.CapitalTransactions.Add(transaction);
         await _context.SaveChangesAsync(cancellationToken);
 
+        await NotifyIfCapitalOverdrawnAsync(transaction, cancellationToken);
+
         // حركة رأس مال بتاريخ رجعي بتغيّر نسب الشركاء لكشوف انتهت بعد هالتاريخ (رأس المال بيتحسب آخر الشهر) - بند 2.
         var affectedMonths = await PartnerStatementStaleness.MonthsAffectedByCapitalAsync(
             _context, command.BranchId, command.OccurredAtUtc, cancellationToken);
@@ -117,5 +137,28 @@ public sealed class CreateCapitalTransactionHandler
             $"انسجّلت حركة رأس مال ({command.Amount:0.000} د.أ) بتاريخ {command.OccurredAtUtc:yyyy-MM-dd} قبل نهاية هالشهر.", cancellationToken);
 
         return Result.Success(new CreateCapitalTransactionResponse(transaction.Id));
+    }
+
+    /// <summary>سحب رأس مال أكبر من اللي حاطه الشريك: مسموح (§1.6) بس بتنبيه خطير - زي سحبه فوق رصيد ربحه.</summary>
+    private async Task NotifyIfCapitalOverdrawnAsync(CapitalTransaction transaction, CancellationToken cancellationToken)
+    {
+        if (transaction.Type != CapitalTransactionType.Withdrawal || transaction.PartnerId is not { } partnerId)
+        {
+            return;
+        }
+
+        var capital = (await PartnerLedger.LoadCapitalBalancesAsync(_context, new[] { partnerId }, null, cancellationToken)).GetValueOrDefault(partnerId);
+        if (capital >= 0)
+        {
+            return;
+        }
+
+        var partnerName = await _context.Partners.AsNoTracking().Where(p => p.Id == partnerId).Select(p => p.FullName).FirstOrDefaultAsync(cancellationToken);
+        await _notificationDispatcher.NotifyAsync(
+            $"سحب رأس مال أكبر من رأس مال الشريك — {partnerName} ({transaction.Amount:0.000} د.أ)",
+            $"انسحب {transaction.Amount:0.000} د.أ من رأس مال {partnerName}، وصار رأس ماله {capital:0.000} د.أ (سالب). نصيبه من الأرباح بينحسب على صفر لحد ما يرجع موجب - راجع المبلغ.",
+            cancellationToken,
+            NotificationSeverity.Critical,
+            link: "/finance");
     }
 }

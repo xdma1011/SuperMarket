@@ -167,7 +167,7 @@ public sealed class GetPendingReviewsHandler
                 "ارتفاع سعر شراء",
                 x.Id,
                 x.ProductName,
-                $"سعر الوحدة {x.UnitCost:F2} بفاتورة {x.InvoiceNumber} - أعلى من المعتاد",
+                $"سعر الوحدة {x.UnitCost:0.000} بفاتورة {x.InvoiceNumber} - أعلى من المعتاد",
                 x.UnitCost,
                 x.BranchId,
                 x.CreatedAtUtc))

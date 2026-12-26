@@ -50,7 +50,7 @@ public sealed record CompleteCashClosingCountedDetailDto(Guid PaymentMethodId, d
 public sealed record CompleteCashClosingRequestDto(
     Guid BranchId, DateOnly BusinessDate, decimal CountedCash, List<CompleteCashClosingCountedDetailDto> CountedDetails,
     // بيعات لسه بالطابور المحلي لحظة التقفيل (بند 23) - معلومة للتفسير بس، بتنذكر بتنبيه الفرق عند الإدارة.
-    int PendingSalesCount = 0, decimal PendingSalesAmount = 0m);
+    int PendingSalesCount = 0, decimal PendingSalesAmount = 0m, Guid? ClientRequestId = null);
 
 /// <summary>بس الحقول اللي شاشة الكاشير فعليًا بتعرضها - التفاصيل حسب طريقة الدفع (Details) موجودة بالرد الفعلي بس غير مستخدَمة هون.</summary>
 public sealed record CompleteCashClosingResponseDto(Guid CashClosingId, decimal ExpectedCash, decimal CountedCash, decimal Variance);
@@ -150,7 +150,12 @@ public sealed record SaleInvoiceItemDetailDto(
 public sealed record SaleInvoiceDetailDto(
     Guid Id, string InvoiceNumber, int StatusCode, string StatusTitle,
     decimal TotalAmount, decimal TotalReturnedAmount, DateTime CreatedAtUtc,
-    List<SaleInvoiceItemDetailDto> Items);
+    List<SaleInvoiceItemDetailDto> Items,
+    List<RefundableMethodDto>? RefundableByMethod = null,
+    decimal RemainingDebt = 0m);
+
+/// <summary>أقصى مبلغ بيترجّع بكل طريقة دفع على الفاتورة.</summary>
+public sealed record RefundableMethodDto(Guid PaymentMethodId, string PaymentMethodName, decimal Amount);
 
 public sealed record SaleInvoiceSearchResult(bool Success, PagedResultDto<SaleInvoiceListItemDto>? Response, string? ErrorMessage);
 
@@ -493,12 +498,12 @@ public sealed class ApiClient
     public async Task<CashClosingResult> CompleteCashClosingAsync(
         Guid branchId, DateOnly businessDate, decimal countedCash,
         List<CompleteCashClosingCountedDetailDto> countedDetails, CancellationToken cancellationToken,
-        int pendingSalesCount = 0, decimal pendingSalesAmount = 0m)
+        int pendingSalesCount = 0, decimal pendingSalesAmount = 0m, Guid? clientRequestId = null)
     {
         try
         {
             var request = new CompleteCashClosingRequestDto(
-                branchId, businessDate, countedCash, countedDetails, pendingSalesCount, pendingSalesAmount);
+                branchId, businessDate, countedCash, countedDetails, pendingSalesCount, pendingSalesAmount, clientRequestId);
             var response = await _http.PostAsJsonAsync("cash-closings", request, cancellationToken);
 
             if (response.IsSuccessStatusCode)
@@ -680,6 +685,22 @@ public sealed class ApiClient
         }
     }
 
+    /// <summary>أقصى انتظار لإرسال البيعة والزبون واقف.</summary>
+    public static readonly TimeSpan SaleSendWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// إرسال البيعة لحظة البيع بلا ما يوقف الدور: جهاز السيرفر مطفي = ويندوز بيستنى ~21 ثانية، وسيرفر معلّق = 100 ثانية، وزر "إتمام
+    /// البيع" كان يضل مقفول والإيصال ما بيطلع كل هالوقت (25/12/2026). بعد الحد البيعة بتنحسب "بالطابور" (محفوظة من قبل) والمزامنة بتبعتها
+    /// بنفس المفتاح. عمدًا بلا إلغاء للطلب: إلغاء بنص تجديد التوكن بيضيّع الـrefresh token الجديد وبيطلّع الكاشير من الجلسة.
+    /// </summary>
+    public async Task<PendingSaleSendResult> SendSaleNowAsync(PendingSale pendingSale)
+    {
+        var sending = SendPendingSaleAsync(pendingSale, CancellationToken.None);
+        return await Task.WhenAny(sending, Task.Delay(SaleSendWait)) == sending
+            ? await sending
+            : new PendingSaleSendResult(Success: false, ErrorMessage: "السيرفر تأخر بالرد - البيعة محفوظة وبتنبعت لحالها.", IsConnectivityFailure: true);
+    }
+
     /// <summary>
     /// POST /cashier-sync/report-discarded-pending-sale — أفضل-محاولة صريحة
     /// (راجع PendingQueueWindow.DiscardButton_Click): تُستدعى *قبل* الحذف
@@ -741,7 +762,7 @@ public sealed class ApiClient
     /// </summary>
     public async Task<UploadInvoiceDraftResult> UploadPurchaseInvoiceDraftAsync(
         Guid branchId, byte[] imageBytes, string fileName, string contentType,
-        decimal? paidNowAmount, Guid? paidNowPaymentMethodId, CancellationToken cancellationToken)
+        decimal? paidNowAmount, Guid? paidNowPaymentMethodId, CancellationToken cancellationToken, Guid? clientRequestId = null)
     {
         try
         {
@@ -754,6 +775,11 @@ public sealed class ApiClient
             if (paidNowAmount is { } amount && paidNowPaymentMethodId is { } methodId)
             {
                 query += $"&paidNowAmount={amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}&paidNowPaymentMethodId={methodId}";
+            }
+
+            if (clientRequestId is { } requestId)
+            {
+                query += $"&clientRequestId={requestId}";
             }
 
             var response = await _http.PostAsync(query, content, cancellationToken);

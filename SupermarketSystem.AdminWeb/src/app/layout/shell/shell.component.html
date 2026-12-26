@@ -107,6 +107,7 @@
       <div class="session-detail">{{ authService.currentUserFullName() }}</div>
       <div class="session-links">
         <button type="button" class="logout-link" (click)="toggleArrangeMode()">{{ arrangeMode() ? 'إنهاء الترتيب' : 'ترتيب القائمة' }}</button>
+        <a class="logout-link" routerLink="/change-password">البصمة وكلمة السر</a>
         <button type="button" class="logout-link" (click)="logout()">تسجيل الخروج</button>
       </div>
     </div>
@@ -132,43 +133,9 @@
         </svg>
       </button>
 
-      <div class="search-wrap" (click)="$event.stopPropagation()">
-        <label class="search-box">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
-            <circle cx="6.8" cy="6.8" r="4.6"></circle>
-            <line x1="10.2" y1="10.2" x2="14" y2="14"></line>
-          </svg>
-          <input
-            #searchInput
-            type="text"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchInput($event)"
-            (keydown.enter)="onSearchEnter()"
-            (focus)="hasQuery() && allResults().length > 0 ? searchOpen.set(true) : null"
-            placeholder="بحث: صفحة، منتج، فاتورة، مورد…"
-          />
-          <kbd class="search-kbd">Ctrl K</kbd>
-          @if (hasQuery()) {
-            <button type="button" class="clear-btn" (click)="clearQuery()" aria-label="مسح البحث">×</button>
-          }
-        </label>
-
-        @if (searchOpen()) {
-          <div class="search-dropdown" (click)="$event.stopPropagation()">
-            @for (r of allResults(); track r.type + r.id) {
-              <button type="button" class="search-result-row" [class.page-result]="r.type === 'page'" (click)="goToResult(r)">
-                <span class="search-result-type">{{ r.typeLabel }}</span>
-                <span class="search-result-label">{{ r.label }}</span>
-                <span class="search-result-sub">{{ r.sublabel }}</span>
-              </button>
-            }
-            @if (searching()) {
-              <div class="search-empty">جارٍ البحث…</div>
-            } @else if (allResults().length === 0) {
-              <div class="search-empty">لا نتائج مطابقة.</div>
-            }
-          </div>
-        }
+      <div class="searches">
+        <app-global-search kind="records" shortcut="k"></app-global-search>
+        <app-global-search kind="documents" shortcut="i"></app-global-search>
       </div>
 
       <div class="spacer"></div>

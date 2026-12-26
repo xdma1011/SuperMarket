@@ -7,5 +7,6 @@ describe('UsersOperation enum', () => {
     expect(UsersOperation.List).toBe('');
     expect(UsersOperation.Update).toBe('{userId}');
     expect(UsersOperation.ListRoles).toBe('roles');
+    expect(UsersOperation.ResetPassword).toBe('{userId}/reset-password');
   });
 });

@@ -152,6 +152,20 @@ describe('UsersComponent', () => {
       expect(apiClientSpy.put).toHaveBeenCalled();
     });
 
+    it('التعديل بكلمة سر جديدة بيبعتها لـreset-password، وبلاها ما بيبعت', async () => {
+      apiClientSpy.put.and.returnValue(of({}));
+      apiClientSpy.post.and.returnValue(of({}));
+      component.openEditForm(sampleUser);
+      await component.submit();
+      expect(apiClientSpy.post).not.toHaveBeenCalled();
+
+      component.openEditForm(sampleUser);
+      component.password = 'secret1';
+      await component.submit();
+      expect(apiClientSpy.post.calls.mostRecent().args as unknown[])
+        .toEqual(['users', '{userId}/reset-password', { newPassword: 'secret1' }, { userId: 'u1' }]);
+    });
+
     it('ينشئ مستخدمًا جديدًا بإيميل تلقائي لو ما أدخل إيميل', async () => {
       component.fullName = 'أحمد';
       component.selectedRoleId = 'r1';

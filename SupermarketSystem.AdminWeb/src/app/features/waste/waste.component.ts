@@ -3,7 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { ProductsOperation, BranchesOperation, InventoryOperation } from '../../core/api/operations';
 import { AuthService } from '../../core/services/auth.service';
@@ -75,6 +77,8 @@ export class WasteComponent implements OnInit {
   /** الشركة عوّضت البضاعة - ما بتنحسب خسارة بكشف الربح الشهري. */
   isReplacedBySupplier = false;
 
+  private readonly issueRequestId = new StableRequestId();
+
   constructor(private readonly apiClient: ApiClient) {}
 
   ngOnInit(): void {
@@ -87,8 +91,8 @@ export class WasteComponent implements OnInit {
 
     try {
       const [productsResult, branchesResult] = await Promise.all([
-        firstValueFrom(this.apiClient.get<PagedResult<ProductDto>>(ApiController.Products, ProductsOperation.List, undefined, { pageSize: 500 })),
-        firstValueFrom(this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 }))
+        firstValueFrom(allPages<PagedResult<ProductDto>>(this.apiClient, ApiController.Products, ProductsOperation.List)),
+        firstValueFrom(allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List))
       ]);
 
       this.products.set(productsResult.items);
@@ -142,17 +146,19 @@ export class WasteComponent implements OnInit {
     this.successMessage.set(null);
 
     try {
+      const body = {
+        productId: this.selectedProductId,
+        productUnitId: this.selectedUnitId,
+        branchId: this.selectedBranchId,
+        quantity: this.quantity,
+        reason: this.reason,
+        notes: this.notes.trim() || null,
+        isReplacedBySupplier: this.isReplacedBySupplier
+      };
       await firstValueFrom(
-        this.apiClient.post(ApiController.Inventory, InventoryOperation.RecordWasteIssue, {
-          productId: this.selectedProductId,
-          productUnitId: this.selectedUnitId,
-          branchId: this.selectedBranchId,
-          quantity: this.quantity,
-          reason: this.reason,
-          notes: this.notes.trim() || null,
-          isReplacedBySupplier: this.isReplacedBySupplier
-        })
+        this.apiClient.post(ApiController.Inventory, InventoryOperation.RecordWasteIssue, { ...body, clientRequestId: this.issueRequestId.for(body) })
       );
+      this.issueRequestId.done();
 
       this.successMessage.set('تم تسجيل التلف/الهلاك بنجاح، ونقص المخزون فورًا.');
       this.quantity = null;

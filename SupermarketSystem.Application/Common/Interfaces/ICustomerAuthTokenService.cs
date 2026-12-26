@@ -9,11 +9,7 @@ public sealed record CustomerAccessTokenResult(string Token, DateTime ExpiresAtU
 /// للإبطال الفوري - فقط إثبات "هذا الطلب من صاحب رقم الهاتف X فعلًا"
 /// بعد التحقق عبر تلغرام.
 ///
-/// ⚠️ تنبيه صريح: الخطوة التالية غير المنفَّذة بعد هي ربط هذا التوكن
-/// فعليًا بـPlaceOrder/GetCustomerOrders/FileComplaint/RateOrder (حاليًا
-/// AllowAnonymous بمعامل CustomerPhone/CustomerId موثوق بلا تحقق - راجع
-/// تعليقات ⚠️ بتلك الـendpoints). هذا الملف يبني آلية إصدار/تحقق التوكن
-/// فقط، لا يُفعّلها بعد بنقاط النهاية القائمة.
+/// مفروض على كل endpoints تطبيق الزبائن (CustomerAuthentication + RequireCustomer).
 /// </summary>
 public interface ICustomerAuthTokenService
 {

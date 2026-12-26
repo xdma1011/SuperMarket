@@ -56,6 +56,14 @@ public sealed class UpdateAdminSettingHandler
                 Error.Validation("AdminSettings.InvalidValue", $"هامش التكلفة التقديرية لازم يكون بين 0 و{CostingSettingsKeys.MaxEstimatedMarginPercent:0}."));
         }
 
+        if (command.Key == Sales.AtCostWithdrawal.EmployeeSaleSettingsKeys.MarkupPercent
+            && (!decimal.TryParse(normalizedValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var markup)
+                || markup < 0 || markup > Sales.AtCostWithdrawal.EmployeeSaleSettingsKeys.MaxMarkupPercent))
+        {
+            return Result.Failure<UpdateAdminSettingResponse>(
+                Error.Validation("AdminSettings.InvalidValue", "نسبة البيع للموظف لازم تكون بين 0 و100."));
+        }
+
         var setting = await _context.SystemSettings
             .FirstOrDefaultAsync(s => s.Key == command.Key, cancellationToken);
 

@@ -98,17 +98,19 @@ public sealed class GetSalesSummaryHandler
             return new SalesSummaryPeriodDto(fromUtc, toUtc, 0, 0m, 0m, 0m, 0m);
         }
 
-        var totalPromotions = await _context.SaleInvoiceItems.AsNoTracking()
-            .Join(invoices, i => i.SaleInvoiceId, s => s.Id, (i, s) => i.PromotionAmount)
-            .SumAsync(cancellationToken);
+        var lineTotals = await _context.SaleInvoiceItems.AsNoTracking()
+            .Join(invoices, i => i.SaleInvoiceId, s => s.Id, (i, s) => i)
+            .GroupBy(_ => 1)
+            .Select(g => new { Promotions = g.Sum(i => i.PromotionAmount), Discounts = g.Sum(i => i.DiscountSnapshot) })
+            .FirstOrDefaultAsync(cancellationToken);
 
         return new SalesSummaryPeriodDto(
             fromUtc, toUtc,
             aggregate.InvoiceCount,
             aggregate.TotalSales,
-            aggregate.TotalDiscounts,
+            aggregate.TotalDiscounts + (lineTotals?.Discounts ?? 0m),
             aggregate.TotalReturnedAmount,
             aggregate.TotalSales - aggregate.TotalReturnedAmount,
-            totalPromotions);
+            lineTotals?.Promotions ?? 0m);
     }
 }

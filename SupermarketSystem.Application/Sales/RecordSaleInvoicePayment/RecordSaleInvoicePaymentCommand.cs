@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
 
@@ -46,7 +47,8 @@ public sealed class RecordSaleInvoicePaymentHandler
     public async Task<Result<RecordSaleInvoicePaymentResponse>> HandleAsync(
         RecordSaleInvoicePaymentCommand command, CancellationToken cancellationToken)
     {
-        if (command.Amount <= 0)
+        var amount = MoneyInputPolicy.Round(command.Amount);
+        if (amount <= 0)
         {
             return Result.Failure<RecordSaleInvoicePaymentResponse>(
                 Error.Validation("Payment.AmountMustBePositive", "قيمة الدفعة يجب أن تكون موجبة."));
@@ -78,6 +80,13 @@ public sealed class RecordSaleInvoicePaymentHandler
                 Error.BusinessRule("Payment.InvoiceVoided", "لا يمكن تسجيل دفعة على فاتورة ملغاة."));
         }
 
+        // دين الموظف مجموع كل مشترياته وسلفه ناقص اللي انخصم من رواتبه، والفاتورة لحالها ما بتعرف إذا انخصمت - دفعة هون ممكن تحصّله مرتين.
+        if (invoice.EmployeeId is not null && invoice.IsDeductedFromShare)
+        {
+            return Result.Failure<RecordSaleInvoicePaymentResponse>(Error.BusinessRule(
+                "Payment.DeductedFromSalary", "هالفاتورة مسجّلة على حساب موظف وبتنخصم من راتبه - سدادها من صفحة الموظفين."));
+        }
+
         var paymentMethod = await _context.PaymentMethods.AsNoTracking()
             .FirstOrDefaultAsync(pm => pm.Id == command.PaymentMethodId && pm.IsActive, cancellationToken);
         if (paymentMethod is null)
@@ -89,11 +98,18 @@ public sealed class RecordSaleInvoicePaymentHandler
         var userId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن تسجيل دفعة بلا هوية مستخدم مصادَق عليها.");
 
+        var remaining = invoice.RemainingDebt;
+        if (amount > MoneyInputPolicy.Round(remaining))
+        {
+            return Result.Failure<RecordSaleInvoicePaymentResponse>(Error.Validation(
+                "Payment.ExceedsInvoiceTotal", $"الباقي على الفاتورة {remaining:0.000} د.أ بس - ما بينفع تدفع أكتر منه."));
+        }
+
         Domain.Sales.SaleInvoicePayment newPayment;
         try
         {
             newPayment = invoice.AddPayment(
-                command.PaymentMethodId, command.Amount, userId, invoice.BranchId,
+                command.PaymentMethodId, MoneyInputPolicy.SettleAmount(amount, remaining), userId, invoice.BranchId,
                 command.ExternalReference, command.ClientRequestId);
         }
         catch (Domain.Common.DomainException ex)
@@ -111,7 +127,7 @@ public sealed class RecordSaleInvoicePaymentHandler
             _context.CashDrawerLogs.Add(new CashDrawerLog(
                 invoice.BranchId,
                 CashDrawerMovementType.SaleCashIn,
-                command.Amount,
+                amount,
                 CashDrawerReferenceType.SaleInvoicePayment,
                 newPayment.Id,
                 userId,
@@ -123,7 +139,7 @@ public sealed class RecordSaleInvoicePaymentHandler
             await _context.SaveChangesAsync(ct);
 
             return Result.Success(new RecordSaleInvoicePaymentResponse(
-                newPayment.Id, invoice.TotalPaidAmount, invoice.TotalAmount - invoice.TotalPaidAmount));
+                newPayment.Id, invoice.TotalPaidAmount, invoice.RemainingDebt));
         }, cancellationToken);
     }
 }

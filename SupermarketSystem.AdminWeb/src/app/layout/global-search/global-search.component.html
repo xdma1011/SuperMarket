@@ -1,0 +1,58 @@
+<label class="box" [class.documents]="kind === 'documents'">
+  @if (kind === 'documents') {
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 2h9l4 4v16H6z"></path><path d="M9 12h7M9 16h7"></path>
+    </svg>
+  } @else {
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <circle cx="6.8" cy="6.8" r="4.6"></circle><line x1="10.2" y1="10.2" x2="14" y2="14"></line>
+    </svg>
+  }
+  <input
+    #input
+    type="text"
+    enterkeyhint="search"
+    autocomplete="off"
+    [attr.aria-label]="label"
+    [placeholder]="placeholder"
+    [ngModel]="query()"
+    (ngModelChange)="onInput($event)"
+    (focus)="open.set(query().trim().length > 0)"
+    (keydown.enter)="goToActive()"
+    (keydown.arrowdown)="move($event, 1)"
+    (keydown.arrowup)="move($event, -1)"
+    (keydown.escape)="open.set(false)"
+  />
+  <kbd>Ctrl {{ shortcut.toUpperCase() }}</kbd>
+  @if (query()) {
+    <button type="button" class="clear" (click)="clear()" aria-label="مسح البحث">×</button>
+  }
+</label>
+
+@if (open()) {
+  <div class="results">
+    @for (hit of hits(); track hit.link + hit.title; let i = $index) {
+      <button type="button" class="hit" [class.active]="i === active()" [class.local]="hit.type === 'page' || hit.type === 'report'" (click)="go(hit)">
+        <span class="type">{{ hit.typeLabel }}</span>
+        <span class="text">
+          <span class="title">{{ hit.title }}</span>
+          @if (hit.subtitle || hit.atUtc) {
+            <small>{{ hit.subtitle }}@if (hit.subtitle && hit.atUtc) { · }@if (hit.atUtc) {<bdi>{{ hit.atUtc | date: 'yyyy-MM-dd HH:mm' }}</bdi>}</small>
+          }
+        </span>
+        @if (hit.amount !== null && hit.amount !== undefined) {
+          <span class="amount">{{ hit.amount | number: '1.3-3' }}</span>
+        }
+      </button>
+    }
+    @if (searching()) {
+      <div class="empty">جارٍ البحث…</div>
+    } @else if (failed()) {
+      <div class="empty">تعذّر البحث. جرّب مرة تانية.</div>
+    } @else if (hits().length === 0) {
+      <div class="empty">
+        {{ query().trim().length < 2 ? 'اكتب حرفين أو أكتر.' : kind === 'documents' ? 'ما في فاتورة أو مستند مطابق.' : 'ما في نتائج. رقم فاتورة؟ دوّر بخانة الفواتير.' }}
+      </div>
+    }
+  </div>
+}

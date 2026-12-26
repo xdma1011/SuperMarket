@@ -30,7 +30,7 @@ public static class FinanceEndpoints
         {
             var command = new CreateExpenseCommand(
                 request.BranchId, request.Category, request.Amount, request.PaymentDateUtc,
-                request.PeriodYear, request.PeriodMonth, request.Notes, request.ExpenseTypeId, request.PaidFromDrawer);
+                request.PeriodYear, request.PeriodMonth, request.Notes, request.ExpenseTypeId, request.PaidFromDrawer, request.ClientRequestId);
 
             var result = await handler.HandleAsync(command, cancellationToken);
             return result.ToHttpResult(response => Results.Created($"/api/v1/finance/expenses/{response.ExpenseId}", response));
@@ -93,7 +93,7 @@ public static class FinanceEndpoints
             CancellationToken cancellationToken) =>
         {
             var command = new CreateCapitalTransactionCommand(
-                request.BranchId, request.Type, request.Amount, request.OccurredAtUtc, request.Notes, request.PartnerId);
+                request.BranchId, request.Type, request.Amount, request.OccurredAtUtc, request.Notes, request.PartnerId, request.ClientRequestId);
 
             var result = await handler.HandleAsync(command, cancellationToken);
             return result.ToHttpResult(response => Results.Created($"/api/v1/finance/capital-transactions/{response.CapitalTransactionId}", response));
@@ -137,12 +137,13 @@ public static class FinanceEndpoints
 
     public sealed record CreateExpenseRequest(
         Guid BranchId, ExpenseCategory? Category, decimal Amount, DateTime PaymentDateUtc,
-        int PeriodYear, int PeriodMonth, string? Notes, Guid? ExpenseTypeId = null, bool PaidFromDrawer = false);
+        int PeriodYear, int PeriodMonth, string? Notes, Guid? ExpenseTypeId = null, bool PaidFromDrawer = false, Guid? ClientRequestId = null);
 
     public sealed record UpdateExpenseTypeRequest(string Name, bool IsActive);
 
     public sealed record MoveExpenseTypeRequest(bool Up);
 
     public sealed record CreateCapitalTransactionRequest(
-        Guid BranchId, CapitalTransactionType Type, decimal Amount, DateTime OccurredAtUtc, string? Notes, Guid? PartnerId = null);
+        Guid BranchId, CapitalTransactionType Type, decimal Amount, DateTime OccurredAtUtc, string? Notes, Guid? PartnerId = null,
+        Guid? ClientRequestId = null);
 }

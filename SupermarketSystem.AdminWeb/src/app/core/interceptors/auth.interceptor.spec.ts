@@ -88,4 +88,57 @@ describe('authInterceptor', () => {
       }
     });
   });
+
+  describe('تجديد الجلسة عند 401', () => {
+    function withToken(refreshed: boolean): void {
+      let token = 'old';
+      Object.defineProperty(authServiceSpy, 'accessToken', { value: () => token });
+      Object.defineProperty(authServiceSpy, 'refreshSession', {
+        value: jasmine.createSpy('refreshSession').and.callFake(() => {
+          if (refreshed) token = 'new';
+          return Promise.resolve(refreshed);
+        })
+      });
+    }
+
+    it('بيجدّد وبيعيد نفس الطلب بالتوكن الجديد بلا ما يطلع المستخدم', (done) => {
+      withToken(true);
+      const seen: (string | null)[] = [];
+      const next: HttpHandlerFn = r => {
+        seen.push(r.headers.get('Authorization'));
+        return seen.length === 1 ? throwError(() => new HttpErrorResponse({ status: 401 })) : of(new HttpResponse({ status: 200 }));
+      };
+      run(new HttpRequest('POST', '/api/v1/sales', { a: 1 }), next).subscribe(() => {
+        expect(seen).toEqual(['Bearer old', 'Bearer new']);
+        expect(authServiceSpy.forceLogoutLocally).not.toHaveBeenCalled();
+        done();
+      });
+    });
+
+    it('التجديد مرفوض: بيطلع لصفحة الدخول ومرة وحدة بس', (done) => {
+      withToken(false);
+      let calls = 0;
+      const next: HttpHandlerFn = () => { calls++; return throwError(() => new HttpErrorResponse({ status: 401 })); };
+      run(new HttpRequest('GET', '/api/v1/branches'), next).subscribe({
+        error: () => {
+          expect(calls).toBe(1);
+          expect(authServiceSpy.forceLogoutLocally).toHaveBeenCalledTimes(1);
+          done();
+        }
+      });
+    });
+
+    it('401 حتى بالتوكن الجديد: ما بيلفّ للأبد', (done) => {
+      withToken(true);
+      let calls = 0;
+      const next: HttpHandlerFn = () => { calls++; return throwError(() => new HttpErrorResponse({ status: 401 })); };
+      run(new HttpRequest('GET', '/api/v1/branches'), next).subscribe({
+        error: () => {
+          expect(calls).toBe(2);
+          expect(authServiceSpy.forceLogoutLocally).toHaveBeenCalledTimes(1);
+          done();
+        }
+      });
+    });
+  });
 });

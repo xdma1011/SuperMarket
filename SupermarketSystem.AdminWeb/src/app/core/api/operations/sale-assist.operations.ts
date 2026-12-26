@@ -2,7 +2,8 @@
 export enum SaleAssistOperation {
   ScanLookup = 'scan-lookup',
   AtCostQuote = 'at-cost/quote',
-  AtCostComplete = 'at-cost'
+  AtCostComplete = 'at-cost',
+  AtCostEmployees = 'at-cost/employees'
 }
 
 /** ApiController.PreparedOrders - طلبات مساعد الكاشير. */

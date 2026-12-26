@@ -69,7 +69,19 @@ if errorlevel 1 (
 )
 echo.
 
-echo === 6. Migrations status ===
+echo === 6. Database choice (once per shop) ===
+if not exist "%API_PROJECT_DIR%appsettings.Local.json" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\choose-database.ps1" -ApiProject "%API_PROJECT%" -DbProject "%DB_PROJECT%"
+    if errorlevel 1 (
+        echo [FAILED] Database setup did not finish - run choose-database.bat again.
+        goto :end_fail
+    )
+) else (
+    echo   Already chosen - kept as is ^(appsettings.Local.json^).
+)
+echo.
+
+echo === 6b. Migrations status ===
 set "MIGRATIONS_LOG=%TEMP%\_setup_migrations_list_%RANDOM%.txt"
 dotnet ef migrations list --project "%DB_PROJECT%" --startup-project "%API_PROJECT%" --no-build > "%MIGRATIONS_LOG%" 2>&1
 set "MIGRATIONS_LIST_RESULT=%errorlevel%"

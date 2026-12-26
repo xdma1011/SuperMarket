@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PaymentMethodsOperation, PreparedOrdersOperation, SaleAssistOperation } from '../../core/api/operations';
@@ -101,6 +102,9 @@ const CAMERA_REPEAT_MS = 1800;
 })
 export class QuickScanComponent implements OnInit, OnDestroy {
   private readonly openOrdersRequest = latestRequest();
+  private readonly quoteRequest = latestRequest();
+  private readonly employeesRequest = latestRequest();
+  private readonly atCostRequestId = new StableRequestId();
   private readonly apiClient = inject(ApiClient);
   private readonly auth = inject(AuthService);
   private readonly permissions = inject(PermissionsService);
@@ -130,9 +134,13 @@ export class QuickScanComponent implements OnInit, OnDestroy {
   readonly paymentMethods = signal<PaymentMethodDto[]>([]);
   settlement: 'pay' | 'deduct' = 'pay';
   paymentMethodId = '';
+  /** لمين البضاعة: إلي (صاحب المحل/شريك) أو لموظف (التكلفة + النسبة من الإعدادات). */
+  buyer: 'me' | 'employee' = 'me';
+  employeeId = '';
+  readonly employees = signal<{ id: string; fullName: string }[]>([]);
 
   readonly itemCount = computed(() => this.lines().reduce((sum, l) => sum + l.quantity, 0));
-  readonly estimatedTotal = computed(() => this.lines().reduce((sum, l) => sum + l.quantity * l.unitPrice, 0));
+  readonly estimatedTotal = computed(() => this.lines().reduce((sum, l) => sum + Math.round(l.quantity * l.unitPrice * 1000 + 1e-7) / 1000, 0));
 
   private lastCameraCode = '';
   private lastCameraAt = 0;
@@ -164,6 +172,7 @@ export class QuickScanComponent implements OnInit, OnDestroy {
     this.lastTicket.set(null);
     if (mode === 'at-cost') {
       void this.loadPaymentMethods();
+      void this.loadEmployees();
       this.scheduleQuote();
     } else {
       this.quote.set(null);
@@ -173,6 +182,7 @@ export class QuickScanComponent implements OnInit, OnDestroy {
   async onBranchChange(): Promise<void> {
     this.clearMessages();
     this.scheduleQuote();
+    if (this.mode() === 'at-cost') void this.loadEmployees();
     await this.loadOpenOrders();
   }
 
@@ -341,24 +351,55 @@ export class QuickScanComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** موظفين الفرع المختار بس - الفاتورة والراتب لنفس الفرع. */
+  private async loadEmployees(): Promise<void> {
+    this.employeeId = '';
+    this.employees.set([]);
+    if (!this.branchId) return;
+    try {
+      const employees = await this.employeesRequest.run(this.apiClient.get<{ id: string; fullName: string }[]>(
+        ApiController.Sales, SaleAssistOperation.AtCostEmployees, undefined, { branchId: this.branchId }));
+      this.employees.set(Array.isArray(employees) ? employees : []);
+    } catch (err) {
+      if (isRequestCancelled(err)) return;
+    }
+    if (this.employees().length === 0 && this.buyer === 'employee') this.setBuyer('me');
+  }
+
+  setBuyer(buyer: 'me' | 'employee'): void {
+    if (buyer === this.buyer) return;
+    this.buyer = buyer;
+    this.clearMessages();
+    this.scheduleQuote();
+  }
+
+  get employeeName(): string {
+    return this.employees().find(e => e.id === this.employeeId)?.fullName ?? '';
+  }
+
   private scheduleQuote(): void {
     if (this.mode() !== 'at-cost') return;
     if (this.quoteTimer) clearTimeout(this.quoteTimer);
+    // السلة تغيّرت: التسعيرة اللي ع الشاشة لسلة قديمة - التأكيد بيوقف لحد ما توصل الجديدة.
+    this.quoting.set(true);
     this.quoteTimer = setTimeout(() => void this.refreshQuote(), 350);
   }
 
   async refreshQuote(): Promise<void> {
     if (this.mode() !== 'at-cost') return;
     if (this.lines().length === 0) {
+      this.quoteRequest.cancel();
       this.quote.set(null);
+      this.quoting.set(false);
       return;
     }
 
     this.quoting.set(true);
     try {
-      const quote = await firstValueFrom(
+      const quote = await this.quoteRequest.run(
         this.apiClient.post<AtCostQuote>(ApiController.Sales, SaleAssistOperation.AtCostQuote, {
           branchId: this.branchId,
+          forEmployee: this.buyer === 'employee',
           items: this.lines().map(l => ({ productId: l.productId, productUnitId: l.productUnitId, quantity: l.quantity }))
         })
       );
@@ -370,6 +411,7 @@ export class QuickScanComponent implements OnInit, OnDestroy {
         }))
       );
     } catch (err) {
+      if (isRequestCancelled(err)) return;
       this.quote.set(null);
       this.errorMessage.set(this.errorDetail(err) ?? 'تعذّر حساب التكلفة.');
     } finally {
@@ -390,8 +432,17 @@ export class QuickScanComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const how = this.settlement === 'pay' ? 'بتدفع حقها' : 'تنخصم منك';
-    if (!confirm(`سحب ${this.itemCount()} قطعة بسعر التكلفة ${quote.total.toFixed(3)} د.أ (${how})؟`)) return;
+    const forEmployee = this.buyer === 'employee';
+    if (forEmployee && !this.employeeId) {
+      this.errorMessage.set('اختار الموظف.');
+      return;
+    }
+
+    const how = forEmployee
+      ? this.settlement === 'pay' ? 'بيدفع حقها' : 'تنخصم من راتبه'
+      : this.settlement === 'pay' ? 'بتدفع حقها' : 'تنخصم منك';
+    const what = forEmployee ? `بيع ${this.itemCount()} قطعة للموظف ${this.employeeName} بـ` : `سحب ${this.itemCount()} قطعة بسعر التكلفة `;
+    if (!confirm(`${what}${quote.total.toFixed(3)} د.أ (${how})؟`)) return;
 
     this.submitting.set(true);
     this.clearMessages();
@@ -399,9 +450,10 @@ export class QuickScanComponent implements OnInit, OnDestroy {
       const response = await firstValueFrom(
         this.apiClient.post<AtCostResponse>(ApiController.Sales, SaleAssistOperation.AtCostComplete, {
           branchId: this.branchId,
-          clientRequestId: crypto.randomUUID(),
+          clientRequestId: this.atCostRequestId.for([this.branchId, forEmployee ? this.employeeId : null, this.settlement, this.paymentMethodId, this.lines().map(l => [l.productUnitId, l.quantity])]),
           deductFromShare: this.settlement === 'deduct',
           paymentMethodId: this.settlement === 'pay' ? this.paymentMethodId : null,
+          employeeId: forEmployee ? this.employeeId : null,
           items: quote.lines.map(q => ({
             productId: q.productId,
             productUnitId: q.productUnitId,
@@ -410,10 +462,13 @@ export class QuickScanComponent implements OnInit, OnDestroy {
           }))
         })
       );
+      this.atCostRequestId.done();
       this.successMessage.set(
-        response.deductFromShare
+        forEmployee && response.deductFromShare
+          ? `✓ انسجّلت (${response.invoiceNumber}) بـ${response.totalAmount.toFixed(3)} د.أ على ${this.employeeName} - بتنخصم من راتبه.`
+          : response.deductFromShare
           ? `✓ انسجّل السحب (${response.invoiceNumber}) بـ${response.totalAmount.toFixed(3)} د.أ - عليك لحد ما ينخصم من نصيبك.`
-          : `✓ انسجّل السحب (${response.invoiceNumber}) - حط ${response.totalAmount.toFixed(3)} د.أ بالصندوق.`
+          : `✓ ${forEmployee ? 'انسجّل البيع' : 'انسجّل السحب'} (${response.invoiceNumber}) - حط ${response.totalAmount.toFixed(3)} د.أ بالصندوق.`
       );
       this.clearCart();
     } catch (err) {

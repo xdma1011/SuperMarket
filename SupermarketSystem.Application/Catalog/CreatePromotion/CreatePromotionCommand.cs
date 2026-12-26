@@ -40,7 +40,7 @@ public sealed class CreatePromotionHandler
         if (!productExists)
         {
             return Result.Failure<CreatePromotionResponse>(
-                Error.NotFound("Promotion.ProductNotFound", $"Product '{command.ProductId}' was not found."));
+                Error.NotFound("Promotion.ProductNotFound", "الصنف مش موجود."));
         }
 
         IReadOnlyList<Guid> targetBranchIds = command.BranchIds is { Count: > 0 }
@@ -50,7 +50,7 @@ public sealed class CreatePromotionHandler
         if (targetBranchIds.Count == 0)
         {
             return Result.Failure<CreatePromotionResponse>(
-                Error.Validation("Promotion.NoBranches", "No active branches exist to attach this promotion to."));
+                Error.Validation("Promotion.NoBranches", "ما في فروع فعّالة لنربط العرض فيها."));
         }
 
         var branchesExist = await _context.Branches.AsNoTracking()
@@ -59,7 +59,7 @@ public sealed class CreatePromotionHandler
         if (missingBranchId != Guid.Empty)
         {
             return Result.Failure<CreatePromotionResponse>(
-                Error.NotFound("Promotion.BranchNotFound", $"Branch '{missingBranchId}' was not found."));
+                Error.NotFound("Promotion.BranchNotFound", "الفرع مش موجود."));
         }
 
         Promotion promotion;

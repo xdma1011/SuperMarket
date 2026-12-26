@@ -23,6 +23,8 @@ echo === API: !API_PROJECT! ===
 echo === Usually http://localhost:5000/swagger - the certain URL is the "Now listening on:" line below ===
 echo === Ctrl+C stops the server ===
 echo.
+rem Customer app on Chrome (run\4-customer-app.bat, choice 1). Local runs only - a published server does not use this file.
+if not defined Cors__AdditionalOrigins__0 set "Cors__AdditionalOrigins__0=http://localhost:5300"
 dotnet run --project "!API_PROJECT!"
 if errorlevel 1 (
     echo [FAILED] dotnet run exited with an error - see messages above.

@@ -20,28 +20,28 @@ public static class CreateProductBranchValidator
     {
         if (command.ProductId == Guid.Empty)
         {
-            return Error.Validation("ProductBranch.ProductRequired", "A product is required.");
+            return Error.Validation("ProductBranch.ProductRequired", "اختار الصنف.");
         }
 
         if (command.BranchId == Guid.Empty)
         {
-            return Error.Validation("ProductBranch.BranchRequired", "A branch is required.");
+            return Error.Validation("ProductBranch.BranchRequired", "اختار الفرع.");
         }
 
         if (command.SellingPrice < 0)
         {
-            return Error.Validation("ProductBranch.SellingPriceNegative", "Selling price cannot be negative.");
+            return Error.Validation("ProductBranch.SellingPriceNegative", "سعر البيع ما بيصير يكون بالسالب.");
         }
 
         if (command.MinimumStock is < 0 || command.MaximumStock is < 0)
         {
-            return Error.Validation("ProductBranch.StockThresholdNegative", "Stock thresholds cannot be negative.");
+            return Error.Validation("ProductBranch.StockThresholdNegative", "حدود المخزون ما بيصير تكون بالسالب.");
         }
 
         if (command.MinimumStock is not null && command.MaximumStock is not null
             && command.MinimumStock > command.MaximumStock)
         {
-            return Error.Validation("ProductBranch.MinExceedsMax", "Minimum stock cannot exceed maximum stock.");
+            return Error.Validation("ProductBranch.MinExceedsMax", "الحد الأدنى للمخزون أكبر من الحد الأعلى.");
         }
 
         return null;
@@ -78,14 +78,14 @@ public sealed class CreateProductBranchHandler
         if (!productExists)
         {
             return Result.Failure<CreateProductBranchResponse>(
-                Error.NotFound("ProductBranch.ProductNotFound", $"Product '{command.ProductId}' was not found."));
+                Error.NotFound("ProductBranch.ProductNotFound", "الصنف مش موجود."));
         }
 
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)
         {
             return Result.Failure<CreateProductBranchResponse>(
-                Error.NotFound("ProductBranch.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+                Error.NotFound("ProductBranch.BranchNotFound", "الفرع مش موجود."));
         }
 
         // Pre-check for a friendly 409; the unique index on
@@ -97,7 +97,7 @@ public sealed class CreateProductBranchHandler
         if (alreadyExists)
         {
             return Result.Failure<CreateProductBranchResponse>(
-                Error.Conflict("ProductBranch.AlreadyExists", "This product is already onboarded at this branch."));
+                Error.Conflict("ProductBranch.AlreadyExists", "الصنف مربوط بهالفرع من قبل."));
         }
 
         var productBranch = new ProductBranch(command.ProductId, command.BranchId, command.SellingPrice);

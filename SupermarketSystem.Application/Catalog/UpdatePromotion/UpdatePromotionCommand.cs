@@ -17,31 +17,49 @@ public sealed record UpdatePromotionCommand(
 /// تعديل تفاصيل عرض قائم - لا يأثر على الفواتير القديمة إطلاقًا
 /// (Snapshot ثابت بـSaleInvoiceItem، راجع تعليق Promotion.cs) ولا على
 /// ربط الفروع (فيه commands منفصلة لهذا - SetPromotionBranchActive).
+/// تغيير شروط الحساب (الكمية/السعر/السقف) لعرض بلّش = عرض جديد بدل القديم (Promotion.ReplaceFromNow).
 /// </summary>
 public sealed class UpdatePromotionHandler
 {
     private readonly IApplicationDbContext _context;
     private readonly ICatalogVersionService _catalogVersionService;
+    private readonly IDateTimeProvider _dateTimeProvider;
 
-    public UpdatePromotionHandler(IApplicationDbContext context, ICatalogVersionService catalogVersionService)
+    public UpdatePromotionHandler(
+        IApplicationDbContext context, ICatalogVersionService catalogVersionService, IDateTimeProvider dateTimeProvider)
     {
+        _dateTimeProvider = dateTimeProvider;
         _context = context;
         _catalogVersionService = catalogVersionService;
     }
 
     public async Task<Result> HandleAsync(UpdatePromotionCommand command, CancellationToken cancellationToken)
     {
-        var promotion = await _context.Promotions.FirstOrDefaultAsync(p => p.Id == command.PromotionId, cancellationToken);
+        var promotion = await _context.Promotions.Include(p => p.Branches).FirstOrDefaultAsync(p => p.Id == command.PromotionId, cancellationToken);
         if (promotion is null)
         {
-            return Result.Failure(Error.NotFound("Promotion.NotFound", $"Promotion '{command.PromotionId}' was not found."));
+            return Result.Failure(Error.NotFound("Promotion.NotFound", "العرض مش موجود."));
         }
 
         try
         {
-            promotion.UpdateDetails(
-                command.Title, command.BundleQuantity, command.BundlePrice,
-                command.MaxQuantityPerInvoice, command.StartAtUtc, command.EndAtUtc);
+            var now = _dateTimeProvider.UtcNow;
+            var termsChanged = promotion.BundleQuantity != command.BundleQuantity
+                || promotion.BundlePrice != command.BundlePrice
+                || promotion.MaxQuantityPerInvoice != command.MaxQuantityPerInvoice;
+
+            if (termsChanged && promotion.StartAtUtc < now && command.EndAtUtc > now)
+            {
+                _context.Promotions.Add(promotion.ReplaceFromNow(
+                    command.Title, command.BundleQuantity, command.BundlePrice,
+                    command.MaxQuantityPerInvoice, command.StartAtUtc, command.EndAtUtc, now));
+            }
+            else
+            {
+                promotion.UpdateDetails(
+                    command.Title, command.BundleQuantity, command.BundlePrice,
+                    command.MaxQuantityPerInvoice, command.StartAtUtc, command.EndAtUtc);
+            }
         }
         catch (Domain.Common.DomainException ex)
         {

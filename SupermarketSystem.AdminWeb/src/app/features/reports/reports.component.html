@@ -4,7 +4,16 @@
     <h1>مركز التقارير</h1>
     <span class="subtitle">مقسّمة حسب الموضوع — مبيعات، أرباح، إرجاعات، مخزون، موردين، وكاشير.</span>
   </div>
+  <div class="head-actions">
+    <button type="button" class="btn-outline" [disabled]="exporting() !== null" (click)="exportReport('excel')">{{ exporting() === 'excel' ? 'جارٍ التجهيز…' : 'تصدير Excel' }}</button>
+    <button type="button" class="btn-outline" [disabled]="exporting() !== null" (click)="exportReport('pdf')" title="بتفتح نافذة الطباعة - اختار «حفظ كـ PDF»">{{ exporting() === 'pdf' ? 'جارٍ التجهيز…' : 'PDF / طباعة' }}</button>
+  </div>
 </div>
+
+<!-- فوق القائمة: على التلفون المحتوى تحت القائمة الطويلة، فرسالة التصدير ما كانت تنشاف. -->
+@if (exportMessage()) {
+  <div class="alert-banner" role="alert">{{ exportMessage() }}</div>
+}
 
 <div class="reports-layout">
   <nav class="reports-nav">
@@ -14,16 +23,16 @@
       }
       <span class="nav-group-title">{{ group.title }}</span>
       @for (r of group.items; track r.id) {
-        <button type="button" class="nav-item" [class.active]="activeReportId() === r.id" (click)="selectReport(r.id)">
+        <button type="button" class="nav-item" [class.active]="activeReportId() === r.id" (click)="openReport(r.id, content)">
           {{ r.title }}
         </button>
       }
     }
   </nav>
 
-  <div class="reports-content">
+  <div class="reports-content" #content>
     @if (errorMessage()) {
-      <div class="alert-banner">{{ errorMessage() }}</div>
+      <div class="alert-banner" role="alert">{{ errorMessage() }}</div>
     }
 
     @if (!isSpecial() && activeConfig?.requiresBranch) {

@@ -106,6 +106,20 @@ describe('ReturnsComponent', () => {
     });
   });
 
+  it('يوزّع المرتجع على طرق الدفع: المختارة لحد المدفوع فيها والباقي على غيرها', () => {
+    component.selectedInvoice.set({
+      ...sampleInvoiceDetail,
+      refundableByMethod: [
+        { paymentMethodId: 'visa', paymentMethodName: 'فيزا', amount: 99 },
+        { paymentMethodId: 'cash', paymentMethodName: 'كاش', amount: 1 }
+      ]
+    });
+    component.selectedPaymentMethodId = 'cash';
+
+    expect(component.refundSplit(50).map(r => [r.paymentMethodId, r.amount])).toEqual([['cash', 1], ['visa', 49]]);
+    expect(component.refundSplit(150).map(r => [r.paymentMethodId, r.amount])).toEqual([['cash', 150]]);
+  });
+
   describe('clearSelection', () => {
     it('يمسح كل حالة الاختيار والبحث', async () => {
       apiClientSpy.get.and.returnValue(of(sampleInvoiceDetail));
@@ -185,6 +199,22 @@ describe('ReturnsComponent', () => {
       expect(component.selectedInvoice()).toBeNull();
     });
 
+    it('بيبعت السبب المختار، ونفس المفتاح لو انقطع النت وانعاد', async () => {
+      apiClientSpy.get.and.returnValue(of(sampleInvoiceDetail));
+      await component.selectInvoice('inv1');
+      component.returnLines.update(lines => lines.map(l => ({ ...l, quantity: 1 })));
+      component.selectedPaymentMethodId = 'pm1';
+      component.reason = 4;
+      apiClientSpy.post.and.returnValue(throwError(() => new Error('network')));
+
+      await component.submitReturn();
+      await component.submitReturn();
+
+      const bodies = apiClientSpy.post.calls.allArgs().map(a => a[2] as { reason: number; clientRequestId: string });
+      expect(bodies.map(b => b.reason)).toEqual([4, 4]);
+      expect(bodies[1].clientRequestId).toBe(bodies[0].clientRequestId);
+    });
+
     it('يعرض رسالة الخطأ التفصيلية من الباك إند لو موجودة', async () => {
       apiClientSpy.get.and.returnValue(of(sampleInvoiceDetail));
       await component.selectInvoice('inv1');
@@ -196,5 +226,13 @@ describe('ReturnsComponent', () => {
 
       expect(component.submitError()).toBe('تجاوز الكمية القابلة للإرجاع.');
     });
+  });
+
+  it('فاتورة عليها دين: المرتجع بينزّل الدين أول وبيرجع الزايد كاش بس', () => {
+    component.selectedInvoice.set({ id: 's1', remainingDebt: 6, items: [], payments: [] } as never);
+    expect(component.debtReduction(4)).toBe(4);
+    expect(component.debtReduction(10)).toBe(6);
+    component.selectedInvoice.set({ id: 's1', remainingDebt: 0, items: [], payments: [] } as never);
+    expect(component.debtReduction(10)).toBe(0);
   });
 });

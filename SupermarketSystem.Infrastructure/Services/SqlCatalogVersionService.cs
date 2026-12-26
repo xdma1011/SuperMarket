@@ -29,13 +29,8 @@ public sealed class SqlCatalogVersionService : ICatalogVersionService
         return value is not null && long.TryParse(value, out var version) ? version : 0L;
     }
 
-    public async Task IncrementVersionAsync(CancellationToken cancellationToken)
-    {
-        await _context.Database.ExecuteSqlInterpolatedAsync($@"
-            UPDATE [SystemSettings]
-            SET [Value] = CAST((TRY_CAST([Value] AS BIGINT) + 1) AS NVARCHAR(50))
-            WHERE [Key] = {VersionKey}", cancellationToken);
-    }
+    // كانت UPDATE لحالها: لو الصف مش موجود الزيادة بتضيع بصمت (والكاشير ما بيزامن). هلق نفس المنطق اللي بيرجّع الصف.
+    public Task IncrementVersionAsync(CancellationToken cancellationToken) => IncrementVersionAndGetAsync(cancellationToken);
 
     public async Task<long> IncrementVersionAndGetAsync(CancellationToken cancellationToken)
     {

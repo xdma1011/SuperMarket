@@ -950,6 +950,11 @@ namespace SupermarketSystem.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("CodeHash")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -2160,6 +2165,56 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.ToTable("UserLoginLogs", (string)null);
                 });
 
+            modelBuilder.Entity("SupermarketSystem.Domain.Identity.UserPasskey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Algorithm")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CredentialId")
+                        .IsRequired()
+                        .HasMaxLength(800)
+                        .HasColumnType("nvarchar(800)");
+
+                    b.Property<string>("DeviceName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastUsedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("PublicKey")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("varbinary(1024)");
+
+                    b.Property<string>("RpId")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("nvarchar(253)");
+
+                    b.Property<long>("SignCount")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CredentialId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("UserPasskeys", (string)null);
+                });
+
             modelBuilder.Entity("SupermarketSystem.Domain.Identity.UserRole", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2282,6 +2337,34 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.HasIndex("BranchId", "ProductId");
 
                     b.ToTable("ProductBatches", (string)null);
+                });
+
+            modelBuilder.Entity("SupermarketSystem.Domain.Inventory.ShelfCostEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("AverageUnitCost")
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("EffectiveAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("ProductId", "BranchId", "EffectiveAtUtc")
+                        .IsUnique();
+
+                    b.ToTable("ShelfCostEntries", (string)null);
                 });
 
             modelBuilder.Entity("SupermarketSystem.Domain.Inventory.Stock", b =>
@@ -2470,6 +2553,9 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("BaseUnitCost")
+                        .HasColumnType("decimal(18,6)");
 
                     b.Property<DateOnly?>("BatchExpiryDate")
                         .HasColumnType("date");
@@ -2868,6 +2954,7 @@ namespace SupermarketSystem.Infrastructure.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
@@ -4207,6 +4294,9 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.Property<Guid?>("DiscountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("InvoiceNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -4241,6 +4331,9 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.Property<decimal>("TotalPaidAmount")
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<decimal>("TotalRefundedAmount")
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<decimal>("TotalReturnedAmount")
                         .HasColumnType("decimal(18,4)");
 
@@ -4271,6 +4364,8 @@ namespace SupermarketSystem.Infrastructure.Migrations
                     b.HasIndex("CustomerId");
 
                     b.HasIndex("DiscountId");
+
+                    b.HasIndex("EmployeeId");
 
                     b.HasIndex("ReviewedByUserId");
 
@@ -5219,6 +5314,15 @@ namespace SupermarketSystem.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("SupermarketSystem.Domain.Identity.UserPasskey", b =>
+                {
+                    b.HasOne("SupermarketSystem.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SupermarketSystem.Domain.Identity.UserRole", b =>
                 {
                     b.HasOne("SupermarketSystem.Domain.Branches.Branch", null)
@@ -5254,6 +5358,21 @@ namespace SupermarketSystem.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("SupermarketSystem.Domain.Inventory.ProductBatch", b =>
+                {
+                    b.HasOne("SupermarketSystem.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SupermarketSystem.Domain.Catalog.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SupermarketSystem.Domain.Inventory.ShelfCostEntry", b =>
                 {
                     b.HasOne("SupermarketSystem.Domain.Branches.Branch", null)
                         .WithMany()
@@ -5973,6 +6092,11 @@ namespace SupermarketSystem.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("DiscountId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("SupermarketSystem.Domain.Employees.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SupermarketSystem.Domain.Identity.User", null)
                         .WithMany()

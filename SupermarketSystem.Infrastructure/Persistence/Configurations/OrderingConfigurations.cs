@@ -15,7 +15,8 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.ToTable("Orders");
         builder.HasKey(o => o.Id);
 
-        builder.Property(o => o.Status).HasConversion<int>().IsRequired();
+        // توكن تزامن: قبول/رفض/إسناد فوق حالة تغيّرت بنفس اللحظة = 409، مش كتابة فوقها.
+        builder.Property(o => o.Status).HasConversion<int>().IsRequired().IsConcurrencyToken();
         builder.Property(o => o.DeliveryNote).HasMaxLength(1000);
         builder.Property(o => o.DeliveryLatitude).HasColumnType("decimal(9,6)");
         builder.Property(o => o.DeliveryLongitude).HasColumnType("decimal(9,6)");

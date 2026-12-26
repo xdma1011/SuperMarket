@@ -89,12 +89,16 @@
           <tr class="clickable-row" [class.expanded]="expandedId() === row.id" (click)="toggleDetails(row)" title="اكبس لعرض الأصناف">
             <td class="mono">
               {{ row.invoiceNumber }}
-              @if (row.isAtCostWithdrawal) {
+              @if (row.employeeName) {
+                <span class="chip" title="بيع لموظف بسعر التكلفة">موظف</span>
+              } @else if (row.isAtCostWithdrawal) {
                 <span class="chip" title="سحب بضاعة لصاحب المحل/شريك بسعر التكلفة">بسعر التكلفة</span>
               }
             </td>
             <td>
-              @if (row.customerName) {
+              @if (row.employeeName) {
+                {{ row.employeeName }}
+              } @else if (row.customerName) {
                 {{ row.customerName }} <span class="mono">{{ row.customerPhone }}</span>
               } @else {
                 —
@@ -105,6 +109,8 @@
             <td class="mono">
               @if (row.statusCode === 2) {
                 <span>—</span>
+              } @else if (row.isDeductedFromSalary) {
+                <span class="muted" title="بتنخصم من راتبه - صفحة الموظفين والرواتب">من راتبه</span>
               } @else if (remainingDebt(row) > 0) {
                 <span class="debt-chip">{{ remainingDebt(row) | number: '1.3-3' }}</span>
               } @else {

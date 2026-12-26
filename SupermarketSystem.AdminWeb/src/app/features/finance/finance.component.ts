@@ -3,7 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { BranchesOperation, FinanceOperation, PartnersOperation } from '../../core/api/operations';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
@@ -216,6 +218,9 @@ export class FinanceComponent implements OnInit {
   readonly typeLabels = CAPITAL_TYPE_LABELS;
   readonly monthNames = MONTH_NAMES;
 
+  private readonly expenseRequestId = new StableRequestId();
+  private readonly capitalRequestId = new StableRequestId();
+
   constructor(private readonly apiClient: ApiClient) {}
 
   ngOnInit(): void {
@@ -232,7 +237,7 @@ export class FinanceComponent implements OnInit {
   private async loadBranches(): Promise<void> {
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 })
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List)
       );
       this.branches.set(result.items);
       if (result.items.length > 0) {
@@ -342,18 +347,20 @@ export class FinanceComponent implements OnInit {
     this.expenseFormError.set(null);
 
     try {
+      const body = {
+        branchId: this.newExpenseBranchId,
+        expenseTypeId: this.newExpenseTypeId,
+        paidFromDrawer: this.newExpensePaidFromDrawer,
+        amount: this.newExpenseAmount,
+        paymentDateUtc: this.newExpensePaymentDate,
+        periodYear: this.newExpensePeriodYear,
+        periodMonth: this.newExpensePeriodMonth,
+        notes: this.newExpenseNotes || null
+      };
       await firstValueFrom(
-        this.apiClient.post(ApiController.Finance, FinanceOperation.CreateExpense, {
-          branchId: this.newExpenseBranchId,
-          expenseTypeId: this.newExpenseTypeId,
-          paidFromDrawer: this.newExpensePaidFromDrawer,
-          amount: this.newExpenseAmount,
-          paymentDateUtc: this.newExpensePaymentDate,
-          periodYear: this.newExpensePeriodYear,
-          periodMonth: this.newExpensePeriodMonth,
-          notes: this.newExpenseNotes || null
-        })
+        this.apiClient.post(ApiController.Finance, FinanceOperation.CreateExpense, { ...body, clientRequestId: this.expenseRequestId.for(body) })
       );
+      this.expenseRequestId.done();
 
       this.closeExpenseForm();
       this.expensesPageNumber.set(1);
@@ -526,16 +533,18 @@ export class FinanceComponent implements OnInit {
     this.capitalFormError.set(null);
 
     try {
+      const body = {
+        branchId: this.newCapitalBranchId,
+        type: this.newCapitalType,
+        amount: this.newCapitalAmount,
+        occurredAtUtc: this.newCapitalOccurredAt,
+        notes: this.newCapitalNotes || null,
+        partnerId: this.newCapitalPartnerId || null
+      };
       await firstValueFrom(
-        this.apiClient.post(ApiController.Finance, FinanceOperation.CreateCapitalTransaction, {
-          branchId: this.newCapitalBranchId,
-          type: this.newCapitalType,
-          amount: this.newCapitalAmount,
-          occurredAtUtc: this.newCapitalOccurredAt,
-          notes: this.newCapitalNotes || null,
-          partnerId: this.newCapitalPartnerId || null
-        })
+        this.apiClient.post(ApiController.Finance, FinanceOperation.CreateCapitalTransaction, { ...body, clientRequestId: this.capitalRequestId.for(body) })
       );
+      this.capitalRequestId.done();
 
       this.closeCapitalForm();
       this.capitalPageNumber.set(1);

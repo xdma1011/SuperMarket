@@ -204,7 +204,7 @@ public sealed class ReturnsEndToEndHttpTests : IntegrationTestBase
 
         // كشف الربح: كل شي رجع = إيراد صفر وتكلفة صفر (مش خسارة وهمية بتكلفة بضاعة رجعت للرف)
         var profit = JsonDocument.Parse(await admin.GetStringAsync(
-            $"/api/v1/finance/profit-statement?branchId={Fixture.TestBranchId}&year={DateTime.UtcNow.Year}&month={DateTime.UtcNow.Month}")).RootElement;
+            $"/api/v1/finance/profit-statement?branchId={Fixture.TestBranchId}&year={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Year}&month={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Month}")).RootElement;
         Assert.Equal(0m, profit.GetProperty("netRevenue").GetDecimal());
         Assert.Equal(0m, profit.GetProperty("costOfGoodsSold").GetDecimal());
         Assert.Equal(0m, profit.GetProperty("grossProfit").GetDecimal());

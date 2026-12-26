@@ -51,7 +51,8 @@ public sealed class GetBestCustomersHandler
             {
                 CustomerId = g.Key,
                 InvoiceCount = g.Count(),
-                TotalPurchases = g.Sum(s => s.TotalAmount)
+                // صافي بعد المرتجع.
+                TotalPurchases = g.Sum(s => s.TotalAmount - s.TotalReturnedAmount)
             });
 
         var totalCount = await grouped.CountAsync(cancellationToken);

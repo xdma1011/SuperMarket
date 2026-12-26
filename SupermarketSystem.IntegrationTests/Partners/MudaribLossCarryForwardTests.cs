@@ -347,6 +347,59 @@ public sealed class MudaribLossCarryForwardHttpTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task إعادة_إصدار_كشف_قديم_بتضل_على_شركاء_ونسب_وقته_مش_اليوم()
+    {
+        var s = await SetUpAsync();
+        await SellInMonthAsync(s, 2, 100);   // +45
+        var first = await JsonAsync(await GenerateAsync(s, 2), "M2");
+        Assert.Equal(9.000m, D(Line(first, s.Mudarib), "shareAmount"));
+
+        // بعدها: نسبة المضارب تغيّرت، وسامي توقّف.
+        await JsonAsync(await s.Admin.PutAsJsonAsync($"/api/v1/partners/{s.Mudarib}", new
+        {
+            fullName = "خالد المضارب", userId = (Guid?)null, speculativeProfitPercent = 50m, notes = (string?)null
+        }), "تعديل النسبة");
+        await JsonAsync(await s.Admin.PostAsJsonAsync($"/api/v1/partners/{s.Sami}/active", new { isActive = false }), "إيقاف");
+
+        // تواريخ إنشاء الشركاء بالاختبار = اليوم؛ شريك انضاف بعد الشهر وتوقّف بيطلع (تصحيح مقصود)، فبنرجّعها لقبل الشهر.
+        using (var scope = CreateScope())
+        {
+            var old = MonthMiddle(6);
+            await CreateDbContext(scope).Partners.IgnoreQueryFilters().ExecuteUpdateAsync(x => x.SetProperty(p => p.CreatedAtUtc, old));
+        }
+
+        var again = await JsonAsync(await GenerateAsync(s, 2), "إعادة M2");
+        foreach (var partner in new[] { s.Mudarib, s.Ahmad, s.Sami })
+        {
+            Assert.Equal(D(Line(first, partner), "shareAmount"), D(Line(again, partner), "shareAmount"));
+        }
+    }
+
+    [Fact]
+    public async Task شريك_كان_موقوف_ورجع_تفعّل_ما_بياخد_من_شهر_ما_شارك_فيه_وخسارة_صارت_ربح_بتنبّه_على_النسبة()
+    {
+        var s = await SetUpAsync();
+        using (var scope = CreateScope())
+        {
+            var old = MonthMiddle(6);
+            await CreateDbContext(scope).Partners.IgnoreQueryFilters().ExecuteUpdateAsync(x => x.SetProperty(p => p.CreatedAtUtc, old));
+        }
+
+        await ExpenseInMonthAsync(s, 2, 10m);
+        await JsonAsync(await s.Admin.PostAsJsonAsync($"/api/v1/partners/{s.Sami}/active", new { isActive = false }), "إيقاف");
+        await JsonAsync(await GenerateAsync(s, 2), "خسارة بلا سامي");
+        await JsonAsync(await s.Admin.PostAsJsonAsync($"/api/v1/partners/{s.Sami}/active", new { isActive = true }), "تفعيل");
+        await SellInMonthAsync(s, 2, 100);   // صافي الشهر صار +35
+
+        var again = await JsonAsync(await GenerateAsync(s, 2), "إعادة");
+        Assert.DoesNotContain(again.GetProperty("lines").EnumerateArray(), l => l.GetProperty("partnerId").GetGuid() == s.Sami);
+        Assert.Equal(7.000m, D(Line(again, s.Mudarib), "shareAmount"));
+        Assert.Equal(28.000m, D(Line(again, s.Ahmad), "shareAmount"));
+        using var check = CreateScope();
+        Assert.True(await CreateDbContext(check).Notifications.IgnoreQueryFilters().AnyAsync(n => n.Title.Contains("نسبة المضارب")));
+    }
+
+    [Fact]
     public async Task مضارب_انضاف_بعد_خسارة_ما_بيتحمّلها_والترحيل_بيبدأ_من_أول_كشف_يشارك_فيه()
     {
         var s = await SetUpAsync(withMudarib: false);

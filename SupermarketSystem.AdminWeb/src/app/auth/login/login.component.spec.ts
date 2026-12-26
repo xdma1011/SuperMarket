@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { LoginComponent } from './login.component';
 import { AuthService } from '../../core/services/auth.service';
+import { PasskeyService } from '../../core/services/passkey.service';
 import { PermissionsService } from '../../core/services/permissions.service';
 
 describe('LoginComponent', () => {
@@ -10,6 +11,7 @@ describe('LoginComponent', () => {
   let authServiceSpy: jasmine.SpyObj<AuthService>;
   let permissionsSpy: jasmine.SpyObj<PermissionsService>;
   let routerSpy: jasmine.SpyObj<Router>;
+  let passkeysSpy: jasmine.SpyObj<PasskeyService>;
   let queryParamMap: Map<string, string>;
 
   beforeEach(async () => {
@@ -17,6 +19,9 @@ describe('LoginComponent', () => {
     permissionsSpy = jasmine.createSpyObj('PermissionsService', ['reset', 'load', 'has']);
     routerSpy = jasmine.createSpyObj('Router', ['navigateByUrl']);
     queryParamMap = new Map();
+    passkeysSpy = jasmine.createSpyObj('PasskeyService', ['isAvailable', 'isEnabledOnThisDevice', 'login']);
+    passkeysSpy.isAvailable.and.resolveTo(true);
+    passkeysSpy.isEnabledOnThisDevice.and.returnValue(false);
 
     authServiceSpy.getPublicBranches.and.resolveTo([]);
 
@@ -26,6 +31,7 @@ describe('LoginComponent', () => {
         { provide: AuthService, useValue: authServiceSpy },
         { provide: PermissionsService, useValue: permissionsSpy },
         { provide: Router, useValue: routerSpy },
+        { provide: PasskeyService, useValue: passkeysSpy },
         {
           provide: ActivatedRoute,
           useValue: { snapshot: { queryParamMap: convertToParamMap(Object.fromEntries(queryParamMap)) } }
@@ -39,6 +45,35 @@ describe('LoginComponent', () => {
 
   it('يُنشأ المكوّن بنجاح', () => {
     expect(component).toBeTruthy();
+  });
+
+  describe('الدخول بالبصمة', () => {
+    it('الزر بيطلع بس لو البصمة مفعّلة على هالجهاز', async () => {
+      await component.ngOnInit();
+      expect(component.passkeyEnabled()).toBeFalse();
+      passkeysSpy.isEnabledOnThisDevice.and.returnValue(true);
+      await component.ngOnInit();
+      expect(component.passkeyEnabled()).toBeTrue();
+    });
+
+    it('بصمة صحيحة بتدخل، وإلغاء النافذة بيضل بلا رسالة خطأ', async () => {
+      permissionsSpy.load.and.resolveTo();
+      passkeysSpy.login.and.resolveTo(false);
+      await component.onPasskey();
+      expect(routerSpy.navigateByUrl).not.toHaveBeenCalled();
+      expect(component.errorMessage()).toBeNull();
+
+      passkeysSpy.login.and.resolveTo(true);
+      await component.onPasskey();
+      expect(routerSpy.navigateByUrl).toHaveBeenCalled();
+    });
+
+    it('رفض السيرفر بيبين برسالته', async () => {
+      passkeysSpy.login.and.rejectWith({ status: 403, error: { detail: 'البصمة انوقفت.' } });
+      await component.onPasskey();
+      expect(component.errorMessage()).toBe('البصمة انوقفت.');
+      expect(component.isSubmitting()).toBeFalse();
+    });
   });
 
   describe('ngOnInit', () => {

@@ -3,9 +3,11 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { StockTransfersOperation, BranchesOperation, ProductsOperation } from '../../core/api/operations';
+import { ListSearchComponent, searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 import { AuthService } from '../../core/services/auth.service';
 
@@ -49,6 +51,7 @@ interface StockTransferDetailItemDto {
   productId: string;
   productName: string;
   unitName: string;
+  quantity: number;
   quantityBase: number;
   batchNumber: string | null;
 }
@@ -82,7 +85,7 @@ interface TransferLine {
 @Component({
   selector: 'app-stock-transfers',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ListSearchComponent],
   templateUrl: './stock-transfers.component.html',
   styleUrl: './stock-transfers.component.css'
 })
@@ -130,9 +133,9 @@ export class StockTransfersComponent implements OnInit {
       const [transfersResult, branchesResult, productsResult] = await this.loadRequest.run(forkJoin([
         this.apiClient.get<PagedResult<StockTransferListItemDto>>(
           ApiController.StockTransfers, StockTransfersOperation.List, undefined,
-          { pageNumber: this.pageNumber(), pageSize: this.pageSize(), sortDirection: 'desc' }),
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 }),
-        this.apiClient.get<PagedResult<ProductDto>>(ApiController.Products, ProductsOperation.List, undefined, { pageSize: 500 })
+          { pageNumber: this.pageNumber(), pageSize: this.pageSize(), sortDirection: 'desc', search: this.search || undefined }),
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List),
+        allPages<PagedResult<ProductDto>>(this.apiClient, ApiController.Products, ProductsOperation.List)
       ]));
 
       this.transfers.set(transfersResult.items);
@@ -153,6 +156,14 @@ export class StockTransfersComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  search = searchFromRoute();
+
+  onSearch(value: string): void {
+    this.search = value;
+    this.pageNumber.set(1);
+    void this.loadAll();
   }
 
   onPageChanged(event: { pageNumber: number; pageSize: number }): void {

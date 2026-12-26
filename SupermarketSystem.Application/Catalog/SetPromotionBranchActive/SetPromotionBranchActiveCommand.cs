@@ -31,13 +31,13 @@ public sealed class SetPromotionBranchActiveHandler
 
         if (promotion is null)
         {
-            return Result.Failure(Error.NotFound("Promotion.NotFound", $"Promotion '{command.PromotionId}' was not found."));
+            return Result.Failure(Error.NotFound("Promotion.NotFound", "العرض مش موجود."));
         }
 
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)
         {
-            return Result.Failure(Error.NotFound("Promotion.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+            return Result.Failure(Error.NotFound("Promotion.BranchNotFound", "الفرع مش موجود."));
         }
 
         var existingLink = promotion.Branches.FirstOrDefault(b => b.BranchId == command.BranchId);

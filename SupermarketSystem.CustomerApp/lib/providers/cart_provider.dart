@@ -1,13 +1,15 @@
 import 'package:flutter/foundation.dart';
 import '../models/cart_item.dart';
 import '../models/product.dart';
+import '../utils/formatting.dart';
 
 class CartProvider extends ChangeNotifier {
   final Map<String, CartItem> _items = {};
 
   List<CartItem> get items => _items.values.toList();
+  double quantityOf(String productId) => _items[productId]?.quantity ?? 0;
   int get itemCount => _items.length;
-  double get estimatedTotal => _items.values.fold(0, (sum, item) => sum + item.estimatedLineTotal);
+  double get estimatedTotal => roundMoney(_items.values.fold(0, (sum, item) => sum + item.estimatedLineTotal));
   bool get isEmpty => _items.isEmpty;
 
   void add(Product product, {double quantity = 1}) {

@@ -40,7 +40,7 @@ public class SaleInvoicePayment : Entity, IBranchOwned, IHasRowVersion
     {
         if (amount <= 0)
         {
-            throw new DomainException("Payment amount must be positive.");
+            throw new DomainException("مبلغ الدفعة لازم يكون أكبر من صفر.");
         }
 
         SaleInvoiceId = saleInvoiceId;
@@ -66,7 +66,7 @@ public class SaleInvoicePayment : Entity, IBranchOwned, IHasRowVersion
     {
         if (Status != PaymentStatus.Completed)
         {
-            throw new DomainException("Only a Completed payment can be reversed.");
+            throw new DomainException("الدفعة هاي انلغت من قبل.");
         }
 
         Status = PaymentStatus.Reversed;

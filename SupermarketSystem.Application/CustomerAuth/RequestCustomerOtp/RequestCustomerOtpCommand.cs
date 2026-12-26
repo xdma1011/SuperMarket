@@ -24,6 +24,8 @@ public sealed record RequestCustomerOtpResponse(bool TelegramLinked, string? Tel
 public sealed class RequestCustomerOtpHandler
 {
     private const int CodeLifetimeMinutes = 5;
+    private const int RequestWindowMinutes = 15;
+    private const int MaxCodesPerWindow = 5;
 
     private readonly IApplicationDbContext _context;
     private readonly ITelegramBotClient _telegramBotClient;
@@ -45,15 +47,23 @@ public sealed class RequestCustomerOtpHandler
     public async Task<Result<RequestCustomerOtpResponse>> HandleAsync(
         RequestCustomerOtpCommand command, CancellationToken cancellationToken)
     {
-        var phone = command.Phone?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(phone))
+        if (string.IsNullOrWhiteSpace(command.Phone))
         {
             return Result.Failure<RequestCustomerOtpResponse>(
                 Error.Validation("CustomerOtp.PhoneRequired", "رقم الهاتف مطلوب."));
         }
 
+        if (CustomerAppPhone.Canonical(command.Phone) is not { } phone)
+        {
+            return Result.Failure<RequestCustomerOtpResponse>(
+                Error.Validation("CustomerOtp.PhoneInvalid", "رقم الهاتف مش صحيح - اكتبه زي 0791234567."));
+        }
+
+        var storedForms = CustomerAppPhone.StoredForms(phone);
         var chatLink = await _context.TelegramChatLinks.AsNoTracking()
-            .FirstOrDefaultAsync(l => l.Phone == phone, cancellationToken);
+            .Where(l => storedForms.Contains(l.Phone))
+            .OrderByDescending(l => l.LinkedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (chatLink is null)
         {
@@ -62,9 +72,18 @@ public sealed class RequestCustomerOtpHandler
             return Result.Success(new RequestCustomerOtpResponse(TelegramLinked: false, deepLink));
         }
 
+        var now = _dateTimeProvider.UtcNow;
+
+        // حد لكل رقم (فوق حد الـIP): كل كود جديد = 5 محاولات تخمين جديدة ورسالة تلغرام لصاحب الرقم.
+        var windowStart = now.AddMinutes(-RequestWindowMinutes);
+        if (await _context.CustomerOtpCodes.CountAsync(o => o.Phone == phone && o.CreatedAtUtc > windowStart, cancellationToken) >= MaxCodesPerWindow)
+        {
+            return Result.Failure<RequestCustomerOtpResponse>(Error.BusinessRule(
+                "CustomerOtp.TooManyCodes", $"طلبت أكواد كتير لهالرقم - استنى {RequestWindowMinutes} دقيقة وجرّب من جديد."));
+        }
+
         var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
         var codeHash = HashCode(code);
-        var now = _dateTimeProvider.UtcNow;
 
         _context.CustomerOtpCodes.Add(new CustomerOtpCode(phone, codeHash, now, now.AddMinutes(CodeLifetimeMinutes)));
         await _context.SaveChangesAsync(cancellationToken);

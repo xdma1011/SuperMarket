@@ -13,7 +13,9 @@ public sealed class CartLine
 
     /// <summary>معامل تحويل وحدة السطر للوحدة الأساسية (كرتونة 12 = 12، الحبة = 1) - العرض بيتحسب بالوحدة الأساسية (PROMOTION UNITS بالسيرفر). الافتراضي 1 لفواتير معلّقة قديمة.</summary>
     public decimal ConversionFactorToBase { get; set; } = 1m;
-    public decimal LineTotal => Quantity * UnitPrice - PromotionAmount;
+
+    /// <summary>مقرّب للفلس - نفس SaleInvoiceItem.LineTotalOf بالسيرفر بالضبط.</summary>
+    public decimal LineTotal => Math.Round(Quantity * UnitPrice - PromotionAmount, 3, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// عرض الكمية الشغّال لحظة إضافة الصنف (29/9/2026) - بيتحسب بالوحدة الأساسية (كمية × معامل التحويل) زي السيرفر. الحساب بنفس معادلة

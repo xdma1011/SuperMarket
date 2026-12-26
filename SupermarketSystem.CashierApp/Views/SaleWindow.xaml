@@ -11,9 +11,9 @@
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="6" />
+            <RowDefinition Height="8" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="10" />
+            <RowDefinition Height="42" />
             <RowDefinition Height="*" />
             <RowDefinition Height="10" />
             <RowDefinition Height="Auto" />
@@ -39,72 +39,65 @@
             </Grid.ColumnDefinitions>
 
             <!-- باركود، أو كمية*باركود (مثلًا 5*6250000000011) لإضافة 5 مرة وحدة؛ +/− والحقل فاضي بتعدّل آخر سطر -->
-            <TextBox x:Name="BarcodeBox" Grid.Column="0" Height="42" FontSize="16" Padding="10,0"
+            <TextBox x:Name="BarcodeBox" Grid.Column="0" Height="46" FontSize="18" Tag="امسح الباركود أو اكتبه - 5*باركود لخمس حبات" Padding="10,0"
                      VerticalContentAlignment="Center" Background="White"
                      KeyDown="BarcodeBox_KeyDown" ToolTip="باركود، أو كمية*باركود (5*باركود). + و − والحقل فاضي بتعدّل كمية آخر صنف." />
 
-            <Button x:Name="AddButton" Grid.Column="2" Height="42" Width="90" Content="إضافة"
+            <Button x:Name="AddButton" Grid.Column="2" Height="46" Width="90" Content="إضافة"
                     Style="{StaticResource SecondaryButton}" Click="AddButton_Click" />
 
             <!-- باركود غير مطابق أو فاضي بحقل الباركود بيفتح نفس هذه الشاشة تلقائيًا (راجع AddScannedItem بالكود-behind) -->
-            <Button x:Name="SearchByNameButton" Grid.Column="4" Height="42" Width="150" Content="🔍 بحث عن صنف (F2)"
-                    Style="{StaticResource SecondaryButton}" Click="SearchByNameButton_Click" />
+            <Button x:Name="SearchByNameButton" Grid.Column="4" Height="46" Width="172" Tag="&#xE721;" Content="بحث عن صنف (F2)"
+                    Style="{StaticResource IconButton}" Click="SearchByNameButton_Click" />
 
             <!-- وضع مستقل: يعرض السعر فقط بلا إضافة للفاتورة - لزبون يسأل عن سعر بينما زبون آخر عالكاش -->
-            <Button x:Name="PriceCheckButton" Grid.Column="6" Height="42" Width="150" Content="💰 معرفة السعر (F4)"
-                    Style="{StaticResource SecondaryButton}" Click="PriceCheckButton_Click" />
+            <Button x:Name="PriceCheckButton" Grid.Column="6" Height="46" Width="172" Tag="&#xE8EC;" Content="معرفة السعر (F4)"
+                    Style="{StaticResource IconButton}" Click="PriceCheckButton_Click" />
 
             <!-- تفعّل بس لما يتأكد فعليًا وجود اتصال بالسيرفر (فحص دوري خفيف كل بضع ثواني، راجع SaleWindow.xaml.cs) -->
-            <Button x:Name="SyncNowButton" Grid.Column="8" Height="42" Width="110" Content="🔄 مزامنة الآن"
-                    Style="{StaticResource SecondaryButton}" Click="SyncNowButton_Click" IsEnabled="False" />
+            <Button x:Name="SyncNowButton" Grid.Column="8" Height="46" Width="134" Tag="&#xE72C;" Content="مزامنة الآن"
+                    Style="{StaticResource IconButton}" Click="SyncNowButton_Click" IsEnabled="False" />
 
             <!-- تظهر بس أثناء مزامنة يدوية شغّالة فعليًا (راجع SyncNowButton_Click) -->
-            <Button x:Name="CancelSyncButton" Grid.Column="10" Height="42" Width="80" Content="إلغاء"
+            <Button x:Name="CancelSyncButton" Grid.Column="10" Height="46" Width="80" Content="إلغاء"
                     Style="{StaticResource SecondaryButton}" Click="CancelSyncButton_Click" Visibility="Collapsed" />
 
             <TextBlock x:Name="ConnectionStatusText" Grid.Column="12" VerticalAlignment="Center"
                        FontSize="12" Text="" />
         </Grid>
 
-        <!-- شريط الإجراءات: عمليات جانبية بلا ما تطلع من شاشة البيع (كانت بتحتاج تسجيل خروج للرجوع للإرجاع/رفع
-             فاتورة) + سطر حالة آخر عملية بدل الرسالة المنبثقة بعد كل بيعة. -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- WrapPanel: الأزرار كترت - على شاشة أصغر بتنزل سطر تاني بدل ما تنقص -->
-            <WrapPanel Grid.Column="0" Orientation="Horizontal" MaxWidth="1100">
-                <Button x:Name="HomeButton" Height="38" Width="112" FontSize="13" Content="🏠 القائمة"
-                        Style="{StaticResource SecondaryButton}" Click="HomeButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="ReturnButton" Height="38" Width="112" FontSize="13" Content="↩ إرجاع"
-                        Style="{StaticResource SecondaryButton}" Click="ReturnButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="VoidSaleButton" Height="38" Width="128" FontSize="13" Content="✕ إلغاء فاتورة"
-                        Style="{StaticResource SecondaryButton}" Click="VoidSaleButton_Click" Margin="0,0,6,0" />
+        <!-- شريط الإجراءات: عمليات جانبية بلا ما تطلع من شاشة البيع. UniformGrid: 9 أزرار بنفس العرض بسطر واحد على
+             كل الشاشات (كان آخر زر ينزل لحاله على سطر تاني). -->
+        <UniformGrid Grid.Row="2" Rows="1" Margin="0,0,-6,0">
+                <Button x:Name="HomeButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE80F;" Content="القائمة"
+                        Style="{StaticResource IconButton}" Click="HomeButton_Click" />
+                <Button x:Name="ReturnButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE7A7;" Content="إرجاع"
+                        Style="{StaticResource IconButton}" Click="ReturnButton_Click" />
+                <Button x:Name="VoidSaleButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE711;" Content="إلغاء فاتورة"
+                        Style="{StaticResource IconButton}" Click="VoidSaleButton_Click" />
                 <!-- طلبات مساعد الكاشير (ضربها من تلفونه) وبحث الفواتير بالوقت (مراجعة الكاميرا) - 28/9/2026 -->
-                <Button x:Name="PreparedOrdersButton" Height="38" Width="134" FontSize="13" Content="🛍 طلبات جاهزة"
-                        Style="{StaticResource SecondaryButton}" Click="PreparedOrdersButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="InvoiceSearchButton" Height="38" Width="134" FontSize="13" Content="🔎 بحث الفواتير"
-                        Style="{StaticResource SecondaryButton}" Click="InvoiceSearchButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="DrawerOpenButton" Height="38" Width="128" FontSize="13" Content="🗄 فتح الصندوق"
-                        Style="{StaticResource SecondaryButton}" Click="DrawerOpenButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="CashClosingButton" Height="38" Width="136" FontSize="13" Content="🧮 إغلاق الصندوق"
-                        Style="{StaticResource SecondaryButton}" Click="CashClosingButton_Click" Margin="0,0,6,0" />
+                <Button x:Name="PreparedOrdersButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE719;" Content="طلبات جاهزة"
+                        Style="{StaticResource IconButton}" Click="PreparedOrdersButton_Click" />
+                <Button x:Name="InvoiceSearchButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE721;" Content="بحث الفواتير"
+                        Style="{StaticResource IconButton}" Click="InvoiceSearchButton_Click" />
+                <Button x:Name="DrawerOpenButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE785;" Content="فتح الصندوق"
+                        Style="{StaticResource IconButton}" Click="DrawerOpenButton_Click" />
+                <Button x:Name="CashClosingButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE8EF;" Content="إغلاق الصندوق"
+                        Style="{StaticResource IconButton}" Click="CashClosingButton_Click" />
                 <!-- سحب شريك من الصندوق بتحقق هويته (يوزره وكلمة سره) - 28/9/2026 -->
-                <Button x:Name="PartnerWithdrawalButton" Height="38" Width="126" FontSize="13" Content="💼 سحب شريك"
-                        Style="{StaticResource SecondaryButton}" Click="PartnerWithdrawalButton_Click" Margin="0,0,6,0" />
-                <Button x:Name="LogoutButton" Height="38" Width="126" FontSize="13" Content="🔒 تسجيل خروج"
-                        Style="{StaticResource SecondaryButton}" Click="LogoutButton_Click" />
-            </WrapPanel>
+                <Button x:Name="PartnerWithdrawalButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE77B;" Content="سحب شريك"
+                        Style="{StaticResource IconButton}" Click="PartnerWithdrawalButton_Click" />
+                <Button x:Name="LogoutButton" Height="40" FontSize="13" Margin="0,0,6,0" Tag="&#xE7E8;" Content="تسجيل خروج"
+                        Style="{StaticResource IconButton}" Click="LogoutButton_Click" />
+        </UniformGrid>
 
-            <Border x:Name="SaleStatusBanner" Grid.Column="2" CornerRadius="8" Padding="12,6"
-                    HorizontalAlignment="Stretch" Visibility="Collapsed">
-                <TextBlock x:Name="SaleStatusText" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
-                           VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
-            </Border>
-        </Grid>
+        <!-- سطر حالة آخر عملية: مكانه محجوز دايمًا فالسلة ما بتنط لتحت وفوق لما يبين ويختفي. -->
+        <Border x:Name="SaleStatusBanner" Grid.Row="3" CornerRadius="8" Padding="14,5" Margin="0,6,0,6" VerticalAlignment="Center"
+                Visibility="Collapsed">
+            <TextBlock x:Name="SaleStatusText" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </Border>
 
         <Border Grid.Row="4" Background="White" CornerRadius="10" BorderBrush="#E5E2DD" BorderThickness="1">
             <DataGrid x:Name="CartGrid" AutoGenerateColumns="False" IsReadOnly="True"
@@ -150,7 +143,7 @@
         </Border>
 
         <!-- لوحة المبلغ المستلم والفكة - منفصلة بصريًا عن شريط الإجمالي/الدفع، كبيرة وواضحة قدام الزبون والكاشير معًا -->
-        <Border Grid.Row="6" Background="#FFF9F0" CornerRadius="10" BorderBrush="#E9C46A" BorderThickness="1" Padding="14,10">
+        <Border Grid.Row="6" Background="#FFFBF7" CornerRadius="10" BorderBrush="#E3C3B2" BorderThickness="1" Padding="14,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -208,7 +201,7 @@
                 <StackPanel Grid.Column="8" VerticalAlignment="Center" HorizontalAlignment="Left">
                     <TextBlock Text="الباقي للزبون" FontSize="14" Foreground="#6B6355" HorizontalAlignment="Center" />
                     <TextBlock x:Name="ChangeAmountText" Text="0.000" FontSize="30" FontWeight="Bold"
-                               Foreground="#16A34A" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                               Foreground="{StaticResource GreenBrush}" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -238,31 +231,31 @@
             <!-- رقم الزبون اختياري (28/9/2026): زبون مسجّل بنفس الرقم = الفاتورة بتنربط فيه، غير هيك الرقم بينحفظ عالفاتورة -->
             <StackPanel Grid.Column="2" VerticalAlignment="Center">
                 <TextBlock Text="رقم الزبون (اختياري)" FontSize="13" Foreground="{StaticResource Ink2Brush}" />
-                <TextBox x:Name="CustomerPhoneBox" Width="140" Height="34" FontSize="14" Padding="6,0" Margin="0,2,0,0"
+                <TextBox x:Name="CustomerPhoneBox" Width="140" Height="36" FontSize="14" Padding="8,0" Tag="079xxxxxxx" Margin="0,2,0,0"
                          VerticalContentAlignment="Center" FlowDirection="LeftToRight" MaxLength="20"
                          Typography.NumeralAlignment="Tabular" ToolTip="مثلًا 0791234567 - بيلاقي الزبون المسجّل تلقائيًا" />
             </StackPanel>
 
-            <ComboBox x:Name="PaymentMethodCombo" Grid.Column="4" Width="160" Height="38"
+            <ComboBox x:Name="PaymentMethodCombo" Grid.Column="4" Width="150" Height="42"
                       DisplayMemberPath="Name" VerticalContentAlignment="Center" />
 
             <TextBlock x:Name="ErrorText" Grid.Column="6" Foreground="#DC2626" FontSize="14"
                        VerticalAlignment="Center" Visibility="Collapsed" TextWrapping="Wrap" MaxWidth="260" />
 
             <!-- تعليق فاتورة: زبون بدو يبدّل صنف والطابور واقف - السلة بتنحط على جنب وبترجع بدبل كليك (28/9/2026) -->
-            <Button x:Name="HoldButton" Grid.Column="8" Height="42" Width="130" FontSize="14" Content="⏸ تعليق (F8)"
-                    Style="{StaticResource SecondaryButton}" Click="HoldButton_Click"
+            <Button x:Name="HoldButton" Grid.Column="8" Height="42" Width="130" FontSize="14" Tag="&#xE769;" Content="تعليق (F8)"
+                    Style="{StaticResource IconButton}" Click="HoldButton_Click"
                     ToolTip="حط الفاتورة الحالية على جنب وخدّم الزبون اللي بعده" />
-            <Button x:Name="HeldSalesButton" Grid.Column="10" Height="42" Width="150" FontSize="14" Content="📋 المعلّقة (0)" ToolTip="F9"
-                    Style="{StaticResource SecondaryButton}" Click="HeldSalesButton_Click" />
+            <Button x:Name="HeldSalesButton" Grid.Column="10" Height="42" Width="150" FontSize="14" Tag="&#xE8FD;" Content="المعلّقة (0)" ToolTip="F9"
+                    Style="{StaticResource IconButton}" Click="HeldSalesButton_Click" />
 
             <StackPanel Grid.Column="12" Orientation="Horizontal">
                 <!-- بيع بالدين (29/9/2026): زبون مسجّل برقمه (خانة رقم الزبون) - المستلم (لو في) بينحسب دفعة، الباقي عالدين. بدّه نت -->
-                <Button x:Name="CreditSaleButton" Height="42" Width="120" FontSize="14" Content="💳 بالدين" Margin="0,0,10,0"
-                        Style="{StaticResource SecondaryButton}" Click="CreditSaleButton_Click"
+                <Button x:Name="CreditSaleButton" Height="42" Width="120" FontSize="14" Tag="&#xE8C7;" Content="بالدين" Margin="0,0,10,0"
+                        Style="{StaticResource IconButton}" Click="CreditSaleButton_Click"
                         ToolTip="اكتب رقم الزبون المسجّل أول - المبلغ المستلم (لو في) بينحسب دفعة والباقي بينضاف على دينه" />
-                <Button x:Name="CompleteSaleButton" Height="42" Width="140"
-                        Content="إتمام البيع (F12)" FontSize="16" Click="CompleteSaleButton_Click" />
+                <Button x:Name="CompleteSaleButton" Height="48" Width="180"
+                        Content="إتمام البيع (F12)" FontSize="17" Click="CompleteSaleButton_Click" />
             </StackPanel>
         </Grid>
     </Grid>

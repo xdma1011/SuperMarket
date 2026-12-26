@@ -25,10 +25,19 @@ public sealed class LinkTelegramContactHandler
 
     public async Task HandleAsync(LinkTelegramContactCommand command, CancellationToken cancellationToken)
     {
-        var phone = NormalizePhone(command.Phone);
+        if (CustomerAppPhone.Canonical(command.Phone) is not { } phone)
+        {
+            return;
+        }
+
         var now = _dateTimeProvider.UtcNow;
 
-        var existing = await _context.TelegramChatLinks.FirstOrDefaultAsync(l => l.Phone == phone, cancellationToken);
+        // ربط قديم انحفظ بالصيغة الدولية بيتحدّث هو نفسه، مش سطر تاني لنفس الرقم.
+        var storedForms = CustomerAppPhone.StoredForms(phone);
+        var existing = await _context.TelegramChatLinks
+            .Where(l => storedForms.Contains(l.Phone))
+            .OrderByDescending(l => l.LinkedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
         if (existing is null)
         {
             _context.TelegramChatLinks.Add(new TelegramChatLink(phone, command.ChatId, now));
@@ -40,7 +49,4 @@ public sealed class LinkTelegramContactHandler
 
         await _context.SaveChangesAsync(cancellationToken);
     }
-
-    /// <summary>تلغرام يرسل الرقم بصيغة دولية (+9627...) - نفس الصيغة المتوقَّعة من تطبيق الزبائن عند الطلب/التحقق.</summary>
-    private static string NormalizePhone(string phone) => phone.Trim().TrimStart('+');
 }

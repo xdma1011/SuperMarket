@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../models/cart_item.dart';
 import '../models/order.dart';
+import '../utils/order_request_id.dart';
 import 'api_client.dart';
 
 class OrdersPage {
@@ -24,9 +27,10 @@ class OrderService {
   OrderService._internal();
 
   final _api = ApiClient.instance;
+  final _orderRequestId = OrderRequestId();
 
   Future<String> placeOrder({
-    required String customerPhone,
+    String? customerId,
     String? customerName,
     required String branchId,
     String? deliveryNote,
@@ -35,8 +39,7 @@ class OrderService {
     required List<CartItem> items,
     String? couponCode,
   }) async {
-    final result = await _api.post('/orders', body: {
-      'customerPhone': customerPhone,
+    final body = <String, dynamic>{
       'customerName': customerName,
       'branchId': branchId,
       'deliveryNote': deliveryNote,
@@ -50,7 +53,11 @@ class OrderService {
               })
           .toList(),
       'couponCode': couponCode,
-    });
+    };
+    // الزبون جزء من البصمة: حساب تاني على نفس التلفون بنفس السلة = طلب تاني.
+    final requestId = _orderRequestId.forOrder(jsonEncode([customerId, body]));
+    final result = await _api.post('/orders', body: {...body, 'clientRequestId': requestId});
+    _orderRequestId.done();
     return result['orderId'] as String;
   }
 

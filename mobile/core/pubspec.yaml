@@ -1,0 +1,30 @@
+name: spkt_core
+description: الأساس المشترك لتطبيق الكاشير وتطبيق المدير على التلفون - الاتصال بالسيرفر، حساب المصاري، والشكل
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+# نفس نسخ تطبيق الزبائن. shared_preferences بس الجديدة: تخزين الأصناف والبيعات المعلّقة على الجهاز (وبالمتصفح).
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.1
+  flutter_secure_storage: ^9.2.2
+  shared_preferences: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: NotoSansArabic
+      fonts:
+        - asset: assets/fonts/NotoSansArabic-Regular.ttf
+        - asset: assets/fonts/NotoSansArabic-Bold.ttf
+          weight: 700

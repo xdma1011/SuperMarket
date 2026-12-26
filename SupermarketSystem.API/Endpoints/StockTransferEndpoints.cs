@@ -33,11 +33,11 @@ public static class StockTransferEndpoints
         .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         group.MapGet("/", async (
-            int? pageNumber, int? pageSize, string? sortBy, string? sortDirection, Guid? branchId,
+            int? pageNumber, int? pageSize, string? search, string? sortBy, string? sortDirection, Guid? branchId,
             GetStockTransfersHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var paging = PagingBinder.Build(pageNumber, pageSize, search: null, sortBy, sortDirection);
+            var paging = PagingBinder.Build(pageNumber, pageSize, search, sortBy, sortDirection);
             var result = await handler.HandleAsync(new GetStockTransfersQuery(paging, branchId), cancellationToken);
             return Results.Ok(result);
         })

@@ -13,6 +13,8 @@
   <div class="alert-banner">{{ errorMessage() }}</div>
 }
 
+<app-list-search [value]="search" placeholder="بحث بالاسم أو اسم المستخدم…" (searched)="onSearch($event)"></app-list-search>
+
 <section class="table-panel">
   <div class="table-scroll">
     <table>
@@ -103,12 +105,10 @@
           <input type="text" [(ngModel)]="email" placeholder="ahmad@example.com" />
         </label>
 
-        @if (!isEditMode()) {
-          <label class="field">
-            <span>كلمة السر</span>
-            <input type="password" [(ngModel)]="password" placeholder="••••" />
-          </label>
-        }
+        <label class="field">
+          <span>{{ isEditMode() ? 'كلمة سر جديدة (فاضي = بلا تغيير)' : 'كلمة السر' }}</span>
+          <input type="password" autocomplete="new-password" [(ngModel)]="password" placeholder="••••" />
+        </label>
 
         <label class="field" style="grid-column: span 2">
           <span>الدور</span>

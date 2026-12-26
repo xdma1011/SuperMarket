@@ -11,6 +11,7 @@ public sealed record MyDeliveryDto(
     string? DeliveryNote,
     decimal? DeliveryLatitude,
     decimal? DeliveryLongitude,
+    // المطلوب تحصيله: بعد خصم الكوبون (كان بدونه، فالسائق بيطلب من الزبون أكتر من الفاتورة).
     decimal EstimatedTotal,
     int ItemCount,
     DateTime CreatedAtUtc);
@@ -25,9 +26,11 @@ public sealed class GetMyDeliveriesHandler
 {
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserContext _currentUser;
+    private readonly IDateTimeProvider _dateTimeProvider;
 
-    public GetMyDeliveriesHandler(IApplicationDbContext context, ICurrentUserContext currentUser)
+    public GetMyDeliveriesHandler(IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider)
     {
+        _dateTimeProvider = dateTimeProvider;
         _context = context;
         _currentUser = currentUser;
     }
@@ -37,7 +40,7 @@ public sealed class GetMyDeliveriesHandler
         var driverId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن جلب طلبات التوصيل بلا هوية مستخدم مصادَق عليها.");
 
-        return await _context.Orders.AsNoTracking()
+        var deliveries = await _context.Orders.AsNoTracking()
             .Where(o => o.DriverId == driverId && o.Status == OrderStatus.Accepted)
             .OrderBy(o => o.DriverAssignedAtUtc)
             .Join(_context.Customers.AsNoTracking(), o => o.CustomerId, c => c.Id,
@@ -49,9 +52,13 @@ public sealed class GetMyDeliveriesHandler
                 x.Order.DeliveryNote,
                 x.Order.DeliveryLatitude,
                 x.Order.DeliveryLongitude,
-                x.Order.Items.Sum(i => i.Quantity * i.EstimatedUnitPrice),
+                0m,
                 x.Order.Items.Count,
                 x.Order.CreatedAtUtc))
             .ToListAsync(cancellationToken);
+
+        // نفس مبلغ الفاتورة اللي رح تطلع (عروض + كوبون)، عشان اللي بيتحصّل من الزبون يطابقها.
+        var amounts = await OrderAmounts.LoadAsync(_context, deliveries.Select(d => d.OrderId).ToList(), _dateTimeProvider.UtcNow, cancellationToken);
+        return deliveries.Select(d => d with { EstimatedTotal = amounts[d.OrderId].Total - amounts[d.OrderId].CouponDiscount }).ToList();
     }
 }

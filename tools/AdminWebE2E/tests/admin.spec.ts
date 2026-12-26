@@ -107,8 +107,10 @@ test('مصروف من صفحة المالية: المبلغ بـ3 خانات و�
 });
 
 test('تقفيل بفرق: "تفسير الفرق" من الشاشة بيصفّر غير المفسَّر بالسيرفر', async ({ page }) => {
-  const day = 1 + Math.floor(Math.random() * 27);
-  const businessDate = `2025-0${1 + Math.floor(Math.random() * 9)}-${String(day).padStart(2, '0')}`;
+  // السيرفر بيرفض تاريخ تقفيل بعيد (23/12/2026)، فيوم عشوائي من الأيام القريبة.
+  const recent = new Date();
+  recent.setDate(recent.getDate() - Math.floor(Math.random() * 6));
+  const businessDate = `${recent.getFullYear()}-${String(recent.getMonth() + 1).padStart(2, '0')}-${String(recent.getDate()).padStart(2, '0')}`;
   const closing = await api.post('/cash-closings', { branchId: api.branchId, businessDate, countedCash: 7.5, countedDetails: [], shiftNumber: null });
   expect(Number(closing.variance)).not.toBe(0);
 

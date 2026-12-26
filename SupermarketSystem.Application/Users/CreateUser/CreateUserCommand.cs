@@ -62,7 +62,7 @@ public sealed class CreateUserHandler
         }
 
         var usernameTaken = await _context.Users.IgnoreQueryFilters()
-            .AnyAsync(u => u.Username == command.Username, cancellationToken);
+            .AnyAsync(u => u.Username == command.Username.TrimEnd(), cancellationToken);
         if (usernameTaken)
         {
             return Result.Failure<CreateUserResponse>(
@@ -83,7 +83,7 @@ public sealed class CreateUserHandler
                 Error.NotFound("User.BranchNotFound", $"الفرع '{command.BranchId}' غير موجود."));
         }
 
-        var user = new User(command.FullName, command.Username, command.Email);
+        var user = new User(command.FullName, command.Username.TrimEnd(), command.Email);
         user.SetPasswordHash(_passwordHasher.Hash(command.Password));
         _context.Users.Add(user);
 

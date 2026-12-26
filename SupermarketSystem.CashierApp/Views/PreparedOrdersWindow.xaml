@@ -31,8 +31,8 @@
                 <TextBlock Text="المساعد ضرب الأغراض من تلفونه - نزّل الطلب بالسلة وحاسب الزبون. دبل كليك أو Enter." FontSize="12"
                            Margin="0,4,0,0" Foreground="{StaticResource Ink2Brush}" TextWrapping="Wrap" />
             </StackPanel>
-            <Button x:Name="RefreshButton" Grid.Column="1" Width="100" Height="42" Content="🔄 تحديث"
-                    Style="{StaticResource SecondaryButton}" Click="RefreshButton_Click" />
+            <Button x:Name="RefreshButton" Grid.Column="1" Width="100" Height="42" Tag="&#xE72C;" Content="تحديث"
+                    Style="{StaticResource IconButton}" Click="RefreshButton_Click" />
             <Button x:Name="CloseWindowButton" Grid.Column="3" Width="42" Height="42" Content="×" FontSize="18"
                     Style="{StaticResource SecondaryButton}" Click="CloseWindowButton_Click" />
         </Grid>
@@ -80,12 +80,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="CancelOrderButton" Grid.Column="0" Width="140" Height="42" Content="✕ إلغاء الطلب"
-                    Style="{StaticResource SecondaryButton}" Click="CancelOrderButton_Click" />
+            <Button x:Name="CancelOrderButton" Grid.Column="0" Width="140" Height="42" Tag="&#xE711;" Content="إلغاء الطلب"
+                    Style="{StaticResource IconButton}" Click="CancelOrderButton_Click" />
             <TextBlock x:Name="StatusText" Grid.Column="2" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
                        Foreground="{StaticResource RedBrush}" />
-            <Button x:Name="LoadButton" Grid.Column="3" Width="190" Height="42" FontSize="14" Content="🛒 نزّله بالسلة"
-                    Click="LoadButton_Click" />
+            <Button x:Name="LoadButton" Grid.Column="3" Width="190" Height="42" FontSize="14" Tag="&#xE7BF;" Content="نزّله بالسلة"
+                    Style="{StaticResource IconPrimaryButton}" Click="LoadButton_Click" />
         </Grid>
     </Grid>
 </Window>

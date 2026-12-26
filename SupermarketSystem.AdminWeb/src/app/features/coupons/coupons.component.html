@@ -1,10 +1,11 @@
 <div class="page-head">
-  <div>
+  <div class="head-text">
+    <span class="crumb">البيع / الكوبونات</span>
     <h1>كوبونات الخصم</h1>
-    <p class="hint">
+    <span class="subtitle">
       كود خصم لتطبيق الزبائن - لزبون معيّن أو للكل. إنت اللي بتبعته (إشعار على التطبيق + تلغرام لو رقمه مربوط بالبوت)،
       والزبون بيكتبه وقت الطلب. الخصم بينحسب على أسعار لحظة التسليم وبيطلع بالفاتورة كخصم، وبيرجع للزبون لو الطلب انرفض.
-    </p>
+    </span>
   </div>
   <button type="button" class="btn-primary" (click)="openForm()">+ كوبون جديد</button>
 </div>
@@ -17,9 +18,12 @@
 }
 
 @if (coupons().length === 0 && !loading()) {
-  <p class="empty">ما في كوبونات لسه.</p>
+  <div class="table-panel no-results">
+    <span class="no-results-title">ما في كوبونات لسه</span>
+    <span class="no-results-sub">اضغط "كوبون جديد" لتعمل أول كود خصم لزبائن التطبيق.</span>
+  </div>
 } @else {
-  <div class="table-scroll">
+  <div class="table-panel table-scroll">
     <table class="data-table">
       <thead>
         <tr>

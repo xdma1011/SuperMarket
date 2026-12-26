@@ -56,11 +56,12 @@ public class CashClosing : AuditableEntity, IBranchOwned, IHasRowVersion
 
     public CashClosing(
         Guid branchId, Guid userId, DateOnly businessDate, DateTime closedAtUtc, decimal expectedCash, decimal countedCash,
-        int shiftNumber = 1, int pendingSalesCount = 0, decimal pendingSalesAmount = 0m)
+        int shiftNumber = 1, int pendingSalesCount = 0, decimal pendingSalesAmount = 0m, Guid? id = null)
+        : base(id ?? Guid.NewGuid())
     {
         if (shiftNumber < 1)
         {
-            throw new DomainException("Shift number must be at least 1.");
+            throw new DomainException("رقم الوردية لازم يكون 1 أو أكتر.");
         }
 
         BranchId = branchId;

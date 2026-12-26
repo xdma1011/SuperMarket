@@ -1,0 +1,118 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:spkt_core/spkt_core.dart';
+import 'package:supermarket_admin_mobile/main.dart';
+
+http.Response _json(Object body, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(body)), status);
+
+void main() {
+  final asked = <Uri>[];
+  var forbidden = false;
+
+  Object? answer(Uri u) {
+    final p = u.path.replaceFirst('/api/v1', '');
+    return switch (p) {
+      '/branches' => {'items': [{'id': 'b1', 'name': 'الفرع الرئيسي', 'isActive': true}, {'id': 'b2', 'name': 'فرع اسمه طويل كتير كتير كتير كتير جدًا', 'isActive': true}]},
+      '/system/time-settings' => {'currentOffsetMinutes': 180, 'localNow': '2027-01-01T00:30:00.1234567'},
+      '/reports/sales/summary' => {'period': {'invoiceCount': 401, 'totalSales': 19913.347, 'totalReturnedAmount': 1178.245, 'netRevenue': 18735.102}},
+      '/cash-closings' => {'items': [{'businessDate': '2026-12-24', 'shiftNumber': 1, 'variance': -99.463}]},
+      '/finance/profit-statement' => {
+          'netRevenue': 18735.102, 'costOfGoodsSold': 12922.1312869, 'itemsExcludedNoCostHistory': 0, 'grossProfit': 5812.9707131, 'totalExpenses': 328.684, //
+          'expensesByType': [{'typeName': 'إيجار', 'amount': 328.684}], 'stocktakeSurplusValue': 29.81, 'stocktakeShortageValue': 42.85, 'stocktakeMovementsExcludedNoCostHistory': 0,
+          'wasteLossValue': 77.76, 'wasteMovementsExcludedNoCostHistory': 0, 'netProfit': -5263.0699581, 'complimentaryCostValue': 130.4, 'complimentaryMovementsExcludedNoCostHistory': 0, 'estimatedCostItemsCount': 2,
+        },
+      '/partners' => [{'fullName': 'شريك وهمي', 'typeTitle': 'مضارب', 'isActive': true, 'speculativeProfitPercent': 25.5, 'capitalBalance': 0, 'sharesTotal': 100, 'withdrawalsTotal': 150.5, 'atCostDeductedTotal': 0, 'reinvestedTotal': 0, 'currentBalance': -50.5}],
+      '/partners/statements' => [{'id': 's1', 'year': 2026, 'month': 11, 'netProfit': 5263.07, 'staleSinceUtc': '2026-12-01T00:00:00'}],
+      '/partners/statements/s1' => {'netProfit': 5263.07, 'unallocatedAmount': 0, 'uncostedItemsCount': 0, 'staleReason': 'مصروف جديد', 'lines': [{'partnerName': 'شريك وهمي', 'typeTitle': 'مضارب', 'capitalBalance': 0, 'sharePercent': 25.5, 'shareAmount': 1342.083, 'lossCarriedIn': 3.5, 'lossCarriedOut': 0}]},
+      '/sales/customer-debts' => {'grandTotalDebt': 17275.115, 'customers': [{'customerName': 'زبون', 'unpaidInvoiceCount': 2, 'remainingDebt': 17275.115}]},
+      '/purchase-invoices/supplier-debts' => {'grandTotalDebt': 5, 'suppliers': [{'supplierName': 'مورد', 'unpaidInvoiceCount': 1, 'remainingDebt': 5}]},
+      '/notifications/summary' => {'unreadCritical': 4, 'unreadWarning': 5, 'unreadInfo': 6},
+      '/notifications' => {'items': [{'title': 'تنبيه', 'message': 'نص', 'severity': 'Critical', 'createdAtUtc': '2026-12-24T21:52:24.1753123'}]},
+      _ => null,
+    };
+  }
+
+  setUp(() {
+    asked.clear();
+    forbidden = false;
+    FlutterSecureStorage.setMockInitialValues({'session': jsonEncode({'accessToken': 't', 'refreshToken': 'r', 'userId': 'u', 'fullName': 'م', 'branchId': 'b1'})});
+  });
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+  }
+
+  Future<void> open(WidgetTester t, double text) async {
+    t.view
+      ..physicalSize = const Size(360, 740)
+      ..devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = text;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final client = MockClient((r) async {
+      asked.add(r.url);
+      if (forbidden && r.url.path.contains('/finance/')) return _json({}, 403);
+      final a = answer(r.url);
+      return a == null ? _json({'detail': 'مش موجود'}, 404) : _json(a);
+    });
+    await t.pumpWidget(AdminMobileApp(api: ApiClient(appType: 'Admin', clientName: 'AdminMobile', httpClient: client)));
+    await settle(t);
+  }
+
+  for (final text in [1.0, 1.3]) {
+    testWidgets('كل الصفحات بتعرض أرقام السيرفر (خط $text)', (t) async {
+      await open(t, text);
+      expect(find.text('18,735.102'), findsNWidgets(2));
+      final day = asked.where((u) => u.path.endsWith('/sales/summary')).first.queryParameters;
+      expect(day['fromUtc'], '2026-12-31T21:00:00.000Z', reason: 'يوم المحل 1/1 ببلّش 21:00 UTC');
+      expect(day['toUtc'], '2027-01-01T21:00:00.000Z');
+
+      await t.tap(find.text('الربح'));
+      await settle(t);
+      expect(asked.last.queryParameters, {'branchId': 'b1', 'year': '2027', 'month': '1'});
+      expect(find.textContaining('2 بند تكلفته'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('صافي الربح'), 100, scrollable: find.byType(Scrollable).last);
+      expect(find.text('-5,263.070'), findsOneWidget);
+      await t.tap(find.byTooltip('الشهر السابق'));
+      await settle(t);
+      expect(asked.last.queryParameters, {'branchId': 'b1', 'year': '2026', 'month': '12'});
+
+      await t.tap(find.text('الشركاء'));
+      await settle(t);
+      expect(find.text('-50.500'), findsOneWidget);
+      expect(find.text('25.5%'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('كشف 11 / 2026'), 100, scrollable: find.byType(Scrollable).last);
+      await t.tap(find.text('كشف 11 / 2026'));
+      await settle(t);
+      await settle(t);
+      expect(find.text('1,342.083'), findsOneWidget);
+      await t.tap(find.byType(BackButton));
+      await settle(t);
+      await settle(t);
+
+      await t.tap(find.text('الديون'));
+      await settle(t);
+      expect(find.text('17,275.115'), findsNWidgets(2));
+      await t.tap(find.text('التنبيهات'));
+      await settle(t);
+      expect(find.text('2026-12-25 00:52'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('بلا صلاحية مالية: رسالة واضحة مش صفر', (t) async {
+    forbidden = true;
+    await open(t, 1);
+    await t.tap(find.text('الربح'));
+    await settle(t);
+    expect(find.text('ما عندك صلاحية لهالعملية.'), findsOneWidget);
+    expect(find.textContaining('0.000'), findsNothing);
+  });
+}

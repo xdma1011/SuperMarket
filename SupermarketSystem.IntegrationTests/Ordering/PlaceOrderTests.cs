@@ -9,22 +9,8 @@ using Xunit;
 namespace SupermarketSystem.IntegrationTests.Ordering;
 
 /// <summary>
-/// PlaceOrder مُعفى من المصادقة عمدًا (AllowAnonymous - راجع تحذير
-/// OrderingEndpoints.cs).
-///
-/// ═══════════════════════════════════════════════════════════════════
-/// خطأ إنتاج حقيقي انلقى هون، وانصلح: PlaceOrder (وأي endpoint آخر
-/// AllowAnonymous بيلمس كيان IBranchOwned) ما كان يشتغل إطلاقًا لطلب
-/// مجهول الهوية حقيقي - فلتر الفرع العام (AppDbContext.SetBranchFilter)
-/// بيقرأ BranchId من claim JWT غير موجود أصلًا لطلب مجهول، فيحجب كل صف
-/// ProductBranch/Order دائمًا. الإصلاح: IgnoreQueryFilters() صريح
-/// بـPlaceOrderCommand.cs (وGetCustomerOrdersQuery/RateOrderCommand/
-/// GetOrderByIdQuery بنفس السبب بالضبط) - آمن لأن كل واحد منهم مقيَّد
-/// أصلًا بـWhere صريح (BranchId أو CustomerId أو OrderId معروف)، فما في
-/// أي تسريب بيانات فرع تاني.
-/// ═══════════════════════════════════════════════════════════════════
-/// راجع اختبار تقديم_طلب_مجهول_الهوية_ينجح_فعليًا_بعد_إصلاح_فلتر_الفرع_العام
-/// بالأسفل لإثبات الإصلاح.
+/// الطلب من زبون التطبيق (توكن OTP). الزبون مش موظف وما إله claim فرع، فمرشِّح الفرع العام كان يحجب كل صف ProductBranch
+/// ويفشّل أي طلب حقيقي - لهيك PlaceOrder وقراءات الزبون بتستعمل IgnoreQueryFilters مع شرط صريح (الفرع/صاحب الطلب).
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class PlaceOrderTests : IntegrationTestBase
@@ -32,16 +18,15 @@ public sealed class PlaceOrderTests : IntegrationTestBase
     public PlaceOrderTests(DatabaseFixture fixture) : base(fixture) { }
 
     [Fact]
-    public async Task تقديم_طلب_مجهول_الهوية_ينجح_فعليًا_بعد_إصلاح_فلتر_الفرع_العام()
+    public async Task تقديم_طلب_من_زبون_داخل_ينجح_رغم_إنه_بلا_فرع()
     {
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId, sellingPrice: 5m);
 
-        var anonymousClient = CreateAnonymousClient();
+        var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0790000099");
 
-        var response = await anonymousClient.PostAsJsonAsync("/api/v1/orders", new
+        var response = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = "0790000099",
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -63,13 +48,10 @@ public sealed class PlaceOrderTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId, sellingPrice: 3m);
 
-        // راجع تعليق الصنف - نستخدم توكن Master Admin (CrossBranchAccess)
-        // لنتجاوز فجوة الفلتر الموثَّقة أعلاه ونفحص منطق الـhandler نفسه.
-        var client = await CreateAuthenticatedClientAsync();
+        var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0790000001");
 
         var response = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = "0790000001",
             CustomerName = "زبون اختبار",
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -89,11 +71,10 @@ public sealed class PlaceOrderTests : IntegrationTestBase
     [Fact]
     public async Task تقديم_طلب_بلا_أصناف_يفشل_بخطأ_تحقق_400()
     {
-        var client = CreateAnonymousClient();
+        var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0790000002");
 
         var response = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = "0790000002",
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -113,11 +94,10 @@ public sealed class PlaceOrderTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId);
 
-        var client = CreateAnonymousClient();
+        var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0790000003");
 
         var response = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = "0790000003",
             CustomerName = (string?)null,
             BranchId = Guid.NewGuid(),
             DeliveryNote = (string?)null,
@@ -136,12 +116,11 @@ public sealed class PlaceOrderTests : IntegrationTestBase
             Fixture.Factory.Services, Fixture.TestBranchId);
 
         const string phone = "0790000004";
-        var client = await CreateAuthenticatedClientAsync();
+        var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, phone);
 
         // أول طلب ينشئ الزبون تلقائيًا (نفس نمط PlaceOrderHandler الموثَّق).
         var first = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = phone,
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -161,7 +140,6 @@ public sealed class PlaceOrderTests : IntegrationTestBase
 
         var second = await client.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = phone,
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -188,10 +166,9 @@ public sealed class PlaceOrderTests : IntegrationTestBase
 
         try
         {
-            var client = await CreateAuthenticatedClientAsync();
+            var (client, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0790000005");
             var response = await client.PostAsJsonAsync("/api/v1/orders", new
             {
-                CustomerPhone = "0790000005",
                 CustomerName = (string?)null,
                 BranchId = Fixture.TestBranchId,
                 DeliveryNote = (string?)null,

@@ -5,6 +5,7 @@ using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Sales.CompleteSale;
 using SupermarketSystem.Domain.Customers;
 using SupermarketSystem.Domain.Ordering;
+using SupermarketSystem.Domain.Sales;
 
 namespace SupermarketSystem.Application.Ordering.CompleteOrder;
 
@@ -17,6 +18,9 @@ public sealed record CompleteOrderPaymentDto(Guid PaymentMethodId, decimal Amoun
 /// اختيار الدفعة (Batch) للأصناف المتتبَّعة - يُحسَم هون تلقائيًا
 /// (أقرب صلاحية أولًا) لأنه الزبون/الطلب الأصلي ما بيعرف رقم الدفعة
 /// أصلًا.
+///
+/// طلب واحد = فاتورة وحدة: مفتاح البيعة هو رقم الطلب نفسه (مش ClientRequestId اللي بيولّده كل جهاز)، فالسائق والكاشير لو سكّروا نفس
+/// الطلب سوا التاني بياخد نفس الفاتورة. وتسكير الطلب نفسه UPDATE شرطي (Accepted ← Completed): اللي بيسبق بس بيصرف الكوبون وبيضيف النقاط.
 /// </summary>
 public sealed record CompleteOrderCommand(Guid OrderId, IReadOnlyList<CompleteOrderPaymentDto> Payments, Guid ClientRequestId);
 
@@ -27,14 +31,17 @@ public sealed class CompleteOrderHandler
     private readonly ICustomerPushNotifier _pushNotifier;
     private readonly ISettingsProvider _settingsProvider;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     public CompleteOrderHandler(
         IApplicationDbContext context,
         CompleteSaleHandler completeSaleHandler,
         ICustomerPushNotifier pushNotifier,
         ISettingsProvider settingsProvider,
-        IDateTimeProvider dateTimeProvider)
+        IDateTimeProvider dateTimeProvider,
+        ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _completeSaleHandler = completeSaleHandler;
         _pushNotifier = pushNotifier;
@@ -56,6 +63,17 @@ public sealed class CompleteOrderHandler
             return Result.Failure<CompleteSaleResponse>(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));
         }
 
+        // إعادة إرسال بعد ما ضاع الرد: الطلب مكتمل وفاتورته موجودة = نفس النتيجة، مش "اقبل الطلب أولًا".
+        if (order.Status == OrderStatus.Completed && order.ResultingSaleInvoiceId is { } invoiceId)
+        {
+            var saved = await _context.SaleInvoices.AsNoTracking().FirstOrDefaultAsync(s => s.Id == invoiceId, cancellationToken);
+            if (saved is not null)
+            {
+                return Result.Success(new CompleteSaleResponse(
+                    saved.Id, saved.InvoiceNumber, saved.TotalAmount, saved.TotalPaidAmount, WasReplay: true, Array.Empty<string>()));
+            }
+        }
+
         if (order.Status != OrderStatus.Accepted)
         {
             return Result.Failure<CompleteSaleResponse>(Error.BusinessRule(
@@ -67,21 +85,45 @@ public sealed class CompleteOrderHandler
             .Where(p => productIds.Contains(p.Id) && p.IsBatchTracked)
             .Select(p => p.Id)
             .ToListAsync(cancellationToken);
+        var unitIds = order.Items.Select(i => i.ProductUnitId).Distinct().ToList();
+        var conversionFactors = await _context.ProductUnits.AsNoTracking()
+            .Where(u => unitIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.ConversionFactorToBase, cancellationToken);
+
+        // البيعة انسجّلت قبل بنفس الطلب (انقطاع بين البيع وتسكير الطلب بنسخة أقدم): ما في داعي لدفعة، CompleteSale بيرجّع نفس الفاتورة.
+        var existingSale = await _context.SaleInvoices.AsNoTracking().Include(s => s.Items)
+            .FirstOrDefaultAsync(s => s.ClientRequestId == order.Id, cancellationToken);
+        var alreadySold = existingSale is not null;
+        if (existingSale is not null)
+        {
+            // فاتورة برقم الطلب بس مش إله (ملغاة، أو بيعة تانية انبعتت برقمه) ما بتسكّره.
+            var sameItems = existingSale.CustomerId == order.CustomerId
+                && existingSale.Items.GroupBy(i => (i.ProductId, i.ProductUnitId)).ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity))
+                    .OrderBy(x => x.Key).SequenceEqual(
+                        order.Items.GroupBy(i => (i.ProductId, i.ProductUnitId)).ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity)).OrderBy(x => x.Key));
+            if (existingSale.Status == SaleInvoiceStatus.Voided || !sameItems)
+            {
+                return Result.Failure<CompleteSaleResponse>(Error.Conflict("Order.InvoiceMismatch",
+                    $"في فاتورة ({existingSale.InvoiceNumber}) مسجّلة برقم هالطلب بس ملغاة أو أصنافها مختلفة - ألغِها لو مش ملغاة، وارفض الطلب واعمله من جديد."));
+            }
+        }
 
         var saleItems = new List<CompleteSaleItemDto>();
         foreach (var item in order.Items)
         {
             Guid? productBatchId = null;
 
-            if (batchTrackedProducts.Contains(item.ProductId))
+            if (!alreadySold && batchTrackedProducts.Contains(item.ProductId))
             {
                 // أقرب صلاحية أولًا (FEFO) بين الدفعات اللي عندها مخزون فعلي -
                 // الطلب الأصلي ما بيحدد دفعة، فهاي أفضل قاعدة افتراضية آمنة.
+                // المخزون بالوحدة الأساسية: "كرتونة وحدة" لازم دفعة فيها 12 حبة، مش حبة.
+                var neededBase = item.Quantity * conversionFactors.GetValueOrDefault(item.ProductUnitId, 1m);
                 var earliestBatch = await (
                     from stock in _context.Stocks.AsNoTracking()
                     join batch in _context.ProductBatches.AsNoTracking() on stock.ProductBatchId equals batch.Id
                     where stock.ProductId == item.ProductId && stock.BranchId == order.BranchId
-                          && stock.ProductBatchId != null && stock.QuantityOnHand >= item.Quantity
+                          && stock.ProductBatchId != null && stock.QuantityOnHand >= neededBase
                     orderby batch.ExpiryDate ?? DateOnly.MaxValue
                     select batch.Id)
                     .FirstOrDefaultAsync(cancellationToken);
@@ -103,7 +145,7 @@ public sealed class CompleteOrderHandler
             .ToList();
 
         var completeSaleCommand = new CompleteSaleCommand(
-            order.BranchId, command.ClientRequestId, order.CustomerId,
+            order.BranchId, ClientRequestId: order.Id, order.CustomerId,
             InvoiceLevelDiscountAmount: 0, saleItems, salePayments);
 
         // كوبون محجوز مع الطلب (29/9/2026): الخصم بينحسب على أسعار لحظة التسليم (مش التقديري وقت الطلب) وبينطبق
@@ -115,39 +157,68 @@ public sealed class CompleteOrderHandler
             : await _context.Coupons.AsNoTracking().FirstOrDefaultAsync(c => c.Id == couponRedemption.CouponId, cancellationToken);
         var couponDiscount = coupon is null ? null : new CouponSaleDiscount(coupon.DiscountFor);
 
-        var saleResult = couponDiscount is null
-            ? await _completeSaleHandler.HandleAsync(completeSaleCommand, cancellationToken)
-            : await _completeSaleHandler.HandleOrderWithCouponAsync(completeSaleCommand, couponDiscount, cancellationToken);
-        if (saleResult.IsFailure)
-        {
-            return saleResult;
-        }
-
-        order.Complete(saleResult.Value.SaleInvoiceId);
-
-        if (couponRedemption is not null && couponDiscount is not null)
-        {
-            // إعادة إرسال (البيعة انسجّلت قبل وانقطع الطلب قبل ما يتسكّر): الخصم = خصم الفاتورة المحفوظ.
-            var appliedDiscount = saleResult.Value.WasReplay
-                ? await _context.SaleInvoices.AsNoTracking()
-                    .Where(s => s.Id == saleResult.Value.SaleInvoiceId).Select(s => s.DiscountAmountSnapshot).FirstOrDefaultAsync(cancellationToken)
-                : couponDiscount.AppliedAmount;
-            couponRedemption.Redeem(saleResult.Value.SaleInvoiceId, appliedDiscount, _dateTimeProvider.UtcNow);
-        }
-
         var loyaltyEnabled = await _settingsProvider.GetBoolAsync(OrderingPolicyKeys.LoyaltyEnabled, false, cancellationToken);
-        if (loyaltyEnabled)
+        var pointsPerUnit = loyaltyEnabled
+            ? await _settingsProvider.GetDecimalAsync(OrderingPolicyKeys.LoyaltyPointsPerCurrencyUnit, 0m, cancellationToken)
+            : 0m;
+
+        // تسكير الطلب جوّا معاملة البيعة نفسها: يا الاتنين يا ولا واحد. التحديث مشروط بـAccepted، فرفض أو تسكير من جهاز تاني بنفس اللحظة
+        // بيخلي البيعة كلها ترجع (مخزون وكاش وفاتورة).
+        async Task<Result> CloseOrderAsync(CompleteSaleResponse sale, CancellationToken ct)
         {
-            var pointsPerUnit = await _settingsProvider.GetDecimalAsync(OrderingPolicyKeys.LoyaltyPointsPerCurrencyUnit, 0m, cancellationToken);
-            var earnedPoints = (int)Math.Floor(saleResult.Value.TotalAmount * pointsPerUnit);
+            var claimed = await _context.Orders
+                .Where(o => o.Id == order.Id && o.Status == OrderStatus.Accepted)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(o => o.Status, OrderStatus.Completed)
+                    .SetProperty(o => o.ResultingSaleInvoiceId, sale.SaleInvoiceId), ct);
+            if (claimed == 0)
+            {
+                return Result.Failure(Error.Conflict(
+                    "Order.AlreadyClosed", "الطلب تسكّر أو انرفض من جهاز تاني بنفس اللحظة - حدّث القائمة."));
+            }
+
+            if (couponRedemption is not null && couponDiscount is not null)
+            {
+                // إعادة إرسال (البيعة انسجّلت قبل وانقطع الطلب قبل ما يتسكّر): الخصم = خصم الفاتورة المحفوظ.
+                var appliedDiscount = sale.WasReplay
+                    ? await _context.SaleInvoices.AsNoTracking()
+                        .Where(s => s.Id == sale.SaleInvoiceId).Select(s => s.DiscountAmountSnapshot).FirstOrDefaultAsync(ct)
+                    : couponDiscount.AppliedAmount;
+                couponRedemption.Redeem(sale.SaleInvoiceId, appliedDiscount, _dateTimeProvider.UtcNow);
+            }
+
+            var earnedPoints = (int)Math.Floor(sale.TotalAmount * pointsPerUnit);
             if (earnedPoints > 0)
             {
                 _context.CustomerLoyaltyPointsEntries.Add(new CustomerLoyaltyPointsEntry(
                     order.CustomerId, earnedPoints, LoyaltyPointsReason.EarnedFromOrder, order.Id, _dateTimeProvider.UtcNow));
             }
+
+            await _context.SaveChangesAsync(ct);
+            return Result.Success();
         }
 
-        await _context.SaveChangesAsync(cancellationToken);
+        var saleResult = await _completeSaleHandler.HandleOrderAsync(completeSaleCommand, couponDiscount, CloseOrderAsync, cancellationToken);
+        if (saleResult.IsFailure)
+        {
+            return saleResult;
+        }
+
+        if (saleResult.Value.WasReplay)
+        {
+            var closed = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+            {
+                var result = await CloseOrderAsync(saleResult.Value, ct);
+                return result.IsSuccess ? Result.Success(true) : Result.Failure<bool>(result.Error!);
+            }, cancellationToken);
+            if (closed.IsFailure)
+            {
+                // جهاز تاني سبق وسكّره بنفس الفاتورة = النتيجة صحيحة، بس بلا إشعار ونقاط مرة تانية.
+                var completed = await _context.Orders.AsNoTracking()
+                    .AnyAsync(o => o.Id == order.Id && o.Status == OrderStatus.Completed, cancellationToken);
+                return completed ? saleResult : Result.Failure<CompleteSaleResponse>(closed.Error!);
+            }
+        }
 
         await _pushNotifier.NotifyOrderStatusChangedAsync(
             order.CustomerId, "تم تسليم طلبك 🎉", "شكرًا لطلبك، بانتظار طلبك القادم.", cancellationToken);

@@ -109,7 +109,7 @@
       <div class="modal-fields">
         <label class="field">
           <span>المبلغ المستلَم</span>
-          <input type="number" min="0.01" step="0.01" [(ngModel)]="completeAmount" />
+          <input type="number" min="0" step="0.001" [(ngModel)]="completeAmount" />
           @if (targetOrder?.couponCode) {
             <small class="coupon-note">
               بعد كوبون <span dir="ltr">{{ targetOrder?.couponCode }}</span> (تقديري) - الخصم الفعلي بينحسب على أسعار هلق،

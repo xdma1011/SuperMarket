@@ -68,7 +68,10 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
 
     private PurchaseInvoice() { } // EF Core
 
-    public PurchaseInvoice(Guid branchId, Guid supplierId, string invoiceNumber, string? supplierInvoiceReference, DateOnly? dueDate = null)
+    private PurchaseInvoice(Guid id) : base(id) { }
+
+    public PurchaseInvoice(Guid branchId, Guid supplierId, string invoiceNumber, string? supplierInvoiceReference, DateOnly? dueDate = null, Guid? id = null)
+        : base(id ?? Guid.NewGuid())
     {
         BranchId = branchId;
         SupplierId = supplierId;
@@ -81,9 +84,9 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     }
 
     /// <summary>فاتورة الرصيد الافتتاحي: بلا مورد ولا مهلة سداد. <paramref name="note"/> ملاحظة حرة (مثلًا "جرد افتتاح المحل").</summary>
-    public static PurchaseInvoice CreateOpeningBalance(Guid branchId, string invoiceNumber, string? note)
+    public static PurchaseInvoice CreateOpeningBalance(Guid branchId, string invoiceNumber, string? note, Guid? id = null)
     {
-        return new PurchaseInvoice
+        return new PurchaseInvoice(id ?? Guid.NewGuid())
         {
             BranchId = branchId,
             SupplierId = null,
@@ -101,7 +104,7 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != PurchaseInvoiceStatus.Draft)
         {
-            throw new DomainException("Cannot add items to a purchase invoice that is not Draft.");
+            throw new DomainException("ما بصير تضيف أصناف لفاتورة شراء مستلمة.");
         }
 
         var item = new PurchaseInvoiceItem(Id, productId, productUnitId, productBatchId, quantity, unitCost, needsReview);
@@ -121,12 +124,12 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != PurchaseInvoiceStatus.Draft)
         {
-            throw new DomainException("Only a Draft purchase invoice can be marked Received.");
+            throw new DomainException("فاتورة الشراء هاي مستلمة من قبل.");
         }
 
         if (_items.Count == 0)
         {
-            throw new DomainException("Cannot receive a purchase invoice with no items.");
+            throw new DomainException("فاتورة الشراء بلا أصناف.");
         }
 
         Status = PurchaseInvoiceStatus.Received;
@@ -142,12 +145,12 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (IsOpeningBalance)
         {
-            throw new DomainException("An opening-balance invoice has no supplier, so it cannot receive supplier payments.");
+            throw new DomainException("الرصيد الافتتاحي بلا مورد، فما إله دفعات.");
         }
 
         if (TotalPaidAmount + amount > TotalAmount)
         {
-            throw new DomainException("This payment would cause total payments to exceed the invoice total.");
+            throw new DomainException("المبلغ أكبر من الباقي على الفاتورة.");
         }
 
         var payment = new PurchaseInvoicePayment(Id, paymentMethodId, amount, userId, branchId, externalReference, clientRequestId);
@@ -160,7 +163,7 @@ public class PurchaseInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status == PurchaseInvoiceStatus.Received)
         {
-            throw new DomainException("A received purchase invoice cannot be cancelled; historical records are preserved, not deleted.");
+            throw new DomainException("فاتورة شراء مستلمة ما بتنلغى.");
         }
 
         Status = PurchaseInvoiceStatus.Cancelled;
@@ -196,7 +199,7 @@ public class PurchaseInvoicePayment : Entity, IBranchOwned, IHasRowVersion
     {
         if (amount <= 0)
         {
-            throw new DomainException("Payment amount must be positive.");
+            throw new DomainException("مبلغ الدفعة لازم يكون أكبر من صفر.");
         }
 
         PurchaseInvoiceId = purchaseInvoiceId;
@@ -242,7 +245,7 @@ public class PurchaseInvoiceItem : Entity
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Purchase quantity must be positive.");
+            throw new DomainException("كمية الشراء لازم تكون أكبر من صفر.");
         }
 
         PurchaseInvoiceId = purchaseInvoiceId;
@@ -259,7 +262,7 @@ public class PurchaseInvoiceItem : Entity
     {
         if (ReviewedAtUtc is not null)
         {
-            throw new DomainException("This item has already been reviewed.");
+            throw new DomainException("السطر هاد انراجع من قبل.");
         }
 
         NeedsReview = false;

@@ -80,7 +80,7 @@ public class User : AuditableEntity, ISoftDeletable, IHasRowVersion
     {
         if (string.IsNullOrWhiteSpace(passwordHash))
         {
-            throw new DomainException("A password hash is required.");
+            throw new DomainException("كلمة السر مطلوبة.");
         }
 
         PasswordHash = passwordHash;

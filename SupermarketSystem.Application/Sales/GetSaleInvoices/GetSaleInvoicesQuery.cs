@@ -66,7 +66,11 @@ public sealed record SaleInvoiceListItemDto(
     // مين عمل الفاتورة (الكاشير) - إضافة بلا كسر، تطبيق الكاشير القديم بيتجاهلها.
     string? CashierName = null,
     // سحب شريك بسعر التكلفة (28/9/2026) - بيبين كعلامة بقائمة المبيعات.
-    bool IsAtCostWithdrawal = false);
+    bool IsAtCostWithdrawal = false,
+    decimal RemainingDebt = 0m,
+    // بيع لموظف: اسمه، وهل بينخصم من راتبه (دينه بصفحة الموظفين مش هون).
+    string? EmployeeName = null,
+    bool IsDeductedFromSalary = false);
 
 /// <summary>
 /// كانت ناقصة بالكامل — SalesEndpoints قبل هذا كانت POST فقط (إتمام
@@ -163,6 +167,7 @@ public sealed class GetSaleInvoicesHandler
                 x.Invoice.Id, x.Invoice.InvoiceNumber, x.Invoice.Status,
                 x.Invoice.TotalAmount, x.Invoice.TotalPaidAmount, x.Invoice.TotalReturnedAmount, x.Invoice.CreatedAtUtc,
                 x.CustomerName, x.CustomerPhone, x.Invoice.CreatedByUserId, x.Invoice.IsAtCostWithdrawal,
+                x.Invoice.TotalRefundedAmount, x.Invoice.EmployeeId, x.Invoice.IsDeductedFromShare,
                 x.Invoice.CustomerNameSnapshot, x.Invoice.CustomerPhoneSnapshot
             })
             .ToListAsync(cancellationToken);
@@ -174,12 +179,24 @@ public sealed class GetSaleInvoicesHandler
                 .Where(u => creatorIds.Contains(u.Id))
                 .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
 
+        var employeeIds = rawItems.Where(s => s.EmployeeId != null).Select(s => s.EmployeeId!.Value).Distinct().ToList();
+        var employeeNames = employeeIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _context.Employees.IgnoreQueryFilters().AsNoTracking()
+                .Where(e => employeeIds.Contains(e.Id))
+                .ToDictionaryAsync(e => e.Id, e => e.FullName, cancellationToken);
+
         var items = rawItems.Select(s => new SaleInvoiceListItemDto(
             s.Id, s.InvoiceNumber, (int)s.Status, StatusTitle(s.Status),
             s.TotalAmount, s.TotalPaidAmount, s.TotalReturnedAmount, s.CreatedAtUtc,
             s.CustomerName ?? s.CustomerNameSnapshot, s.CustomerPhone ?? s.CustomerPhoneSnapshot,
             s.CreatedByUserId is { } creatorId && cashierNames.TryGetValue(creatorId, out var cashierName) ? cashierName : null,
-            s.IsAtCostWithdrawal))
+            s.IsAtCostWithdrawal,
+            s.Status == SaleInvoiceStatus.Voided || (s.EmployeeId is not null && s.IsDeductedFromShare)
+                ? 0m
+                : Math.Max(0m, s.TotalAmount - s.TotalReturnedAmount - s.TotalPaidAmount + s.TotalRefundedAmount),
+            s.EmployeeId is { } employeeId ? employeeNames.GetValueOrDefault(employeeId) : null,
+            s.EmployeeId is not null && s.IsDeductedFromShare))
             .ToList();
 
         return new PagedResult<SaleInvoiceListItemDto>(items, totalCount, paging.PageNumber, paging.PageSize);

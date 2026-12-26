@@ -88,7 +88,7 @@
 .total-row s { opacity: .7; }
 
 .btn-primary {
-  height: 44px; border: 0; border-radius: 12px; background: var(--accent); color: oklch(0.99 0.01 85);
+  height: 44px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent);
   font: inherit; font-size: 15px; font-weight: 700; box-shadow: var(--shadow);
 }
 .btn-primary.big { height: 54px; font-size: 17px; }

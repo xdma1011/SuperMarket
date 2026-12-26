@@ -15,8 +15,9 @@ namespace SupermarketSystem.Infrastructure.Persistence;
 /// بلا `--connection` كان يوقع بـ"Format of the initialization string does not conform to specification".
 /// هلق بتقرأ نفس الـConnection String تبع الـAPI بالترتيب:
 ///   1. متغيّر البيئة ConnectionStrings__DefaultConnection
-///   2. SupermarketSystem.API/appsettings.{ASPNETCORE_ENVIRONMENT}.json (افتراضي Development)
-///   3. SupermarketSystem.API/appsettings.json
+///   2. SupermarketSystem.API/appsettings.Local.json (إعدادات التركيب)
+///   3. SupermarketSystem.API/appsettings.{ASPNETCORE_ENVIRONMENT}.json (افتراضي Development)
+///   4. SupermarketSystem.API/appsettings.json
 /// `--connection` بسطر الأوامر بيضل يغلب الكل. بلا أي حزمة جديدة (System.Text.Json).
 /// </summary>
 public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
@@ -26,9 +27,9 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
     public AppDbContext CreateDbContext(string[] args)
     {
         var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
-        optionsBuilder.UseSqlServer(
-            ResolveConnectionString(),
-            sql => sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName));
+        // لأوامر dotnet ef على PostgreSQL: متغيّر البيئة Database__Provider=PostgreSql.
+        var provider = DatabaseProviders.Parse(Environment.GetEnvironmentVariable("Database__Provider") ?? ReadSetting("Database", "Provider"));
+        DatabaseProviders.Use(optionsBuilder, provider, ResolveConnectionString());
 
         return new AppDbContext(optionsBuilder.Options, new PlaceholderCurrentUserContext());
     }
@@ -41,23 +42,10 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
             return fromEnvironment;
         }
 
-        var apiDirectory = FindApiDirectory();
-        if (apiDirectory is not null)
+        var fromFile = ReadSetting("ConnectionStrings", ConnectionName);
+        if (!string.IsNullOrWhiteSpace(fromFile))
         {
-            var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
-            if (string.IsNullOrWhiteSpace(environment))
-            {
-                environment = "Development";
-            }
-
-            foreach (var file in new[] { $"appsettings.{environment}.json", "appsettings.json" })
-            {
-                var value = ReadConnectionString(Path.Combine(apiDirectory, file));
-                if (!string.IsNullOrWhiteSpace(value))
-                {
-                    return value;
-                }
-            }
+            return fromFile;
         }
 
         throw new InvalidOperationException(
@@ -89,24 +77,45 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
         return null;
     }
 
-    private static string? ReadConnectionString(string path)
+    /// <summary>قيمة من إعدادات الـAPI: ملف البيئة أولًا ثم appsettings.json.</summary>
+    private static string? ReadSetting(string section, string key)
     {
-        if (!File.Exists(path))
+        var apiDirectory = FindApiDirectory();
+        if (apiDirectory is null)
         {
             return null;
         }
 
-        using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        if (string.IsNullOrWhiteSpace(environment))
         {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true
-        });
+            environment = "Development";
+        }
 
-        return document.RootElement.TryGetProperty("ConnectionStrings", out var section)
-               && section.ValueKind == JsonValueKind.Object
-               && section.TryGetProperty(ConnectionName, out var value)
-               && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
+        foreach (var file in new[] { DatabaseProviders.LocalSettingsFile, $"appsettings.{environment}.json", "appsettings.json" })
+        {
+            var path = Path.Combine(apiDirectory, file);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+
+            if (document.RootElement.TryGetProperty(section, out var node)
+                && node.ValueKind == JsonValueKind.Object
+                && node.TryGetProperty(key, out var value)
+                && value.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(value.GetString()))
+            {
+                return value.GetString();
+            }
+        }
+
+        return null;
     }
 }

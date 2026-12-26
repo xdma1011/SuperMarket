@@ -36,12 +36,13 @@ public class CapitalTransaction : Entity, IBranchOwned
 
     public CapitalTransaction(
         Guid branchId, CapitalTransactionType type, decimal amount, DateTime occurredAtUtc,
-        string? notes, Guid recordedByUserId, Guid? partnerId = null)
+        string? notes, Guid recordedByUserId, Guid? partnerId = null, Guid? id = null)
+        : base(id ?? Guid.NewGuid())
     {
         PartnerId = partnerId;
         if (amount <= 0)
         {
-            throw new DomainException("Capital transaction amount must be positive; direction is expressed by Type, not sign.");
+            throw new DomainException("مبلغ رأس المال لازم يكون أكبر من صفر.");
         }
 
         BranchId = branchId;

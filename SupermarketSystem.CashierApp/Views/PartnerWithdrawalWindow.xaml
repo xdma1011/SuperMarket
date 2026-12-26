@@ -49,8 +49,8 @@
                 </Grid.ColumnDefinitions>
                 <ComboBox x:Name="OtpPartnerCombo" Grid.Column="0" Height="40" FontSize="15" DisplayMemberPath="FullName"
                           VerticalContentAlignment="Center" />
-                <Button x:Name="SendOtpButton" Grid.Column="2" Height="40" Width="130" FontSize="14" Content="📨 ابعت كود"
-                        Style="{StaticResource SecondaryButton}" Click="SendOtpButton_Click" />
+                <Button x:Name="SendOtpButton" Grid.Column="2" Height="40" Width="130" FontSize="14" Tag="&#xE715;" Content="ابعت كود"
+                        Style="{StaticResource IconButton}" Click="SendOtpButton_Click" />
             </Grid>
 
             <TextBlock Text="الكود اللي وصل على تلغرام الشريك" FontSize="12" Foreground="{StaticResource Ink2Brush}" />

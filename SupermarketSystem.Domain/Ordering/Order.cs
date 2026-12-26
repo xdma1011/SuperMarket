@@ -58,8 +58,13 @@ public class Order : AuditableEntity, IBranchOwned
 
     private Order() { } // EF Core
 
-    public Order(Guid customerId, Guid branchId, string? deliveryNote, decimal? deliveryLatitude, decimal? deliveryLongitude)
+    public Order(Guid customerId, Guid branchId, string? deliveryNote, decimal? deliveryLatitude, decimal? deliveryLongitude, Guid? id = null)
     {
+        if (id is { } requestedId && requestedId != Guid.Empty)
+        {
+            Id = requestedId;
+        }
+
         CustomerId = customerId;
         BranchId = branchId;
         DeliveryNote = deliveryNote;
@@ -72,7 +77,7 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status != OrderStatus.Pending)
         {
-            throw new DomainException("Cannot add items to an order that is not Pending.");
+            throw new DomainException("ما بصير تضيف أصناف لطلب انقبل أو انتهى.");
         }
 
         var item = new OrderItem(Id, productId, productUnitId, quantity, estimatedUnitPrice);
@@ -84,7 +89,7 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status != OrderStatus.Pending)
         {
-            throw new DomainException($"Cannot accept an order with status '{Status}'.");
+            throw new DomainException("ما بصير تقبل هالطلب - حالته تغيّرت. حدّث الصفحة.");
         }
 
         Status = OrderStatus.Accepted;
@@ -96,12 +101,12 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status == OrderStatus.Completed || Status == OrderStatus.Rejected)
         {
-            throw new DomainException($"Cannot reject an order with status '{Status}'.");
+            throw new DomainException("ما بصير ترفض هالطلب - حالته تغيّرت. حدّث الصفحة.");
         }
 
         if (string.IsNullOrWhiteSpace(reason))
         {
-            throw new DomainException("A rejection reason is required.");
+            throw new DomainException("اكتب سبب الرفض.");
         }
 
         Status = OrderStatus.Rejected;
@@ -115,7 +120,7 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status != OrderStatus.Accepted)
         {
-            throw new DomainException($"Cannot assign a driver to an order with status '{Status}'.");
+            throw new DomainException("السائق بينحط للطلب المقبول بس. حدّث الصفحة.");
         }
 
         DriverId = driverId;
@@ -126,7 +131,7 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status != OrderStatus.Accepted)
         {
-            throw new DomainException($"Cannot complete an order with status '{Status}'.");
+            throw new DomainException("ما بصير تسلّم هالطلب - حالته تغيّرت. حدّث الصفحة.");
         }
 
         Status = OrderStatus.Completed;
@@ -137,17 +142,17 @@ public class Order : AuditableEntity, IBranchOwned
     {
         if (Status != OrderStatus.Completed)
         {
-            throw new DomainException("Only a Completed order can be rated.");
+            throw new DomainException("التقييم للطلب المسلَّم بس.");
         }
 
         if (Rating is not null)
         {
-            throw new DomainException("This order has already been rated.");
+            throw new DomainException("الطلب هاد انقيّم من قبل.");
         }
 
         if (rating is < 1 or > 5)
         {
-            throw new DomainException("Rating must be between 1 and 5.");
+            throw new DomainException("التقييم لازم يكون بين 1 و5.");
         }
 
         Rating = rating;
@@ -171,7 +176,7 @@ public class OrderItem : Entity
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Order item quantity must be positive.");
+            throw new DomainException("كمية الصنف لازم تكون أكبر من صفر.");
         }
 
         OrderId = orderId;

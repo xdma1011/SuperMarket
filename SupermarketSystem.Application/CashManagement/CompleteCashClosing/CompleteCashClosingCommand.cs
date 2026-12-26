@@ -3,6 +3,7 @@ using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
+using SupermarketSystem.Application.Common.Time;
 using SupermarketSystem.Domain.CashManagement;
 using SupermarketSystem.Domain.Identity;
 using SupermarketSystem.Domain.Payments;
@@ -34,7 +35,9 @@ public sealed record CompleteCashClosingCommand(
     // قبل التقفيل، فهاد اللي ضل عالق فعلًا. معلومة للتفسير بس: بتنحفظ مع التقفيل وبتنذكر بتنبيه العجز/الزيادة عشان
     // الفرق ما يبين اتهام لكاشير بريء. 0 = ما في (لوحة الإدارة، أو نسخة كاشير قديمة).
     int PendingSalesCount = 0,
-    decimal PendingSalesAmount = 0m);
+    decimal PendingSalesAmount = 0m,
+    // مفتاح المحاولة (§3.2): بيصير هو نفسه رقم التقفيل (Id)، فإعادة الإرسال بعد انقطاع بترجّع نفس التقفيل بدل ما تفتح وردية وهمية.
+    Guid? ClientRequestId = null);
 
 public sealed record CompleteCashClosingDetailResponseDto(
     Guid PaymentMethodId,
@@ -58,7 +61,8 @@ public sealed record CompleteCashClosingResponse(
     decimal ExpectedCash,
     decimal CountedCash,
     decimal Variance,
-    IReadOnlyList<CompleteCashClosingDetailResponseDto> Details);
+    IReadOnlyList<CompleteCashClosingDetailResponseDto> Details,
+    bool WasReplay = false);
 
 public static class CashClosingSettingsKeys
 {
@@ -160,6 +164,9 @@ public static class CompleteCashClosingValidator
 /// </summary>
 public sealed class CompleteCashClosingHandler
 {
+    private static readonly TimeSpan InFlightSalesGrace = TimeSpan.FromSeconds(1);
+    private const int MaxBusinessDateAgeDays = 31;
+
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
@@ -205,6 +212,19 @@ public sealed class CompleteCashClosingHandler
                 Error.NotFound("CashClosing.BranchNotFound", $"الفرع '{command.BranchId}' غير موجود."));
         }
 
+        if (command.ClientRequestId is { } requestId && await FindReplayAsync(requestId, command.BranchId, cancellationToken) is { } replay)
+        {
+            return Result.Success(replay);
+        }
+
+        // التاريخ خانة بتنكتب باليد: سنة غلط كانت تسجّل التقفيل بيوم ما حدا بيشوفه.
+        var today = (await BusinessTime.LoadAsync(_context, cancellationToken)).LocalDate(_dateTimeProvider.UtcNow);
+        if (command.BusinessDate > today.AddDays(1) || command.BusinessDate < today.AddDays(-MaxBusinessDateAgeDays))
+        {
+            return Result.Failure<CompleteCashClosingResponse>(Error.Validation(
+                "CashClosing.BusinessDateInvalid", $"تاريخ التقفيل مش صحيح ({command.BusinessDate:yyyy-MM-dd}). اليوم {today:yyyy-MM-dd}."));
+        }
+
         var shiftNumber = command.ShiftNumber
             ?? (await _context.CashClosings.AsNoTracking()
                 .Where(c => c.BranchId == command.BranchId && c.BusinessDate == command.BusinessDate)
@@ -231,12 +251,18 @@ public sealed class CompleteCashClosingHandler
             .Select(c => (DateTime?)c.ClosedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
 
+        // === نهاية الفترة: قبل أي قراءة، وكل القراءات مسقوفة فيها ===
+        // كان وقت التقفيل بينوخذ بعد القراءات: بيعة بينهم ما بتنحسب هون (انقرأ قبلها) ولا بالوردية الجاية (وقتها قبل التقفيل) - مبلغها
+        // بيضيع من التقفيلين. والبيعة بتختم وقتها قبل ما تلتزم بشوي، فبننتظر لحظة لحد ما تلتزم أي بيعة ختمت قبل وقت التقفيل.
+        var closedAtUtc = _dateTimeProvider.UtcNow;
+        await Task.Delay(InFlightSalesGrace, cancellationToken);
+
         // === حساب "متوقع الكاش الفعلي بالدرج" من CashDrawerLog ===
         // بنسحب الصفوف للذاكرة (عدد محدود — حركات وردية وحدة، مش ملايين
         // سطر) ونجمعها بمنطق C# — أوضح وأأمن من ترجمة switch لجملة SQL،
         // وما في مشكلة أداء لأنه هذا استعلام نادر (مرة كل إغلاق وردية).
         var cashMovements = await _context.CashDrawerLogs.AsNoTracking()
-            .Where(c => c.BranchId == command.BranchId
+            .Where(c => c.BranchId == command.BranchId && c.OccurredAtUtc <= closedAtUtc
                         && (previousClosedAtUtc == null || c.OccurredAtUtc > previousClosedAtUtc))
             .Select(c => new { c.MovementType, c.Amount })
             .ToListAsync(cancellationToken);
@@ -253,19 +279,29 @@ public sealed class CompleteCashClosingHandler
             .ToListAsync(cancellationToken);
 
         var salesQuery = _context.SaleInvoicePayments.AsNoTracking()
-            .Where(p => p.BranchId == command.BranchId && p.Status == PaymentStatus.Completed
+            .Where(p => p.BranchId == command.BranchId && p.CreatedAtUtc <= closedAtUtc
+                        && (p.Status == PaymentStatus.Completed || (p.Status == PaymentStatus.Reversed && p.ReversedAtUtc > closedAtUtc))
                         && (previousClosedAtUtc == null || p.CreatedAtUtc > previousClosedAtUtc));
 
         var refundsQuery = _context.ReturnInvoicePayments.AsNoTracking()
-            .Where(p => p.BranchId == command.BranchId && p.Status == PaymentStatus.Completed
+            .Where(p => p.BranchId == command.BranchId && p.CreatedAtUtc <= closedAtUtc && p.Status == PaymentStatus.Completed
                         && (previousClosedAtUtc == null || p.CreatedAtUtc > previousClosedAtUtc));
+
+        // إلغاء فاتورة انقفلت بوردية سابقة: الدفعة كانت محسوبة بهديك الوردية، ورجوعها (فيزا مثلًا) لازم ينطرح من الوردية اللي
+        // صار فيها الإلغاء - زي الكاش بالزبط (PaymentReversalCashOut). إلغاء بنفس الوردية: الدفعة أصلًا طالعة من salesQuery.
+        var lateReversalsQuery = _context.SaleInvoicePayments.AsNoTracking()
+            .Where(p => p.BranchId == command.BranchId && p.Status == PaymentStatus.Reversed
+                        && previousClosedAtUtc != null && p.CreatedAtUtc <= previousClosedAtUtc && p.ReversedAtUtc > previousClosedAtUtc
+                        && p.ReversedAtUtc <= closedAtUtc);
 
         var methodIdsWithSales = await salesQuery.Select(p => p.PaymentMethodId).Distinct().ToListAsync(cancellationToken);
         var methodIdsWithRefunds = await refundsQuery.Select(p => p.PaymentMethodId).Distinct().ToListAsync(cancellationToken);
+        var methodIdsWithReversals = await lateReversalsQuery.Select(p => p.PaymentMethodId).Distinct().ToListAsync(cancellationToken);
 
         var relevantMethodIds = activeMethodIds
             .Union(methodIdsWithSales)
             .Union(methodIdsWithRefunds)
+            .Union(methodIdsWithReversals)
             .Distinct()
             .ToList();
 
@@ -278,19 +314,20 @@ public sealed class CompleteCashClosingHandler
 
         // === بناء رأس التقفيل + التفاصيل ===
         var actorUserId = _currentUser.UserId ?? User.SystemUserId;
-        var closedAtUtc = _dateTimeProvider.UtcNow;
 
         var cashClosing = new CashClosing(
             command.BranchId, actorUserId, command.BusinessDate, closedAtUtc, expectedCash, command.CountedCash,
-            shiftNumber, command.PendingSalesCount, command.PendingSalesAmount);
+            shiftNumber, command.PendingSalesCount, command.PendingSalesAmount, command.ClientRequestId);
 
         var responseDetails = new List<CompleteCashClosingDetailResponseDto>();
 
         foreach (var methodId in relevantMethodIds)
         {
+            // الأقواس ضرورية: ?? أضعف من -، فبدونها المرتجع كان ينطرح من الصفر بس (لما ما في بيع) وما ينطرح من المبيعات.
             var expectedForMethod =
-                await salesQuery.Where(p => p.PaymentMethodId == methodId).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m
-                - (await refundsQuery.Where(p => p.PaymentMethodId == methodId).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m);
+                (await salesQuery.Where(p => p.PaymentMethodId == methodId).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m)
+                - (await refundsQuery.Where(p => p.PaymentMethodId == methodId).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m)
+                - (await lateReversalsQuery.Where(p => p.PaymentMethodId == methodId).SumAsync(p => (decimal?)p.Amount, cancellationToken) ?? 0m);
 
             var countedForMethod = countedByMethod.TryGetValue(methodId, out var counted) ? counted : (decimal?)null;
 
@@ -367,6 +404,29 @@ public sealed class CompleteCashClosingHandler
             cashClosing.CountedCash,
             cashClosing.Variance,
             responseDetails));
+    }
+
+    private async Task<CompleteCashClosingResponse?> FindReplayAsync(Guid requestId, Guid branchId, CancellationToken cancellationToken)
+    {
+        var existing = await _context.CashClosings.AsNoTracking().Include(c => c.Details)
+            .FirstOrDefaultAsync(c => c.Id == requestId && c.BranchId == branchId, cancellationToken);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        var methodIds = existing.Details.Select(d => d.PaymentMethodId).ToList();
+        var names = await _context.PaymentMethods.AsNoTracking()
+            .Where(pm => methodIds.Contains(pm.Id))
+            .ToDictionaryAsync(pm => pm.Id, pm => pm.Name, cancellationToken);
+
+        return new CompleteCashClosingResponse(
+            existing.Id, existing.BranchId, existing.BusinessDate, existing.ShiftNumber,
+            existing.ExpectedCash, existing.CountedCash, existing.Variance,
+            existing.Details.Select(d => new CompleteCashClosingDetailResponseDto(
+                d.PaymentMethodId, names.GetValueOrDefault(d.PaymentMethodId, "(غير معروف)"),
+                d.ExpectedAmount, d.CountedAmount, d.CountedAmount - d.ExpectedAmount)).ToList(),
+            WasReplay: true);
     }
 
     /// <summary>

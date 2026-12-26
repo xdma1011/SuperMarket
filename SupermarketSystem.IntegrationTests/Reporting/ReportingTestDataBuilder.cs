@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using SupermarketSystem.Domain.Catalog;
 using SupermarketSystem.Domain.Customers;
 using SupermarketSystem.Domain.Inventory;
@@ -167,7 +169,9 @@ internal static class ReportingTestDataBuilder
     /// </summary>
     private static Task BackdateCreatedAtAsync(AppDbContext db, string table, Guid id, DateTime createdAtUtc)
     {
-        var sql = "UPDATE [" + table + "] SET CreatedAtUtc = {0} WHERE Id = {1}";
+        var quote = db.GetService<ISqlGenerationHelper>();
+        var sql = "UPDATE " + quote.DelimitIdentifier(table) + " SET " + quote.DelimitIdentifier("CreatedAtUtc")
+                  + " = {0} WHERE " + quote.DelimitIdentifier("Id") + " = {1}";
         return db.Database.ExecuteSqlRawAsync(sql, createdAtUtc, id);
     }
 }

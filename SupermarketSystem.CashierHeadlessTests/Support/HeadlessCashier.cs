@@ -196,7 +196,7 @@ public sealed class HeadlessCashier : IDisposable
             await db.SaveChangesAsync();
         }
 
-        var sendResult = await Api.SendPendingSaleAsync(pendingSale, CancellationToken.None);
+        var sendResult = await Api.SendSaleNowAsync(pendingSale);
 
         using (var db = new LocalDbContext(DbPath))
         {

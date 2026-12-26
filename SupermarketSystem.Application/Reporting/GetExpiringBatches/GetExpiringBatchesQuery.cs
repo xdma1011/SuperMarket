@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Application.Common.Time;
 
 namespace SupermarketSystem.Application.Reporting.GetExpiringBatches;
 
@@ -45,7 +46,8 @@ public sealed class GetExpiringBatchesHandler
         var thresholdDays = (int)await _settingsProvider.GetDecimalAsync(
             InventorySettingsKeys.ExpiryAlertThresholdDays, defaultValue: 14m, cancellationToken);
 
-        var today = DateOnly.FromDateTime(_dateTimeProvider.UtcNow);
+        // "اليوم" بتوقيت المحل، مش UTC (بين 12 و3 الصبح كان يحسب مبارح).
+        var today = (await BusinessTime.LoadAsync(_context, cancellationToken)).LocalDate(_dateTimeProvider.UtcNow);
         var cutoff = today.AddDays(thresholdDays);
 
         var batches = _context.ProductBatches.AsNoTracking()

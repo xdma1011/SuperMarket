@@ -9,6 +9,13 @@ using SupermarketSystem.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// إعدادات هالمحل (نوع القاعدة والاتصال) اللي بينكتبوا وقت التركيب - خارج git، فالتحديث ما بيمسهم.
+// بعده متغيّرات البيئة وسطر الأوامر من جديد عشان يضلوا يغلبوا كل الملفات.
+builder.Configuration
+    .AddJsonFile(DatabaseProviders.LocalSettingsFile, optional: true, reloadOnChange: false)
+    .AddEnvironmentVariables()
+    .AddCommandLine(args);
+
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddAppRateLimiting(builder.Configuration);
@@ -80,16 +87,21 @@ builder.Services.AddSwaggerGen(options =>
 // هون كان رح يكون خطأ أمني حقيقي، لا تسهيل تطوير بريء.
 const string AdminWebCorsPolicy = "AdminWebCorsPolicy";
 
+// نفس القائمة للدخول بالبصمة: التوقيع لازم يكون من موقع لوحة الإدارة.
+string[] adminWebOrigins =
+[
+    "http://localhost:4200", "https://localhost:4200",
+    // origins إضافية من الإعدادات بس (افتراضيًا ولا وحدة): عنوان اللوحة بعد النشر، أو تطبيق الزبائن على Chrome وقت
+    // التست: Cors__AdditionalOrigins__0=http://localhost:5300.
+    .. builder.Configuration.GetSection("Cors:AdditionalOrigins").Get<string[]>() ?? []
+];
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(AdminWebCorsPolicy, policy =>
     {
         policy
-            .WithOrigins(new[] { "http://localhost:4200", "https://localhost:4200" }
-                // origins إضافية من الإعدادات بس (افتراضيًا ولا وحدة) - مثلًا تطبيق الزبائن (Flutter) على Chrome وقت
-                // التست: Cors__AdditionalOrigins__0=http://localhost:5300. (انضاف 25/9 بـ77880eb وانشال بالغلط برفع 202c006.)
-                .Concat(builder.Configuration.GetSection("Cors:AdditionalOrigins").Get<string[]>() ?? [])
-                .ToArray())
+            .WithOrigins(adminWebOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod();
         // بلا AllowCredentials(): المصادقة هون عبر Authorization header
@@ -130,6 +142,8 @@ app.UseAuthorization();
 app.MapHealthChecks("/health").AllowAnonymous();
 app.MapSystemEndpoints();
 app.MapAuthenticationEndpoints();
+app.MapPasskeyEndpoints(adminWebOrigins);
+app.MapSearchEndpoints();
 app.MapUserEndpoints();
 app.MapInventoryAdjustmentEndpoints();
 app.MapReviewsEndpoints();

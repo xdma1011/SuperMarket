@@ -6,6 +6,7 @@ import { ApiClient } from '../../core/api/api-client.service';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { CustomersOperation } from '../../core/api/operations';
+import { searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 
 interface CustomerListItemDto {
@@ -38,7 +39,7 @@ export class CustomersComponent implements OnInit {
   readonly totalCount = signal(0);
   readonly pageNumber = signal(1);
   readonly pageSize = signal(20);
-  readonly searchQuery = signal('');
+  readonly searchQuery = signal(searchFromRoute());
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
   readonly togglingId = signal<string | null>(null);

@@ -52,8 +52,8 @@ public class Expense : Entity, IBranchOwned
 
     public Expense(
         Guid branchId, Guid expenseTypeId, ExpenseCategory category, decimal amount, DateTime paymentDateUtc,
-        int periodYear, int periodMonth, string? notes, Guid recordedByUserId, bool paidFromDrawer, Guid? employeePaymentId = null)
-        : this(branchId, category, amount, paymentDateUtc, periodYear, periodMonth, notes, recordedByUserId)
+        int periodYear, int periodMonth, string? notes, Guid recordedByUserId, bool paidFromDrawer, Guid? employeePaymentId = null, Guid? id = null)
+        : this(branchId, category, amount, paymentDateUtc, periodYear, periodMonth, notes, recordedByUserId, id)
     {
         ExpenseTypeId = expenseTypeId;
         PaidFromDrawer = paidFromDrawer;
@@ -62,16 +62,17 @@ public class Expense : Entity, IBranchOwned
 
     public Expense(
         Guid branchId, ExpenseCategory category, decimal amount, DateTime paymentDateUtc,
-        int periodYear, int periodMonth, string? notes, Guid recordedByUserId)
+        int periodYear, int periodMonth, string? notes, Guid recordedByUserId, Guid? id = null)
+        : base(id ?? Guid.NewGuid())
     {
         if (amount <= 0)
         {
-            throw new DomainException("Expense amount must be positive.");
+            throw new DomainException("مبلغ المصروف لازم يكون أكبر من صفر.");
         }
 
         if (periodMonth is < 1 or > 12)
         {
-            throw new DomainException("Period month must be between 1 and 12.");
+            throw new DomainException("الشهر لازم يكون بين 1 و12.");
         }
 
         BranchId = branchId;

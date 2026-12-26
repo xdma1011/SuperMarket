@@ -151,7 +151,7 @@ public sealed class CreatePreparedOrderHandler
             {
                 await _context.SaveChangesAsync(cancellationToken);
                 return Result.Success(new CreatePreparedOrderResponse(
-                    order.Id, order.TicketNumber, lines.Count, lines.Sum(l => l.UnitPrice * l.Item.Quantity)));
+                    order.Id, order.TicketNumber, lines.Count, lines.Sum(l => SaleInvoiceItem.LineTotalOf(l.Item.Quantity, l.UnitPrice, 0m, 0m))));
             }
             catch (DbUpdateException) when (attempt < MaxTicketAttempts)
             {
@@ -218,7 +218,7 @@ public sealed class GetOpenPreparedOrdersHandler
                 o.Id, o.TicketNumber, o.Note,
                 userNames.GetValueOrDefault(o.UserId, "(غير معروف)"),
                 o.CreatedAtUtc,
-                o.Items.Sum(i => i.Quantity * i.UnitPriceSnapshot),
+                o.Items.Sum(i => SaleInvoiceItem.LineTotalOf(i.Quantity, i.UnitPriceSnapshot, 0m, 0m)),
                 o.Items.Select(i => new PreparedOrderItemDto(
                     i.ProductId, i.ProductUnitId,
                     productNames.GetValueOrDefault(i.ProductId, "(منتج محذوف)"),

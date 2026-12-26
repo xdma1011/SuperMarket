@@ -14,6 +14,26 @@ namespace SupermarketSystem.IntegrationTests.Ordering;
 /// </summary>
 internal static class OrderingTestDataHelper
 {
+    /// <summary>عميل HTTP داخل بهوية زبون التطبيق (زي ما بيرجع من verify-otp) - بينشئ الزبون لو مش موجود.</summary>
+    public static async Task<(HttpClient Client, Guid CustomerId)> CustomerClientAsync(DatabaseFixture fixture, string phone)
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SupermarketSystem.Infrastructure.Persistence.AppDbContext>();
+        var customer = await db.Customers.FirstOrDefaultAsync(c => c.Phone == phone);
+        if (customer is null)
+        {
+            customer = new SupermarketSystem.Domain.Customers.Customer(phone, phone, email: null);
+            db.Customers.Add(customer);
+            await db.SaveChangesAsync();
+        }
+
+        var token = scope.ServiceProvider
+            .GetRequiredService<SupermarketSystem.Application.Common.Interfaces.ICustomerAuthTokenService>().CreateAccessToken(customer.Id, phone);
+        var client = fixture.Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token.Token);
+        return (client, customer.Id);
+    }
+
     public static async Task<(Guid ProductId, Guid ProductUnitId, decimal SellingPrice)> CreateSellableProductAsync(
         IServiceProvider services, Guid branchId, decimal sellingPrice = 2.5m)
     {

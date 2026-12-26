@@ -63,6 +63,7 @@ public class AppDbContext : DbContext, IApplicationDbContext
     public DbSet<UserLoginLog> UserLoginLogs => Set<UserLoginLog>();
     public DbSet<UserDevice> UserDevices => Set<UserDevice>();
     public DbSet<UserSession> UserSessions => Set<UserSession>();
+    public DbSet<UserPasskey> UserPasskeys => Set<UserPasskey>();
 
     // Branches
     public DbSet<Branch> Branches => Set<Branch>();
@@ -80,6 +81,7 @@ public class AppDbContext : DbContext, IApplicationDbContext
     public DbSet<ProductBatch> ProductBatches => Set<ProductBatch>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<Stock> Stocks => Set<Stock>();
+    public DbSet<ShelfCostEntry> ShelfCostEntries => Set<ShelfCostEntry>();
     public DbSet<Stocktake> Stocktakes => Set<Stocktake>();
     public DbSet<StocktakeItem> StocktakeItems => Set<StocktakeItem>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
@@ -167,6 +169,11 @@ public class AppDbContext : DbContext, IApplicationDbContext
         modelBuilder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
 
         ApplyGlobalQueryFilters(modelBuilder);
+
+        if (Database.IsNpgsql())
+        {
+            PostgreSql.PostgresModel.Apply(modelBuilder);
+        }
     }
 
     /// <summary>

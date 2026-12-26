@@ -11,9 +11,11 @@ public sealed record GetCustomerOrdersQuery(Guid CustomerId, PagedRequest Paging
 public sealed class GetCustomerOrdersHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly IDateTimeProvider _dateTimeProvider;
 
-    public GetCustomerOrdersHandler(IApplicationDbContext context)
+    public GetCustomerOrdersHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
     {
+        _dateTimeProvider = dateTimeProvider;
         _context = context;
     }
 
@@ -21,9 +23,8 @@ public sealed class GetCustomerOrdersHandler
     {
         var paging = query.Paging.Normalized();
 
-        // IgnoreQueryFilters إلزامي هون: endpoint هذا AllowAnonymous (زبون
-        // بلا توكن)، فمرشِّح الفرع العام بيحجب كل صف Order دائمًا لطلب
-        // مجهول - آمن تجاهله لأن CustomerId صريح بالـWhere أصلًا (سجل
+        // IgnoreQueryFilters إلزامي هون: الزبون بلا claim فرع،
+        // فمرشِّح الفرع العام بيحجب كل صف Order دائمًا - آمن تجاهله لأن CustomerId صريح بالـWhere أصلًا (سجل
         // طلبات زبون واحد بس، عبر كل الفروع اللي طلب منها).
         var orders = _context.Orders.AsNoTracking()
             .IgnoreQueryFilters()
@@ -51,7 +52,7 @@ public sealed class GetCustomerOrdersHandler
                 null,
                 null))
             .ToListAsync(cancellationToken);
-        items = await OrderCouponInfo.AttachAsync(_context, items, cancellationToken);
+        items = await OrderCouponInfo.AttachAsync(_context, items, _dateTimeProvider.UtcNow, cancellationToken);
 
         return new PagedResult<OrderListItemDto>(items, totalCount, paging.PageNumber, paging.PageSize);
     }

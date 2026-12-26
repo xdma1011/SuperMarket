@@ -18,11 +18,11 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
 {
     public OrderLifecycleTests(DatabaseFixture fixture) : base(fixture) { }
 
-    private async Task<Guid> PlaceOrderAsync(HttpClient client, string phone, Guid productId, Guid unitId)
+    private async Task<Guid> PlaceOrderAsync(string phone, Guid productId, Guid unitId)
     {
-        var response = await client.PostAsJsonAsync("/api/v1/orders", new
+        var (customerClient, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, phone);
+        var response = await customerClient.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = phone,
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,
@@ -42,7 +42,7 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000001", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000001", productId, unitId);
 
         var acceptResponse = await client.PostAsync($"/api/v1/orders/{orderId}/accept", content: null);
         Assert.Equal(HttpStatusCode.NoContent, acceptResponse.StatusCode);
@@ -61,7 +61,7 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000002", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000002", productId, unitId);
 
         var emptyReasonResponse = await client.PostAsJsonAsync($"/api/v1/orders/{orderId}/reject", new { Reason = "" });
         Assert.Equal(HttpStatusCode.BadRequest, emptyReasonResponse.StatusCode);
@@ -81,7 +81,7 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000003", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000003", productId, unitId);
 
         var driverId = await UsersTestDataHelper.CreateUserWithRoleAsync(
             Fixture.Factory.Services, Fixture.TestBranchId, UsersTestDataHelper.DriverRoleId, "driver.assign.test");
@@ -101,7 +101,7 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000004", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000004", productId, unitId);
         await client.PostAsync($"/api/v1/orders/{orderId}/accept", content: null);
 
         var response = await client.PostAsJsonAsync($"/api/v1/orders/{orderId}/assign-driver", new { DriverId = Guid.NewGuid() });
@@ -117,7 +117,7 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, price) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId, sellingPrice: 4m);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000005", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000005", productId, unitId);
 
         var paymentMethodId = await PaymentMethodsHelper.GetAnyActivePaymentMethodIdAsync(Fixture.Factory.Services);
 
@@ -153,9 +153,10 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
         var (productId, unitId, price) = await OrderingTestDataHelper.CreateSellableProductAsync(
             Fixture.Factory.Services, Fixture.TestBranchId, sellingPrice: 2m);
         var client = await CreateAuthenticatedClientAsync();
-        var orderId = await PlaceOrderAsync(client, "0791000006", productId, unitId);
+        var orderId = await PlaceOrderAsync("0791000006", productId, unitId);
+        var (customerClient, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0791000006");
 
-        var earlyRateResponse = await client.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 5, Comment = (string?)null });
+        var earlyRateResponse = await customerClient.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 5, Comment = (string?)null });
         Assert.Equal(HttpStatusCode.BadRequest, earlyRateResponse.StatusCode);
 
         await client.PostAsync($"/api/v1/orders/{orderId}/accept", content: null);
@@ -166,11 +167,11 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
             ClientRequestId = Guid.NewGuid()
         });
 
-        var firstRateResponse = await client.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 5, Comment = "ممتاز" });
+        var firstRateResponse = await customerClient.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 5, Comment = "ممتاز" });
         Assert.Equal(HttpStatusCode.NoContent, firstRateResponse.StatusCode);
 
         // تقييم ثانٍ لنفس الطلب - يجب أن يُرفض (راجع Order.Rate: مرة واحدة بس).
-        var secondRateResponse = await client.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 1, Comment = "تراجعت رأيي" });
+        var secondRateResponse = await customerClient.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 1, Comment = "تراجعت رأيي" });
         Assert.Equal(HttpStatusCode.BadRequest, secondRateResponse.StatusCode);
     }
 
@@ -181,18 +182,15 @@ public sealed class OrderLifecycleTests : IntegrationTestBase
             Fixture.Factory.Services, Fixture.TestBranchId);
         var client = await CreateAuthenticatedClientAsync();
         const string phone = "0791000007";
-        var orderId = await PlaceOrderAsync(client, phone, productId, unitId);
+        var orderId = await PlaceOrderAsync(phone, productId, unitId);
 
         var pendingResponse = await client.GetAsync("/api/v1/orders?pageNumber=1&pageSize=50");
         var pendingJson = JsonDocument.Parse(await pendingResponse.Content.ReadAsStringAsync()).RootElement;
         var pendingIds = pendingJson.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid());
         Assert.Contains(orderId, pendingIds);
 
-        using var scope = CreateScope();
-        var db = CreateDbContext(scope);
-        var customerId = await db.Customers.Where(c => c.Phone == phone).Select(c => c.Id).FirstAsync();
-
-        var customerOrdersResponse = await client.GetAsync($"/api/v1/orders/customers/{customerId}");
+        var (customerClient, customerId) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, phone);
+        var customerOrdersResponse = await customerClient.GetAsync($"/api/v1/orders/customers/{customerId}");
         var customerOrdersJson = JsonDocument.Parse(await customerOrdersResponse.Content.ReadAsStringAsync()).RootElement;
         var customerOrderIds = customerOrdersJson.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid());
         Assert.Contains(orderId, customerOrderIds);

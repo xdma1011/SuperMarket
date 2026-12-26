@@ -1,6 +1,7 @@
 using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Application.Users.ChangePassword;
 using SupermarketSystem.Application.Users.CreateUser;
 using SupermarketSystem.Application.Users.UpdateUser;
 using SupermarketSystem.Application.Users.GetRoles;
@@ -57,6 +58,18 @@ public static class UserEndpoints
         .Produces(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
+        group.MapPost("/{userId:guid}/reset-password", async (
+            Guid userId,
+            ResetPasswordRequest request,
+            ChangePasswordHandler handler,
+            CancellationToken cancellationToken) =>
+            (await handler.HandleAsync(new ResetUserPasswordCommand(userId, request.NewPassword), cancellationToken)).ToHttpResult())
+        .WithName("ResetUserPassword")
+        .WithSummary("كلمة سر جديدة لموظف - بيلغي كل جلساته المفتوحة.")
+        .Produces(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound);
+
         group.MapGet("/roles", async (
             GetRolesHandler handler,
             CancellationToken cancellationToken) =>
@@ -69,6 +82,8 @@ public static class UserEndpoints
 
         return app;
     }
+
+    public sealed record ResetPasswordRequest(string NewPassword);
 
     public sealed record UpdateUserRequest(string FullName, string Email, Guid RoleId, Guid BranchId, bool IsActive);
 }

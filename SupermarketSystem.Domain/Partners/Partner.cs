@@ -74,19 +74,19 @@ public class Partner : AuditableEntity, IBranchOwned
     {
         if (string.IsNullOrWhiteSpace(fullName))
         {
-            throw new DomainException("Partner name is required.");
+            throw new DomainException("اكتب اسم الشريك.");
         }
 
         if (Type == PartnerType.Speculative)
         {
             if (speculativeProfitPercent is not { } percent || percent <= 0 || percent > 100)
             {
-                throw new DomainException("A speculative partner needs a profit percent between 0 and 100.");
+                throw new DomainException("نسبة المضارب لازم تكون بين 0 و100.");
             }
         }
         else if (speculativeProfitPercent is not null)
         {
-            throw new DomainException("A capital partner's share comes from capital, not a fixed percent.");
+            throw new DomainException("حصة شريك رأس المال من رأس ماله، مش نسبة ثابتة.");
         }
 
         FullName = fullName.Trim();
@@ -101,7 +101,7 @@ public class Partner : AuditableEntity, IBranchOwned
     {
         if (phone is { Length: > MaxTelegramPhoneLength })
         {
-            throw new DomainException("Telegram phone is too long.");
+            throw new DomainException("رقم تلغرام أطول من المسموح.");
         }
 
         TelegramPhone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim();
@@ -111,7 +111,7 @@ public class Partner : AuditableEntity, IBranchOwned
     {
         if (string.IsNullOrWhiteSpace(barcodeHash))
         {
-            throw new DomainException("Barcode hash is required.");
+            throw new DomainException("باركود الشريك ناقص.");
         }
 
         CashierBarcodeHash = barcodeHash;
@@ -210,17 +210,17 @@ public class PartnerWithdrawal : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("Withdrawal amount must be positive.");
+            throw new DomainException("مبلغ السحب لازم يكون أكبر من صفر.");
         }
 
         if (clientRequestId == Guid.Empty)
         {
-            throw new DomainException("A client request id is required.");
+            throw new DomainException("رقم العملية ناقص. حدّث الصفحة وجرّب مرة تانية.");
         }
 
         if (source == PartnerWithdrawalSource.OwnerPocket && paidByUserId is null)
         {
-            throw new DomainException("A pocket withdrawal needs the owner who paid.");
+            throw new DomainException("حدد مين دفع من جيبه.");
         }
 
         BranchId = branchId;
@@ -296,12 +296,12 @@ public class PartnerReinvestment : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("Reinvestment amount must be positive.");
+            throw new DomainException("مبلغ إعادة الاستثمار لازم يكون أكبر من صفر.");
         }
 
         if (clientRequestId == Guid.Empty)
         {
-            throw new DomainException("A client request id is required.");
+            throw new DomainException("رقم العملية ناقص. حدّث الصفحة وجرّب مرة تانية.");
         }
 
         BranchId = branchId;
@@ -348,12 +348,12 @@ public class PartnerReinvestmentReversal : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("Reversal amount must be positive.");
+            throw new DomainException("مبلغ التراجع لازم يكون أكبر من صفر.");
         }
 
         if (clientRequestId == Guid.Empty)
         {
-            throw new DomainException("A client request id is required.");
+            throw new DomainException("رقم العملية ناقص. حدّث الصفحة وجرّب مرة تانية.");
         }
 
         BranchId = branchId;
@@ -424,7 +424,7 @@ public class PartnerMonthlyStatement : AuditableEntity, IBranchOwned
     {
         if (month is < 1 or > 12)
         {
-            throw new DomainException("Month must be between 1 and 12.");
+            throw new DomainException("الشهر لازم يكون بين 1 و12.");
         }
 
         BranchId = branchId;
@@ -545,7 +545,7 @@ public class OwnerReceivableEntry : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("Owner receivable amount must be positive; direction is expressed by Type.");
+            throw new DomainException("المبلغ لازم يكون أكبر من صفر.");
         }
 
         BranchId = branchId;
@@ -561,7 +561,7 @@ public class OwnerReceivableEntry : Entity, IBranchOwned
     }
 
     public static OwnerReceivableEntry ForPocketWithdrawal(PartnerWithdrawal withdrawal) => new(
-        withdrawal.BranchId, withdrawal.PaidByUserId ?? throw new DomainException("Pocket withdrawal without owner."),
+        withdrawal.BranchId, withdrawal.PaidByUserId ?? throw new DomainException("حدد مين دفع من جيبه."),
         OwnerReceivableEntryType.PaidPartnerFromPocket, withdrawal.Amount, withdrawal.OccurredAtUtc,
         withdrawal.Id, null, withdrawal.Notes, withdrawal.RecordedByUserId, null);
 

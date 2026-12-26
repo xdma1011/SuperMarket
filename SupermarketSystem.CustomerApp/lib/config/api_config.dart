@@ -11,4 +11,7 @@ class ApiConfig {
     'API_BASE_URL',
     defaultValue: 'http://10.0.2.2:5000/api/v1',
   );
+
+  /// رابط صورة نسبي (/uploads/x.jpg) بيصير كامل على نفس السيرفر.
+  static String absoluteUrl(String url) => Uri.parse(baseUrl).resolve(url.trim()).toString();
 }

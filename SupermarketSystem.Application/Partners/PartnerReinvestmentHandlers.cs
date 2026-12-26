@@ -163,7 +163,7 @@ public sealed class ReinvestPartnerProfitHandler
         if (command.ClientRequestId == Guid.Empty)
         {
             return Result.Failure<ReinvestPartnerProfitResponse>(
-                Error.Validation("PartnerReinvest.ClientRequestIdRequired", "A client request id is required."));
+                Error.Validation("PartnerReinvest.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         if (command.Notes is { Length: > PartnerReinvestment.MaxNotesLength })

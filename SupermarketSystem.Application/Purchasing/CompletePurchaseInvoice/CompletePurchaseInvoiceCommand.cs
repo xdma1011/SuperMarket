@@ -35,7 +35,9 @@ public sealed record CompletePurchaseInvoiceCommand(
     IReadOnlyList<string>? ImageReferences = null,
     // تاريخ استحقاق دفعة المورد - اختياري تمامًا، يغذّي تقرير
     // "تنبيه استحقاق دفعة مورد" (GetSupplierPaymentDueQuery) لاحقًا.
-    DateOnly? DueDate = null);
+    DateOnly? DueDate = null,
+    // مفتاح المحاولة (§3.2): بيصير هو نفسه رقم الفاتورة (Id)، فإعادة الإرسال بعد انقطاع ما بتضاعف المخزون ودين المورد.
+    Guid? ClientRequestId = null);
 
 public sealed record CompletePurchaseInvoiceResponse(Guid PurchaseInvoiceId, string InvoiceNumber, decimal TotalAmount);
 
@@ -47,7 +49,8 @@ public sealed record CompletePurchaseInvoiceResponse(Guid PurchaseInvoiceId, str
 public sealed record RecordOpeningBalanceCommand(
     Guid BranchId,
     IReadOnlyList<CompletePurchaseInvoiceItemDto> Items,
-    string? Note = null);
+    string? Note = null,
+    Guid? ClientRequestId = null);
 
 public static class CompletePurchaseInvoiceValidator
 {
@@ -55,41 +58,51 @@ public static class CompletePurchaseInvoiceValidator
     {
         if (command.BranchId == Guid.Empty)
         {
-            return Error.Validation("PurchaseInvoice.BranchRequired", "A branch is required.");
+            return Error.Validation("PurchaseInvoice.BranchRequired", "اختار الفرع.");
         }
 
         if (requireSupplier && command.SupplierId == Guid.Empty)
         {
-            return Error.Validation("PurchaseInvoice.SupplierRequired", "A supplier is required.");
+            return Error.Validation("PurchaseInvoice.SupplierRequired", "اختار المورد.");
         }
 
         if (command.Items.Count == 0)
         {
-            return Error.Validation("PurchaseInvoice.ItemsRequired", "At least one item is required.");
+            return Error.Validation("PurchaseInvoice.ItemsRequired", "ضيف صنف واحد عالأقل.");
+        }
+
+        if (command.DueDate is { Year: < 2000 or > 2100 })
+        {
+            return Error.Validation("PurchaseInvoice.DueDateInvalid", "تاريخ الاستحقاق مش صحيح.");
         }
 
         foreach (var item in command.Items)
         {
+            if (item.NewBatchExpiryDate is { Year: < 2000 or > 2100 })
+            {
+                return Error.Validation("PurchaseInvoice.BatchExpiryInvalid", "تاريخ انتهاء الدفعة مش صحيح.");
+            }
+
             if (item.ProductId == Guid.Empty || item.ProductUnitId == Guid.Empty)
             {
-                return Error.Validation("PurchaseInvoice.ItemProductRequired", "Every item requires a product and unit.");
+                return Error.Validation("PurchaseInvoice.ItemProductRequired", "كل سطر لازم يكون فيه صنف ووحدة.");
             }
 
             if (item.Quantity <= 0)
             {
-                return Error.Validation("PurchaseInvoice.ItemQuantityInvalid", "Every item's quantity must be positive.");
+                return Error.Validation("PurchaseInvoice.ItemQuantityInvalid", "الكمية بكل سطر لازم تكون أكبر من صفر.");
             }
 
             if (item.UnitCost < 0)
             {
-                return Error.Validation("PurchaseInvoice.ItemUnitCostInvalid", "Every item's unit cost cannot be negative.");
+                return Error.Validation("PurchaseInvoice.ItemUnitCostInvalid", "تكلفة الوحدة ما بيصير تكون بالسالب.");
             }
 
             if (item.ExistingProductBatchId is not null && !string.IsNullOrWhiteSpace(item.NewBatchNumber))
             {
                 return Error.Validation(
                     "PurchaseInvoice.AmbiguousBatch",
-                    "An item cannot both reference an existing batch and specify a new batch number.");
+                    "اختار دفعة موجودة أو اكتب رقم دفعة جديدة، مش التنتين.");
             }
         }
 
@@ -106,11 +119,9 @@ public static class CompletePurchaseInvoiceValidator
 /// all; a single SaveChangesAsync is exactly that (EF Core wraps one call in
 /// one implicit transaction covering every tracked change).
 ///
-/// Direction matters: this is an INCREASE, not a decrement, so the normal
-/// EF-tracked Stock.Increase() method is used rather than the raw atomic
-/// conditional UPDATE the sale-completion path requires (Stock.cs remarks) —
-/// there is no "oversell" race to guard against when adding stock, only the
-/// standard RowVersion optimistic-concurrency check EF already performs.
+/// زيادة المخزون بـIStockOperations.IncreaseAsync (UPDATE ذري) وبترتيب قفل البيع نفسه (صنف ← دفعة)، قبل حفظ الفاتورة بنفس
+/// المعاملة: الزيادة المتتبَّعة (Stock.Increase) كانت توقع بتعارض RowVersion لو صار بيع لنفس الصنف باللحظة نفسها. دفعة جديدة = صف
+/// مخزون جديد ما حدا بينافس عليه، فبينضاف متتبَّع مع الدفعة.
 ///
 /// Invoice number reservation is NOT wrapped in the same transaction as the
 /// rest of this method, deliberately: DocumentNumberGenerator commits its
@@ -127,6 +138,9 @@ public sealed class CompletePurchaseInvoiceHandler
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly ISettingsProvider _settingsProvider;
     private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly IStockOperations _stockOperations;
+    private readonly ITransactionalExecutor _transactionalExecutor;
+    private readonly ICatalogVersionService _catalogVersionService;
 
     public CompletePurchaseInvoiceHandler(
         IApplicationDbContext context,
@@ -134,8 +148,14 @@ public sealed class CompletePurchaseInvoiceHandler
         ICurrentUserContext currentUser,
         IDateTimeProvider dateTimeProvider,
         ISettingsProvider settingsProvider,
-        INotificationDispatcher notificationDispatcher)
+        INotificationDispatcher notificationDispatcher,
+        IStockOperations stockOperations,
+        ITransactionalExecutor transactionalExecutor,
+        ICatalogVersionService catalogVersionService)
     {
+        _stockOperations = stockOperations;
+        _transactionalExecutor = transactionalExecutor;
+        _catalogVersionService = catalogVersionService;
         _notificationDispatcher = notificationDispatcher;
         _context = context;
         _documentNumberGenerator = documentNumberGenerator;
@@ -154,7 +174,7 @@ public sealed class CompletePurchaseInvoiceHandler
         RecordOpeningBalanceCommand command,
         CancellationToken cancellationToken) =>
         HandleCoreAsync(
-            new CompletePurchaseInvoiceCommand(command.BranchId, Guid.Empty, command.Note, command.Items),
+            new CompletePurchaseInvoiceCommand(command.BranchId, Guid.Empty, command.Note, command.Items, ClientRequestId: command.ClientRequestId),
             isOpeningBalance: true,
             cancellationToken);
 
@@ -169,11 +189,29 @@ public sealed class CompletePurchaseInvoiceHandler
             return Result.Failure<CompletePurchaseInvoiceResponse>(validationError);
         }
 
+        if (!_currentUser.IsCrossBranchAccessAllowed && _currentUser.BranchId != command.BranchId)
+        {
+            return Result.Failure<CompletePurchaseInvoiceResponse>(
+                Error.Forbidden("PurchaseInvoice.BranchNotAllowed", "ما بتقدر تسجّل مشتريات على فرع غير فرعك."));
+        }
+
+        if (command.ClientRequestId is { } requestId)
+        {
+            var replay = await _context.PurchaseInvoices.AsNoTracking()
+                .Where(p => p.Id == requestId && p.BranchId == command.BranchId)
+                .Select(p => new CompletePurchaseInvoiceResponse(p.Id, p.InvoiceNumber, p.TotalAmount))
+                .FirstOrDefaultAsync(cancellationToken);
+            if (replay is not null)
+            {
+                return Result.Success(replay);
+            }
+        }
+
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)
         {
             return Result.Failure<CompletePurchaseInvoiceResponse>(
-                Error.NotFound("PurchaseInvoice.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+                Error.NotFound("PurchaseInvoice.BranchNotFound", "الفرع مش موجود."));
         }
 
         var supplierExists = isOpeningBalance
@@ -181,7 +219,7 @@ public sealed class CompletePurchaseInvoiceHandler
         if (!supplierExists)
         {
             return Result.Failure<CompletePurchaseInvoiceResponse>(
-                Error.NotFound("PurchaseInvoice.SupplierNotFound", $"Supplier '{command.SupplierId}' was not found."));
+                Error.NotFound("PurchaseInvoice.SupplierNotFound", "المورد مش موجود."));
         }
 
         // --- Resolve and validate every product/unit/batch referenced, up front ---
@@ -197,7 +235,7 @@ public sealed class CompletePurchaseInvoiceHandler
         if (missingProduct != default)
         {
             return Result.Failure<CompletePurchaseInvoiceResponse>(
-                Error.NotFound("PurchaseInvoice.ProductNotFound", $"Product '{missingProduct}' was not found."));
+                Error.NotFound("PurchaseInvoice.ProductNotFound", "في صنف بالفاتورة مش موجود."));
         }
 
         var unitIds = command.Items.Select(i => i.ProductUnitId).Distinct().ToList();
@@ -212,7 +250,7 @@ public sealed class CompletePurchaseInvoiceHandler
             if (!units.TryGetValue(item.ProductUnitId, out var unit))
             {
                 return Result.Failure<CompletePurchaseInvoiceResponse>(
-                    Error.NotFound("PurchaseInvoice.UnitNotFound", $"Unit '{item.ProductUnitId}' was not found."));
+                    Error.NotFound("PurchaseInvoice.UnitNotFound", "في وحدة بالفاتورة مش موجودة."));
             }
 
             if (unit.ProductId != item.ProductId)
@@ -220,7 +258,7 @@ public sealed class CompletePurchaseInvoiceHandler
                 return Result.Failure<CompletePurchaseInvoiceResponse>(
                     Error.Validation(
                         "PurchaseInvoice.UnitProductMismatch",
-                        $"Unit '{item.ProductUnitId}' does not belong to product '{item.ProductId}'."));
+                        "في وحدة بالفاتورة مش تابعة لصنفها."));
             }
         }
 
@@ -231,12 +269,10 @@ public sealed class CompletePurchaseInvoiceHandler
             .ToList();
 
         var existingBatches = existingBatchIds.Count == 0
-            ? new Dictionary<Guid, (Guid ProductId, Guid BranchId)>()
-            : await _context.ProductBatches
-                .AsNoTracking()
+            ? new Dictionary<Guid, ProductBatch>()
+            : await _context.ProductBatches.AsNoTracking()
                 .Where(b => existingBatchIds.Contains(b.Id))
-                .Select(b => new { b.Id, b.ProductId, b.BranchId })
-                .ToDictionaryAsync(b => b.Id, b => (b.ProductId, b.BranchId), cancellationToken);
+                .ToDictionaryAsync(b => b.Id, cancellationToken);
 
         foreach (var item in command.Items)
         {
@@ -247,7 +283,7 @@ public sealed class CompletePurchaseInvoiceHandler
                 if (!existingBatches.TryGetValue(existingBatchId, out var batch))
                 {
                     return Result.Failure<CompletePurchaseInvoiceResponse>(
-                        Error.NotFound("PurchaseInvoice.BatchNotFound", $"Batch '{existingBatchId}' was not found."));
+                        Error.NotFound("PurchaseInvoice.BatchNotFound", "الدفعة مش موجودة."));
                 }
 
                 if (batch.ProductId != item.ProductId || batch.BranchId != command.BranchId)
@@ -255,7 +291,7 @@ public sealed class CompletePurchaseInvoiceHandler
                     return Result.Failure<CompletePurchaseInvoiceResponse>(
                         Error.Validation(
                             "PurchaseInvoice.BatchMismatch",
-                            $"Batch '{existingBatchId}' does not belong to product '{item.ProductId}' at branch '{command.BranchId}'."));
+                            "الدفعة المختارة مش لهالصنف بهالفرع."));
                 }
             }
             else if (product.IsBatchTracked && string.IsNullOrWhiteSpace(item.NewBatchNumber))
@@ -263,14 +299,14 @@ public sealed class CompletePurchaseInvoiceHandler
                 return Result.Failure<CompletePurchaseInvoiceResponse>(
                     Error.Validation(
                         "PurchaseInvoice.BatchRequired",
-                        $"Product '{item.ProductId}' is batch-tracked; supply ExistingProductBatchId or NewBatchNumber."));
+                        "في صنف متتبَّع بالدفعات: اختار دفعة موجودة أو اكتب رقم دفعة جديدة."));
             }
             else if (!product.IsBatchTracked && (item.ExistingProductBatchId is not null || !string.IsNullOrWhiteSpace(item.NewBatchNumber)))
             {
                 return Result.Failure<CompletePurchaseInvoiceResponse>(
                     Error.Validation(
                         "PurchaseInvoice.BatchNotApplicable",
-                        $"Product '{item.ProductId}' is not batch-tracked; no batch may be supplied."));
+                        "في صنف مش متتبَّع بالدفعات، فما بينحدد إله دفعة."));
             }
         }
 
@@ -312,14 +348,16 @@ public sealed class CompletePurchaseInvoiceHandler
         // --- Build the aggregate + its inventory effects, all in one graph ---
 
         var purchaseInvoice = isOpeningBalance
-            ? Domain.Purchasing.PurchaseInvoice.CreateOpeningBalance(command.BranchId, invoiceNumber, command.SupplierInvoiceReference)
+            ? Domain.Purchasing.PurchaseInvoice.CreateOpeningBalance(command.BranchId, invoiceNumber, command.SupplierInvoiceReference, command.ClientRequestId)
             : new Domain.Purchasing.PurchaseInvoice(
-                command.BranchId, command.SupplierId, invoiceNumber, command.SupplierInvoiceReference, command.DueDate);
+                command.BranchId, command.SupplierId, invoiceNumber, command.SupplierInvoiceReference, command.DueDate, command.ClientRequestId);
 
         var actorUserId = _currentUser.UserId ?? Domain.Identity.User.SystemUserId;
         var occurredAtUtc = _dateTimeProvider.UtcNow;
-        var stockCache = new Dictionary<(Guid ProductId, Guid? ProductBatchId), Stock>();
+        var stockIncreases = new Dictionary<(Guid ProductId, Guid? ProductBatchId), decimal>();
         var newStockMovements = new List<StockMovement>();
+        var batchReceipts = new List<(Guid BatchId, decimal Quantity, decimal UnitCost)>();
+        var shelfReceipts = new List<(Guid ProductId, decimal Quantity, decimal UnitCost)>();
         var highPricedItems = new List<(Guid ProductId, decimal UnitCost, decimal AverageCost)>();
 
         foreach (var itemDto in command.Items)
@@ -329,13 +367,30 @@ public sealed class CompletePurchaseInvoiceHandler
             // تكلفة الحبة - ProductBatch.UnitCost بيتعامل معه بكل مكان كتكلفة وحدة أساسية (كانت تنحفظ بسعر الكرتونة).
             var baseUnitCost = PurchaseCostBasis.ToBaseUnitCost(itemDto.UnitCost, unit.ConversionFactorToBase);
 
+            // Normalized to the product's base unit (Architecture Review
+            // §12) so StockMovement/Stock stay consistent regardless of
+            // which unit this line was purchased in.
+            var quantityBase = itemDto.Quantity * unit.ConversionFactorToBase;
+
             Guid? productBatchId = itemDto.ExistingProductBatchId;
+            var isNewBatch = false;
+            if (productBatchId is { } receivedBatchId)
+            {
+                batchReceipts.Add((receivedBatchId, quantityBase, baseUnitCost));
+            }
+
             if (productBatchId is null && !string.IsNullOrWhiteSpace(itemDto.NewBatchNumber))
             {
                 var newBatch = new ProductBatch(
                     itemDto.ProductId, command.BranchId, itemDto.NewBatchNumber, itemDto.NewBatchExpiryDate, baseUnitCost);
                 _context.ProductBatches.Add(newBatch);
                 productBatchId = newBatch.Id;
+                isNewBatch = true;
+            }
+
+            if (productBatchId is null)
+            {
+                shelfReceipts.Add((itemDto.ProductId, quantityBase, baseUnitCost));
             }
 
             var needsReview = averageRecentCostByProduct.TryGetValue(itemDto.ProductId, out var averageRecentCost)
@@ -348,13 +403,17 @@ public sealed class CompletePurchaseInvoiceHandler
                 highPricedItems.Add((itemDto.ProductId, baseUnitCost, averageRecentCost));
             }
 
-            // Normalized to the product's base unit (Architecture Review
-            // §12) so StockMovement/Stock stay consistent regardless of
-            // which unit this line was purchased in.
-            var quantityBase = itemDto.Quantity * unit.ConversionFactorToBase;
-
-            var stock = await GetOrCreateStockAsync(itemDto.ProductId, command.BranchId, productBatchId, stockCache, cancellationToken);
-            stock.Increase(quantityBase);
+            if (isNewBatch)
+            {
+                var newStock = new Stock(itemDto.ProductId, command.BranchId, productBatchId);
+                newStock.Increase(quantityBase);
+                _context.Stocks.Add(newStock);
+            }
+            else
+            {
+                var key = (itemDto.ProductId, productBatchId);
+                stockIncreases[key] = stockIncreases.GetValueOrDefault(key) + quantityBase;
+            }
 
             newStockMovements.Add(new StockMovement(
                 itemDto.ProductId,
@@ -383,7 +442,30 @@ public sealed class CompletePurchaseInvoiceHandler
         _context.PurchaseInvoices.Add(purchaseInvoice);
         _context.StockMovements.AddRange(newStockMovements);
 
-        await _context.SaveChangesAsync(cancellationToken);
+        var touchesBatches = newStockMovements.Any(m => m.ProductBatchId is not null);
+        var saved = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            foreach (var ((productId, batchId), quantity) in stockIncreases.OrderBy(s => s.Key.ProductId).ThenBy(s => s.Key.ProductBatchId))
+            {
+                await _stockOperations.IncreaseAsync(productId, command.BranchId, batchId, quantity, ct);
+            }
+
+            await BatchCostBlender.ApplyAsync(_context, batchReceipts, ct);
+            await ShelfCostRecorder.ApplyAsync(_context, command.BranchId, shelfReceipts, occurredAtUtc, ct);
+            await _context.SaveChangesAsync(ct);
+
+            // الكاشير بيعرف الدفعات من مزامنة الكتالوج، وما بيزامن إلا لو تغيّر رقم النسخة - بلاها الدفعة الجديدة ما بتنباع.
+            if (touchesBatches)
+            {
+                await _catalogVersionService.IncrementVersionAsync(ct);
+            }
+
+            return Result.Success(true);
+        }, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return Result.Failure<CompletePurchaseInvoiceResponse>(saved.Error!);
+        }
 
         // رصيد افتتاحي: بيزيد مخزون بتكلفة بلا مورد، فهو بالضبط الطريقة اللي بتخفي عجز لو اتساء استعمالها - تنبيه "مهم" دايمًا (§1.6: سماح مع تعليم).
         if (isOpeningBalance)
@@ -422,42 +504,5 @@ public sealed class CompletePurchaseInvoiceHandler
         }
 
         return Result.Success(new CompletePurchaseInvoiceResponse(purchaseInvoice.Id, purchaseInvoice.InvoiceNumber, purchaseInvoice.TotalAmount));
-    }
-
-    /// <summary>
-    /// Local cache first, then the database — two items in the same invoice
-    /// for the same (product, batch) must accumulate onto the same Stock
-    /// instance rather than each independently deciding "no row exists yet"
-    /// and both trying to insert one, which would violate the unique index.
-    /// </summary>
-    private async Task<Stock> GetOrCreateStockAsync(
-        Guid productId,
-        Guid branchId,
-        Guid? productBatchId,
-        Dictionary<(Guid, Guid?), Stock> cache,
-        CancellationToken cancellationToken)
-    {
-        var key = (productId, productBatchId);
-        if (cache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        // Tracked query, deliberately no AsNoTracking — this entity is
-        // mutated and must be part of the change tracker for SaveChangesAsync
-        // to persist the increase.
-        var existing = await _context.Stocks.FirstOrDefaultAsync(
-            s => s.ProductId == productId && s.BranchId == branchId && s.ProductBatchId == productBatchId,
-            cancellationToken);
-
-        var stock = existing ?? new Stock(productId, branchId, productBatchId);
-
-        if (existing is null)
-        {
-            _context.Stocks.Add(stock);
-        }
-
-        cache[key] = stock;
-        return stock;
     }
 }

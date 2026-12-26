@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.Common.Interfaces;
@@ -14,9 +16,7 @@ namespace SupermarketSystem.API.Endpoints;
 /// 2) request-otp: يرسل كود عبر تلغرام لو الرقم مربوط، وإلا يرجّع رابط الربط.
 /// 3) verify-otp: يتحقق من الكود ويصدر توكن هوية الزبون.
 ///
-/// ⚠️ التوكن الصادر من verify-otp غير مفعَّل بعد بـPlaceOrder/GetCustomerOrders/
-/// FileComplaint/RateOrder (لسا AllowAnonymous بمعامل موثوق بلا تحقق - راجع
-/// تعليق OrderingEndpoints/CustomerEndpoints). هاي الخطوة القادمة، غير مبنية هون.
+/// التوكن الصادر من verify-otp إلزامي على كل endpoints الزبون (راجع RequireCustomer).
 /// </summary>
 public static class CustomerAuthEndpoints
 {
@@ -60,21 +60,39 @@ public static class CustomerAuthEndpoints
             ISettingsProvider settingsProvider,
             LinkTelegramContactHandler linkHandler,
             ITelegramBotClient botClient,
+            ILoggerFactory loggerFactory,
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
         {
             var expectedSecret = await settingsProvider.GetStringAsync(TelegramSettingsKeys.WebhookSecret, null, cancellationToken);
             var providedSecret = httpContext.Request.Headers["X-Telegram-Bot-Api-Secret-Token"].ToString();
-            if (!string.IsNullOrWhiteSpace(expectedSecret) && providedSecret != expectedSecret)
+            // السر إلزامي: بدونه أي حدا بيقدر يبعت "رسالة تلغرام" مزوّرة ويربط رقم شريك بمحادثته هو، فتوصله أكواد السحب.
+            if (string.IsNullOrWhiteSpace(expectedSecret))
+            {
+                loggerFactory.CreateLogger("TelegramWebhook").LogWarning(
+                    "رسالة تلغرام انرفضت: Telegram.WebhookSecret مش مضبوط بالإعدادات. حطّ سر، ونفسه بـsecret_token لما تعمل setWebhook.");
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Telegram.WebhookNotConfigured");
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(providedSecret), Encoding.UTF8.GetBytes(expectedSecret)))
             {
                 return Results.Unauthorized();
             }
 
-            var chatId = update.Message?.Chat?.Id;
-            var contactPhone = update.Message?.Contact?.PhoneNumber;
+            var message = update.Message;
+            var chatId = message?.Chat?.Id;
+            var contactPhone = message?.Contact?.PhoneNumber;
 
             if (chatId is not null && !string.IsNullOrWhiteSpace(contactPhone))
             {
+                // رقم المرسل نفسه بس: تلغرام بيسمح تبعت جهة اتصال أي شخص، وuser_id بيكون صاحب الرقم.
+                var isOwnContact = message!.From is { } sender && message.Contact!.UserId == sender.Id && chatId == sender.Id;
+                if (!isOwnContact)
+                {
+                    await botClient.RequestContactAsync(chatId.Value.ToString(), "لازم تشارك رقمك إنت - اضغط الزر أدناه.", cancellationToken);
+                    return Results.Ok();
+                }
+
                 await linkHandler.HandleAsync(new LinkTelegramContactCommand(chatId.Value.ToString(), contactPhone), cancellationToken);
                 await botClient.SendMessageAsync(chatId.Value.ToString(), "تم ربط رقم هاتفك بنجاح ✅ رجع لتطبيق الطلبات لإكمال تسجيل الدخول.", cancellationToken);
             }
@@ -103,12 +121,17 @@ public static class CustomerAuthEndpoints
 
     public sealed record TelegramMessage(
         [property: JsonPropertyName("chat")] TelegramChat? Chat,
+        [property: JsonPropertyName("from")] TelegramUser? From,
         [property: JsonPropertyName("contact")] TelegramContact? Contact,
         [property: JsonPropertyName("text")] string? Text);
 
     public sealed record TelegramChat(
         [property: JsonPropertyName("id")] long Id);
 
+    public sealed record TelegramUser(
+        [property: JsonPropertyName("id")] long Id);
+
     public sealed record TelegramContact(
-        [property: JsonPropertyName("phone_number")] string PhoneNumber);
+        [property: JsonPropertyName("phone_number")] string PhoneNumber,
+        [property: JsonPropertyName("user_id")] long? UserId);
 }

@@ -98,13 +98,22 @@ public sealed class GetPartnersHandler
 public sealed class CreatePartnerHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
-    public CreatePartnerHandler(IApplicationDbContext context)
+    public CreatePartnerHandler(IApplicationDbContext context, ITransactionalExecutor transactionalExecutor)
     {
         _context = context;
+        _transactionalExecutor = transactionalExecutor;
     }
 
-    public async Task<Result<Guid>> HandleAsync(CreatePartnerCommand command, CancellationToken cancellationToken)
+    public Task<Result<Guid>> HandleAsync(CreatePartnerCommand command, CancellationToken cancellationToken) =>
+        _transactionalExecutor.ExecuteAsync<Guid>(async ct =>
+        {
+            await PartnerRules.LockBranchAsync(_context, command.BranchId, ct);
+            return await CreateAsync(command, ct);
+        }, cancellationToken);
+
+    private async Task<Result<Guid>> CreateAsync(CreatePartnerCommand command, CancellationToken cancellationToken)
     {
         if (!await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken))
         {
@@ -143,13 +152,26 @@ public sealed class CreatePartnerHandler
 public sealed class UpdatePartnerHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
-    public UpdatePartnerHandler(IApplicationDbContext context)
+    public UpdatePartnerHandler(IApplicationDbContext context, ITransactionalExecutor transactionalExecutor)
     {
         _context = context;
+        _transactionalExecutor = transactionalExecutor;
     }
 
     public async Task<Result> HandleAsync(UpdatePartnerCommand command, CancellationToken cancellationToken)
+    {
+        var result = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            await PartnerRules.LockBranchOfPartnerAsync(_context, command.PartnerId, ct);
+            var changed = await UpdateAsync(command, ct);
+            return changed.IsSuccess ? Result.Success(true) : Result.Failure<bool>(changed.Error!);
+        }, cancellationToken);
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.Error!);
+    }
+
+    private async Task<Result> UpdateAsync(UpdatePartnerCommand command, CancellationToken cancellationToken)
     {
         var partner = await _context.Partners.FirstOrDefaultAsync(p => p.Id == command.PartnerId, cancellationToken);
         if (partner is null)
@@ -162,6 +184,18 @@ public sealed class UpdatePartnerHandler
         if (error is not null)
         {
             return Result.Failure(error);
+        }
+
+        // "اخصمها مني" بتنخصم من الشريك المربوط بالحساب - فكّ الربط وعليه بضاعة ما انسدّت كان يمحيها من رصيده (أو ينقلها لغيره).
+        if (partner.UserId is not null && partner.UserId != command.UserId)
+        {
+            var open = (await PartnerLedger.LoadAtCostDeductionsAsync(
+                _context, new[] { (partner.Id, partner.BranchId, partner.UserId) }, cancellationToken)).Sum(d => d.Remaining);
+            if (open > 0)
+            {
+                return Result.Failure(Error.BusinessRule("Partner.HasOpenAtCostDeductions",
+                    $"على هالشريك بضاعة بسعر التكلفة \"اخصمها مني\" بقيمة {open:0.000} د.أ مربوطة بحسابه - سدّد فواتيرها أول، بعدين غيّر الحساب."));
+            }
         }
 
         try
@@ -182,13 +216,26 @@ public sealed class UpdatePartnerHandler
 public sealed class SetPartnerActiveHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
-    public SetPartnerActiveHandler(IApplicationDbContext context)
+    public SetPartnerActiveHandler(IApplicationDbContext context, ITransactionalExecutor transactionalExecutor)
     {
         _context = context;
+        _transactionalExecutor = transactionalExecutor;
     }
 
     public async Task<Result> HandleAsync(SetPartnerActiveCommand command, CancellationToken cancellationToken)
+    {
+        var result = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            await PartnerRules.LockBranchOfPartnerAsync(_context, command.PartnerId, ct);
+            var changed = await SetActiveAsync(command, ct);
+            return changed.IsSuccess ? Result.Success(true) : Result.Failure<bool>(changed.Error!);
+        }, cancellationToken);
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.Error!);
+    }
+
+    private async Task<Result> SetActiveAsync(SetPartnerActiveCommand command, CancellationToken cancellationToken)
     {
         var partner = await _context.Partners.FirstOrDefaultAsync(p => p.Id == command.PartnerId, cancellationToken);
         if (partner is null)
@@ -214,6 +261,23 @@ public sealed class SetPartnerActiveHandler
 
 internal static class PartnerRules
 {
+    /// <summary>
+    /// قفل صف الفرع لآخر المعاملة (تحديث بلا تغيير، §5.5): مجموع نسب المضاربين محسوب، وبلا القفل إضافتين بنفس اللحظة
+    /// ما بيشوفوا بعض وبيتجاوز المجموع 100% (انمسك 23/12/2026: وصل 217.5%).
+    /// </summary>
+    public static Task LockBranchAsync(IApplicationDbContext context, Guid branchId, CancellationToken cancellationToken) =>
+        context.Branches.Where(b => b.Id == branchId)
+            .ExecuteUpdateAsync(s => s.SetProperty(b => b.IsActive, b => b.IsActive), cancellationToken);
+
+    public static async Task LockBranchOfPartnerAsync(IApplicationDbContext context, Guid partnerId, CancellationToken cancellationToken)
+    {
+        var branchId = await context.Partners.AsNoTracking().Where(p => p.Id == partnerId).Select(p => (Guid?)p.BranchId).FirstOrDefaultAsync(cancellationToken);
+        if (branchId is { } id)
+        {
+            await LockBranchAsync(context, id, cancellationToken);
+        }
+    }
+
     public static async Task<Error?> ValidateAsync(
         IApplicationDbContext context, Guid branchId, Guid? partnerId, PartnerType type, Guid? userId,
         decimal? speculativePercent, string fullName, string? notes, CancellationToken cancellationToken)
@@ -315,7 +379,8 @@ public sealed class GeneratePartnerStatementHandler
             return Result.Failure<PartnerStatementDto>(Error.Forbidden("PartnerStatement.BranchNotAllowed", "مش فرعك."));
         }
 
-        var generated = await new PartnerStatementGenerator(_context, _dateTimeProvider)
+        var generator = new PartnerStatementGenerator(_context, _dateTimeProvider);
+        var generated = await generator
             .GenerateAsync(command.BranchId, command.Year, command.Month, isAutomatic: false, cancellationToken);
         if (generated.IsFailure)
         {
@@ -324,6 +389,20 @@ public sealed class GeneratePartnerStatementHandler
 
         await PartnerStatementAlerts.NotifyIfUncostedAsync(_context, _notificationDispatcher, generated.Value, cancellationToken);
         await PartnerStatementNewcomerAlerts.NotifyIfNewcomersAsync(_context, _notificationDispatcher, generated.Value, cancellationToken);
+        if (generator.EstimatedPercentPartnerIds.Count > 0)
+        {
+            var ids = generator.EstimatedPercentPartnerIds;
+            var shares = await (from line in _context.PartnerStatementLines.IgnoreQueryFilters().AsNoTracking()
+                                join partner in _context.Partners.IgnoreQueryFilters().AsNoTracking() on line.PartnerId equals partner.Id
+                                where line.StatementId == generated.Value && ids.Contains(line.PartnerId)
+                                select new { partner.FullName, line.SharePercent, line.ShareAmount })
+                .ToListAsync(cancellationToken);
+            await _notificationDispatcher.NotifyAsync(
+                $"كشف الشركاء {command.Month}/{command.Year}: تأكد من نسبة المضارب",
+                string.Join("\n", shares.Select(s => $"- {s.FullName}: {s.SharePercent:0.##}% = {s.ShareAmount:0.000} د.أ")) +
+                "\nالشهر كان خسارة لما نزل كشفه أول مرة، فنسبته وقتها مش محفوظة - انحسبت من أقرب كشف إله. راجعها قبل ما يسحب.",
+                cancellationToken, NotificationSeverity.Critical, link: "/partners?tab=statements");
+        }
 
         var dto = await GetPartnerStatementByIdHandler.LoadAsync(_context, generated.Value, cancellationToken);
         return dto is null

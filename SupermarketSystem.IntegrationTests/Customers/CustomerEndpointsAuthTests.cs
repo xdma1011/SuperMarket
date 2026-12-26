@@ -1,14 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using SupermarketSystem.IntegrationTests.Ordering;
 using Xunit;
 
 namespace SupermarketSystem.IntegrationTests.Customers;
 
 /// <summary>
-/// يفحص التمييز الموثَّق بتعليقات CustomerEndpoints.cs بدقة: أي endpoint
-/// AllowAnonymous فعلي (شكوى، qr-token، توكن جهاز، رصيد ولاء - كلها
-/// "مؤقتة بلا تحقق هوية حقيقي" بتصميم صريح) لازم يرجع 200/404 بلا توكن
-/// (لا 401)، بينما مجموعة إدارة الزبائن (CustomersManage) واقعيًا محمية.
+/// endpoints تطبيق الزبائن بهوية الزبون نفسه حصرًا، وإدارة الزبائن للموظف صاحب الصلاحية.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class CustomerEndpointsAuthTests : IntegrationTestBase
@@ -28,25 +28,49 @@ public sealed class CustomerEndpointsAuthTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task رمز_QR_لزبون_غير_موجود_يرجع_404_بلا_توكن_لا_401()
+    public async Task زبون_بيوصل_لبياناته_هو_بس_وبيانات_غيره_وتوكن_مزوّر_أو_توكن_موظف_مرفوضين()
     {
-        var client = CreateAnonymousClient();
-        var response = await client.GetAsync($"/api/v1/customers/{Guid.NewGuid()}/qr-token");
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
+        var (productId, unitId, _) = await OrderingTestDataHelper.CreateSellableProductAsync(Fixture.Factory.Services, Fixture.TestBranchId);
+        var (mine, myId) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0793330001");
+        var (other, otherId) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, "0793330002");
 
-    [Fact]
-    public async Task تسجيل_شكوى_بلا_توكن_يرجع_400_لا_401_لأنه_AllowAnonymous()
-    {
-        var client = CreateAnonymousClient();
-        var response = await client.PostAsJsonAsync("/api/v1/complaints", new
+        // رقم زبون تاني بجسم الطلب ما بيغيّر شي: الطلب بينسجل على صاحب التوكن.
+        var placed = await mine.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerId = Guid.NewGuid(),
-            OrderId = (Guid?)null,
-            Text = ""
+            CustomerPhone = "0793330002", CustomerId = otherId, CustomerName = "أبو سامي", BranchId = Fixture.TestBranchId,
+            Items = new[] { new { ProductId = productId, ProductUnitId = unitId, Quantity = 1m } }
         });
+        Assert.Equal(HttpStatusCode.Created, placed.StatusCode);
+        var orderId = JsonDocument.Parse(await placed.Content.ReadAsStringAsync()).RootElement.GetProperty("orderId").GetGuid();
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            Assert.Equal(myId, await db.Orders.IgnoreQueryFilters().Where(o => o.Id == orderId).Select(o => o.CustomerId).SingleAsync());
+            Assert.Equal("أبو سامي", await db.Customers.Where(c => c.Id == myId).Select(c => c.FullName).SingleAsync());
+        }
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        string[] own = [$"/api/v1/orders/customers/{myId}", $"/api/v1/customers/{myId}/qr-token", $"/api/v1/customers/{myId}/loyalty-balance", $"/api/v1/customers/{myId}/coupons"];
+        var admin = await CreateAuthenticatedClientAsync();
+        var forged = CreateAnonymousClient();
+        var token = mine.DefaultRequestHeaders.Authorization!.Parameter!;
+        forged.DefaultRequestHeaders.Authorization = new("Bearer", (token[0] == 'A' ? 'B' : 'A') + token[1..]);
+        foreach (var url in own.Append($"/api/v1/orders/{orderId}/customer-view"))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await mine.GetAsync(url)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await CreateAnonymousClient().GetAsync(url)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await forged.GetAsync(url)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await admin.GetAsync(url)).StatusCode);
+        }
+
+        foreach (var url in own) Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/v1/orders/{orderId}/customer-view")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync($"/api/v1/orders/{orderId}/rate", new { Rating = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync("/api/v1/complaints", new { OrderId = orderId, Text = "مش طلبي" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await mine.PostAsJsonAsync("/api/v1/complaints", new { OrderId = orderId, Text = "تأخر" })).StatusCode);
+
+        // والعكس: توكن الزبون ما بيفتح شي للموظفين.
+        foreach (var url in new[] { "/api/v1/orders", "/api/v1/customers", "/api/v1/branches", $"/api/v1/orders/{orderId}" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await mine.GetAsync(url)).StatusCode);
     }
 
     [Fact]

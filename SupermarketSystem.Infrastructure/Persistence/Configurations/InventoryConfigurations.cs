@@ -133,11 +133,29 @@ public class StockTransferItemConfiguration : IEntityTypeConfiguration<StockTran
 
         builder.Property(i => i.QuantityBase).HasColumnType("decimal(18,4)").IsRequired();
         builder.Property(i => i.BatchNumber).HasMaxLength(100);
+        builder.Property(i => i.BaseUnitCost).HasColumnType("decimal(18,6)");
 
         builder.HasOne<Product>().WithMany().HasForeignKey(i => i.ProductId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<ProductUnit>().WithMany().HasForeignKey(i => i.ProductUnitId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Domain.Inventory.ProductBatch>().WithMany().HasForeignKey(i => i.SourceProductBatchId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Domain.Inventory.ProductBatch>().WithMany().HasForeignKey(i => i.DestinationProductBatchId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public class ShelfCostEntryConfiguration : IEntityTypeConfiguration<ShelfCostEntry>
+{
+    public void Configure(EntityTypeBuilder<ShelfCostEntry> builder)
+    {
+        builder.ToTable("ShelfCostEntries");
+        builder.HasKey(e => e.Id);
+
+        builder.Property(e => e.EffectiveAtUtc).HasColumnType("datetime2").IsRequired();
+        builder.Property(e => e.AverageUnitCost).HasColumnType("decimal(18,6)").IsRequired();
+
+        builder.HasIndex(e => new { e.ProductId, e.BranchId, e.EffectiveAtUtc }).IsUnique();
+
+        builder.HasOne<Product>().WithMany().HasForeignKey(e => e.ProductId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Branch>().WithMany().HasForeignKey(e => e.BranchId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

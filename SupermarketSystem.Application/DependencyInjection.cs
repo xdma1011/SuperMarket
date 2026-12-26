@@ -180,8 +180,11 @@ public static class DependencyInjection
         services.AddScoped<IInvoiceExtractionService, FallbackInvoiceOcrService>();
 
         services.AddScoped<LoginHandler>();
+        services.AddScoped<Authentication.Passkeys.PasskeyHandler>();
+        services.AddScoped<Search.GlobalSearchHandler>();
         services.AddScoped<GetMyPermissionsHandler>();
         services.AddScoped<BootstrapAdminHandler>();
+        services.AddScoped<Users.ChangePassword.ChangePasswordHandler>();
         services.AddScoped<GetAdminSettingsHandler>();
         services.AddScoped<GetSecretSettingsHandler>();
         services.AddScoped<UpdateSecretSettingHandler>();
@@ -328,6 +331,7 @@ public static class DependencyInjection
         services.AddScoped<CancelPreparedOrderHandler>();
         services.AddScoped<ScanLookupHandler>();
         services.AddScoped<QuoteAtCostWithdrawalHandler>();
+        services.AddScoped<GetAtCostEmployeesHandler>();
         services.AddScoped<CompleteAtCostWithdrawalHandler>();
         services.AddScoped<MarkNotificationReadHandler>();
         services.AddScoped<MarkAllNotificationsReadHandler>();

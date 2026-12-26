@@ -56,7 +56,7 @@ public sealed class AddProductUnitHandler
         if (!string.IsNullOrWhiteSpace(command.BarcodeValue))
         {
             var barcodeTaken = await _context.ProductBarcodes.AsNoTracking()
-                .AnyAsync(b => b.BarcodeValue == command.BarcodeValue, cancellationToken);
+                .AnyAsync(b => b.BarcodeValue == command.BarcodeValue.Trim(), cancellationToken);
             if (barcodeTaken)
             {
                 return Result.Failure<AddProductUnitResponse>(

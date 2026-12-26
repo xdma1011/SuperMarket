@@ -84,7 +84,8 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
     public async Task يوم_كامل_بالمحل_كل_عملية_بتنعكس_على_كل_شاشة_وتقرير()
     {
         var branchId = Fixture.TestBranchId;
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        // يوم المحل مش يوم UTC: بين 12 و3 الصبح التاريخين مختلفين.
+        var today = SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalDate(DateTime.UtcNow);
         var from = DateTime.UtcNow.AddHours(-1).ToString("o");
         var to = DateTime.UtcNow.AddHours(1).ToString("o");
         var cash = TestDataBuilder.CashPaymentMethodId;
@@ -225,7 +226,7 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
         await ReadJsonAsync(await admin.PostAsJsonAsync("/api/v1/finance/expenses", new
         {
             branchId, category = 2, amount = 1.000m, paymentDateUtc = DateTime.UtcNow.ToString("yyyy-MM-dd"),
-            periodYear = DateTime.UtcNow.Year, periodMonth = DateTime.UtcNow.Month, notes = "فاتورة كهربا"
+            periodYear = SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Year, periodMonth = SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Month, notes = "فاتورة كهربا"
         }), "مصروف");
         var supplierPayment = await ReadJsonAsync(await admin.PostAsJsonAsync($"/api/v1/purchase-invoices/{purchaseInvoiceId}/payments", new
         {
@@ -275,7 +276,7 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
 
         // --- كشف الربح الشهري ---
         // التكلفة: حليب 3 × 0.8 = 2.4 · رز (1 + 2 - 1 مرتجع) × 2.6 = 5.2 → 7.600
-        var profit = await GetJsonAsync(admin, $"/api/v1/finance/profit-statement?branchId={branchId}&year={DateTime.UtcNow.Year}&month={DateTime.UtcNow.Month}");
+        var profit = await GetJsonAsync(admin, $"/api/v1/finance/profit-statement?branchId={branchId}&year={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Year}&month={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Month}");
         Check("الربح: إجمالي المبيعات", 14.250m, profit.GetProperty("totalSales").GetDecimal());
         Check("الربح: صافي الإيراد", 10.750m, profit.GetProperty("netRevenue").GetDecimal());
         Check("الربح: تكلفة البضاعة المباعة", 7.600m, profit.GetProperty("costOfGoodsSold").GetDecimal());
@@ -289,7 +290,7 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
 
         // --- مجموع الضيافة الشهرية كمال (30/9/2026) - لازم يطابق بند الضيافة بكشف الربح بالضبط ---
         var compSummary = await GetJsonAsync(admin,
-            $"/api/v1/inventory/complimentary-issues/monthly-summary?branchId={branchId}&year={DateTime.UtcNow.Year}&month={DateTime.UtcNow.Month}");
+            $"/api/v1/inventory/complimentary-issues/monthly-summary?branchId={branchId}&year={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Year}&month={SupermarketSystem.Application.Common.Time.BusinessTime.Default.LocalMonth(DateTime.UtcNow).Month}");
         Check("ملخّص الضيافة: عدد المرات", 1, compSummary.GetProperty("issueCount").GetInt32());
         Check("ملخّص الضيافة: بالتكلفة = بند كشف الربح", profit.GetProperty("complimentaryCostValue").GetDecimal(),
             compSummary.GetProperty("totalCostValue").GetDecimal());
@@ -338,11 +339,12 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
         var bestCashiers = Items(await GetJsonAsync(admin, $"/api/v1/reports/cashiers/best?branchId={branchId}&fromUtc={Uri.EscapeDataString(from)}&toUtc={Uri.EscapeDataString(to)}")).ToList();
         var ourCashier = bestCashiers.FirstOrDefault(c => c.GetProperty("cashierUsername").GetString() == cashierUsername);
         Check("أفضل الكاشيرات: عدد الفواتير (بلا الملغاة)", 3, ourCashier.ValueKind == JsonValueKind.Undefined ? null : ourCashier.GetProperty("invoiceCount").GetInt32());
-        Check("أفضل الكاشيرات: المبيعات", 14.250m, ourCashier.ValueKind == JsonValueKind.Undefined ? null : ourCashier.GetProperty("totalSales").GetDecimal());
+        // صافي بعد المرتجع (23/12/2026): 14.250 مبيعات − 3.500 مرتجع.
+        Check("أفضل الكاشيرات: المبيعات", 10.750m, ourCashier.ValueKind == JsonValueKind.Undefined ? null : ourCashier.GetProperty("totalSales").GetDecimal());
         var bestCustomers = Items(await GetJsonAsync(admin, $"/api/v1/reports/customers/best?branchId={branchId}&fromUtc={Uri.EscapeDataString(from)}&toUtc={Uri.EscapeDataString(to)}")).ToList();
         var ourCustomer = bestCustomers.FirstOrDefault(c => c.GetProperty("customerId").GetGuid() == customerId);
         Check("أفضل الزبائن: أبو محمد فواتير", 1, ourCustomer.ValueKind == JsonValueKind.Undefined ? null : ourCustomer.GetProperty("invoiceCount").GetInt32());
-        Check("أفضل الزبائن: أبو محمد مشتريات", 7.000m, ourCustomer.ValueKind == JsonValueKind.Undefined ? null : ourCustomer.GetProperty("totalPurchases").GetDecimal());
+        Check("أفضل الزبائن: أبو محمد مشتريات", 3.500m, ourCustomer.ValueKind == JsonValueKind.Undefined ? null : ourCustomer.GetProperty("totalPurchases").GetDecimal());
         var variance = Items(await GetJsonAsync(admin, $"/api/v1/reports/cashiers/variance?branchId={branchId}&fromUtc={Uri.EscapeDataString(DateTime.UtcNow.AddDays(-1).ToString("o"))}&toUtc={Uri.EscapeDataString(DateTime.UtcNow.AddDays(1).ToString("o"))}")).ToList();
         var ourVariance = variance.FirstOrDefault(v => v.GetProperty("username").GetString() == cashierUsername);
         Check("فروقات التقفيل: عدد مرات العجز", 1, ourVariance.ValueKind == JsonValueKind.Undefined ? null : ourVariance.GetProperty("deficitCount").GetInt32());

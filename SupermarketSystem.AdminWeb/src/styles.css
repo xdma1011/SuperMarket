@@ -2,7 +2,15 @@
    مكوّن جديد لازم يستخدم هالمتغيّرات حصرًا، لا ألوانًا صريحة، حتى يصير
    التبديل بين الوضعين تلقائي وشامل بلا أي تعديل لاحق. */
 
-@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800&display=swap');
+/* الخط من ملفات المشروع (رخصة OFL) مش من غوغل: بيطلع نفسه بالمحل حتى والنت مقطوع. */
+@font-face { font-family: 'Tajawal'; font-weight: 400; font-display: swap; src: url('/assets/fonts/tajawal-arabic-400.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1; }
+@font-face { font-family: 'Tajawal'; font-weight: 400; font-display: swap; src: url('/assets/fonts/tajawal-latin-400.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Tajawal'; font-weight: 500; font-display: swap; src: url('/assets/fonts/tajawal-arabic-500.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1; }
+@font-face { font-family: 'Tajawal'; font-weight: 500; font-display: swap; src: url('/assets/fonts/tajawal-latin-500.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Tajawal'; font-weight: 700; font-display: swap; src: url('/assets/fonts/tajawal-arabic-700.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1; }
+@font-face { font-family: 'Tajawal'; font-weight: 700; font-display: swap; src: url('/assets/fonts/tajawal-latin-700.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Tajawal'; font-weight: 800; font-display: swap; src: url('/assets/fonts/tajawal-arabic-800.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1; }
+@font-face { font-family: 'Tajawal'; font-weight: 800; font-display: swap; src: url('/assets/fonts/tajawal-latin-800.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root,
 [data-theme='light'] {
@@ -15,6 +23,7 @@
   --ink-2: oklch(0.53 0.016 70);
   --accent: oklch(0.56 0.145 42);
   --accent-soft: oklch(0.935 0.045 45);
+  --on-accent: oklch(0.99 0.01 85);
   --green: oklch(0.52 0.11 158);
   --green-soft: oklch(0.935 0.04 158);
   --red: oklch(0.53 0.16 25);
@@ -32,6 +41,8 @@
   --ink-2: oklch(0.72 0.014 80);
   --accent: oklch(0.74 0.13 48);
   --accent-soft: oklch(0.32 0.055 45);
+  /* نص غامق: الأبيض فوق البرتقالي الفاتح تباينه 2.3 بس (ما بينقرا). */
+  --on-accent: oklch(0.2 0.03 50);
   --green: oklch(0.74 0.12 158);
   --green-soft: oklch(0.31 0.05 158);
   --red: oklch(0.7 0.15 25);
@@ -101,7 +112,7 @@ table { border-collapse: collapse; width: 100%; }
 
 .btn-primary {
   height: 40px; padding: 0 17px; border: 0; border-radius: 11px;
-  background: var(--accent); color: oklch(0.99 0.01 85); font-size: 12.5px; font-weight: 600;
+  background: var(--accent); color: var(--on-accent); font-size: 12.5px; font-weight: 600;
   box-shadow: var(--shadow); transition: transform .2s ease, filter .2s ease;
 }
 .btn-primary:hover { transform: translateY(-1px); filter: brightness(1.07); }
@@ -243,3 +254,72 @@ td.mono { letter-spacing: .01em; }
   .modal-card { width: calc(100vw - 24px) !important; max-width: calc(100vw - 24px) !important; max-height: calc(100vh - 24px); overflow-y: auto; }
   input, select, textarea { max-width: 100%; }
 }
+
+/* =====================================================================================
+   نماذج، رسائل ونوافذ (23/12/2026): 11 شاشة كانت بتستعمل هالكلاسات بلا أي تنسيق (رفع فاتورة، طلبات التوصيل،
+   مسودات الفواتير، مفاتيح التكامل...) فبتطلع بشكل المتصفح الخام. :where = أساس بس، وتنسيق الصفحة نفسها بيغلب.
+   ===================================================================================== */
+:where(.alert-banner) {
+  background: var(--red-soft); color: var(--red); border: 1px solid var(--red);
+  border-radius: 10px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
+}
+:where(.alert-banner.success) { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+:where(.alert-banner.warn, .alert-banner.info) { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+
+:where(.modal-fields) { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+:where(.field) { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+:where(.field > span) { font-size: 12px; font-weight: 500; color: var(--ink-2); }
+:where(.field) :where(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) {
+  width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2); color: var(--ink); font: inherit; font-size: 13.5px; outline: 0;
+}
+:where(.field) :where(textarea) { padding-block: 10px; }
+:where(.field) :where(input[type=file]) {
+  width: 100%; padding: 14px; border: 1.5px dashed var(--line); border-radius: 12px;
+  background: var(--surface-2); color: var(--ink-2); font: inherit; font-size: 12.5px;
+}
+input[type=file]::file-selector-button {
+  margin-inline-end: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+:where(.form-error) { margin: 0; font-size: 12.5px; color: var(--red); }
+
+:where(.modal-backdrop) {
+  position: fixed; inset: 0; z-index: 200; padding: 18px;
+  background: oklch(0.2 0.02 60 / .5); backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center;
+}
+:where(.modal-card) {
+  width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; padding: 22px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; gap: 16px;
+}
+:where(.modal-head) { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:where(.modal-head h2) { margin: 0; font-size: 17px; font-weight: 700; }
+:where(.modal-title-group) { display: flex; flex-direction: column; gap: 4px; }
+:where(.modal-hint) { font-size: 12px; color: var(--ink-2); }
+:where(.modal-actions) { display: flex; gap: 10px; align-items: center; }
+:where(.btn-ghost) {
+  height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 11px;
+  background: transparent; color: var(--ink); font-size: 12.5px; font-weight: 500;
+}
+:where(.btn-ghost:hover, .icon-btn:hover) { border-color: var(--accent); }
+:where(.icon-btn) {
+  width: 32px; height: 32px; flex: 0 0 32px; border: 1px solid var(--line); border-radius: 9px;
+  background: transparent; color: var(--ink); font-size: 16px;
+}
+:where(.paid-chip, .debt-chip) {
+  display: inline-flex; padding: 3px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600;
+  background: var(--green-soft); color: var(--green);
+}
+:where(.debt-chip) { background: var(--red-soft); color: var(--red); }
+
+/* إطار واضح للي بيتنقّل بالكيبورد، وزر معطّل بيبين معطّل - بكل الشاشات. */
+:where(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-primary:disabled, .btn-outline:disabled, .btn-ghost:disabled { opacity: .55; cursor: not-allowed; transform: none; filter: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* السطر اللي وصلتله من البحث العام. */
+.search-hit, .search-hit > td { background: var(--accent-soft) !important; transition: background .4s ease; }

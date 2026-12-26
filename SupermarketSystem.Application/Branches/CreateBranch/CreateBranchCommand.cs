@@ -34,27 +34,27 @@ public static class CreateBranchValidator
     {
         if (string.IsNullOrWhiteSpace(command.Name))
         {
-            return Error.Validation("Branch.NameRequired", "Branch name is required.");
+            return Error.Validation("Branch.NameRequired", "اكتب اسم الفرع.");
         }
 
         if (command.Name.Length > MaxNameLength)
         {
-            return Error.Validation("Branch.NameTooLong", $"Branch name cannot exceed {MaxNameLength} characters.");
+            return Error.Validation("Branch.NameTooLong", $"اسم الفرع لازم ما يزيد عن {MaxNameLength} حرف.");
         }
 
         if (string.IsNullOrWhiteSpace(command.Code))
         {
-            return Error.Validation("Branch.CodeRequired", "Branch code is required.");
+            return Error.Validation("Branch.CodeRequired", "اكتب كود الفرع.");
         }
 
         if (command.Code.Length > MaxCodeLength)
         {
-            return Error.Validation("Branch.CodeTooLong", $"Branch code cannot exceed {MaxCodeLength} characters.");
+            return Error.Validation("Branch.CodeTooLong", $"كود الفرع لازم ما يزيد عن {MaxCodeLength} حرف.");
         }
 
         if (command.PhoneNumber is { Length: > MaxPhoneLength })
         {
-            return Error.Validation("Branch.PhoneTooLong", $"Phone number cannot exceed {MaxPhoneLength} characters.");
+            return Error.Validation("Branch.PhoneTooLong", $"رقم الهاتف لازم ما يزيد عن {MaxPhoneLength} خانة.");
         }
 
         return null;
@@ -110,7 +110,7 @@ public sealed class CreateBranchHandler
         if (codeExists)
         {
             return Result.Failure<CreateBranchResponse>(
-                Error.Conflict("Branch.CodeAlreadyExists", $"A branch with code '{normalizedCode}' already exists."));
+                Error.Conflict("Branch.CodeAlreadyExists", $"كود الفرع '{normalizedCode}' مستعمل لفرع تاني."));
         }
 
         var address = HasAnyAddressComponent(command)

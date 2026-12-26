@@ -32,15 +32,26 @@ public sealed class AuthorizationMatrixTests : IntegrationTestBase
         "/backups", "/auth/logout", "/auth/sessions", "/auth/login", "/auth/refresh", "bootstrap-admin", "/swagger", "/health"
     };
 
-    /// <summary>endpoints مفتوحة للجميع بقرار (تطبيق الزبائن، تلغرام، الفروع لشاشة الدخول...). أي إضافة هون = قرار أمني واعي.</summary>
+    /// <summary>endpoints مفتوحة للجميع بقرار (كتالوج ودخول تطبيق الزبائن، تلغرام، الفروع لشاشة الدخول...). أي إضافة هون = قرار أمني واعي.</summary>
     private static readonly HashSet<string> PublicOperations = new(StringComparer.Ordinal)
     {
         "GET /api/v1/auth/branches",
-        "GET /api/v1/customers/{customerId}/coupons",
-        "POST /api/v1/customers/{customerId}/coupons/preview",
+        // دخول بالبصمة - قبل ما يكون في توكن.
+        "POST /api/v1/auth/passkeys/login/options",
+        "POST /api/v1/auth/passkeys/login",
         "POST /api/v1/customer-auth/request-otp",
         "POST /api/v1/customer-auth/verify-otp",
         "POST /api/v1/telegram/webhook",
+        "GET /api/v1/catalog/products",
+        "GET /api/v1/catalog/categories",
+        "GET /api/v1/system/time-settings",
+    };
+
+    /// <summary>هوية زبون التطبيق حصرًا (RequireCustomer): زائر أو موظف (حتى الماستر) = 401.</summary>
+    private static readonly HashSet<string> CustomerOnlyOperations = new(StringComparer.Ordinal)
+    {
+        "GET /api/v1/customers/{customerId}/coupons",
+        "POST /api/v1/customers/{customerId}/coupons/preview",
         "POST /api/v1/complaints",
         "GET /api/v1/customers/{customerId}/qr-token",
         "POST /api/v1/customers/{customerId}/device-tokens",
@@ -49,15 +60,23 @@ public sealed class AuthorizationMatrixTests : IntegrationTestBase
         "GET /api/v1/orders/customers/{customerId}",
         "POST /api/v1/orders/{orderId}/rate",
         "GET /api/v1/orders/{orderId}/customer-view",
-        "GET /api/v1/catalog/products",
-        "GET /api/v1/catalog/categories",
-        "GET /api/v1/system/time-settings",
     };
 
     /// <summary>endpoints بتكفي فيها هوية المستخدم المسجَّل (بلا صلاحية معيّنة): بيانات مرجعية/هويته هو.</summary>
     private static readonly HashSet<string> AuthenticatedOnlyOperations = new(StringComparer.Ordinal)
     {
         "GET /api/v1/auth/my-permissions",
+        // بصماته هو بس (والتفعيل بده كلمة السر).
+        "GET /api/v1/auth/passkeys",
+        "POST /api/v1/auth/passkeys/options",
+        "POST /api/v1/auth/passkeys",
+        "DELETE /api/v1/auth/passkeys/{passkeyId}",
+        // كل قسم جوّا البحث بيتفحص بصلاحية صفحته.
+        "GET /api/v1/search",
+        // المستخدم بيغيّر كلمة سره هو (لازم الحالية).
+        "POST /api/v1/auth/change-password",
+        // قائمة الفروع لاختيار الفرع بالشاشات (المشتريات، النقل، التقفيل...) - الأسماء مكشوفة أصلًا بشاشة الدخول. الكتابة بدها Branches.Manage.
+        "GET /api/v1/branches",
         "GET /api/v1/currencies",
         "GET /api/v1/common-units",
         "GET /api/v1/payment-methods",
@@ -144,6 +163,7 @@ public sealed class AuthorizationMatrixTests : IntegrationTestBase
         var client = await UserClientAsync(roleId, "matrix.none");
         var offenders = new List<string>();
         var staleAuthOnly = new HashSet<string>(AuthenticatedOnlyOperations);
+        var seenCustomerOnly = new HashSet<string>();
 
         foreach (var op in ops)
         {
@@ -151,6 +171,13 @@ public sealed class AuthorizationMatrixTests : IntegrationTestBase
             using var req = Build(model, op);
             var response = await client.SendAsync(req);
             var key = Key(op);
+            if (CustomerOnlyOperations.Contains(key))
+            {
+                seenCustomerOnly.Add(key);
+                if (response.StatusCode != HttpStatusCode.Unauthorized) offenders.Add($"{(int)response.StatusCode} {key} (المفروض 401: للزبون بس)");
+                continue;
+            }
+
             if (AuthenticatedOnlyOperations.Contains(key))
             {
                 staleAuthOnly.Remove(key);
@@ -164,6 +191,7 @@ public sealed class AuthorizationMatrixTests : IntegrationTestBase
         }
 
         Assert.True(offenders.Count == 0, "endpoints بتشتغل لمستخدم بلا صلاحيات:\n" + string.Join('\n', offenders));
+        Assert.Equal(CustomerOnlyOperations.Order(), seenCustomerOnly.Order());
         Assert.True(staleAuthOnly.Count == 0, "قائمة 'يكفي تسجيل الدخول' فيها endpoints مش موجودة:\n" + string.Join('\n', staleAuthOnly));
     }
 

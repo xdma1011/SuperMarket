@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { CouponsOperation, CustomersOperation } from '../../core/api/operations';
@@ -101,8 +102,7 @@ export class CouponsComponent implements OnInit {
   private async ensureCustomers(): Promise<void> {
     if (this.customers().length > 0) return;
     try {
-      const result = await firstValueFrom(this.apiClient.get<{ items: CustomerOption[] }>(
-        ApiController.Customers, CustomersOperation.List, undefined, { pageNumber: 1, pageSize: 500 }));
+      const result = await firstValueFrom(allPages<{ items: CustomerOption[] }>(this.apiClient, ApiController.Customers, CustomersOperation.List));
       this.customers.set(result.items);
     } catch {
       this.customers.set([]);

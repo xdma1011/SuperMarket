@@ -32,34 +32,34 @@ public static partial class CreateSupplierValidator
     {
         if (string.IsNullOrWhiteSpace(command.Name))
         {
-            return Error.Validation("Supplier.NameRequired", "Supplier name is required.");
+            return Error.Validation("Supplier.NameRequired", "اكتب اسم المورد.");
         }
 
         if (command.Name.Length > MaxNameLength)
         {
-            return Error.Validation("Supplier.NameTooLong", $"Supplier name cannot exceed {MaxNameLength} characters.");
+            return Error.Validation("Supplier.NameTooLong", $"اسم المورد لازم ما يزيد عن {MaxNameLength} حرف.");
         }
 
         if (command.ContactName is { Length: > MaxContactNameLength })
         {
-            return Error.Validation("Supplier.ContactNameTooLong", $"Contact name cannot exceed {MaxContactNameLength} characters.");
+            return Error.Validation("Supplier.ContactNameTooLong", $"اسم الشخص المسؤول لازم ما يزيد عن {MaxContactNameLength} حرف.");
         }
 
         if (command.Phone is { Length: > MaxPhoneLength })
         {
-            return Error.Validation("Supplier.PhoneTooLong", $"Phone number cannot exceed {MaxPhoneLength} characters.");
+            return Error.Validation("Supplier.PhoneTooLong", $"رقم الهاتف لازم ما يزيد عن {MaxPhoneLength} خانة.");
         }
 
         if (!string.IsNullOrWhiteSpace(command.Email))
         {
             if (command.Email.Length > MaxEmailLength)
             {
-                return Error.Validation("Supplier.EmailTooLong", $"Email cannot exceed {MaxEmailLength} characters.");
+                return Error.Validation("Supplier.EmailTooLong", $"الإيميل لازم ما يزيد عن {MaxEmailLength} حرف.");
             }
 
             if (!EmailPattern().IsMatch(command.Email))
             {
-                return Error.Validation("Supplier.EmailInvalid", "Email is not a valid email address.");
+                return Error.Validation("Supplier.EmailInvalid", "الإيميل مش صحيح.");
             }
         }
 

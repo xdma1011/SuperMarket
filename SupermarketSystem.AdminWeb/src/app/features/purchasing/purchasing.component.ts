@@ -3,9 +3,13 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { roundMoney } from '../../shared/utils/round-money';
+import { StableRequestId } from '../../core/api/stable-request-id';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PurchaseInvoicesOperation, ProductsOperation, SuppliersOperation, BranchesOperation, PaymentMethodsOperation } from '../../core/api/operations';
+import { ListSearchComponent, searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 import { AuthService } from '../../core/services/auth.service';
 import { PermissionsService } from '../../core/services/permissions.service';
@@ -80,7 +84,7 @@ interface PagedResult<T> {
 @Component({
   selector: 'app-purchasing',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ListSearchComponent],
   templateUrl: './purchasing.component.html',
   styleUrl: './purchasing.component.css'
 })
@@ -112,6 +116,8 @@ export class PurchasingComponent implements OnInit {
   readonly paymentModalOpen = signal(false);
   readonly paymentSubmitting = signal(false);
   readonly paymentError = signal<string | null>(null);
+  private readonly paymentRequestId = new StableRequestId();
+  private readonly invoiceRequestId = new StableRequestId();
   paymentTargetInvoice: PurchaseInvoiceListItemDto | null = null;
   paymentAmount: number | null = null;
   paymentMethodId = '';
@@ -140,13 +146,13 @@ export class PurchasingComponent implements OnInit {
       const [invoicesResult, suppliersResult, branchesResult, productsResult, paymentMethodsResult] = await this.loadRequest.run(forkJoin([
         this.apiClient.get<PagedResult<PurchaseInvoiceListItemDto>>(
           ApiController.PurchaseInvoices, PurchaseInvoicesOperation.List, undefined,
-          { pageNumber: this.pageNumber(), pageSize: this.pageSize() }),
+          { pageNumber: this.pageNumber(), pageSize: this.pageSize(), search: this.search || undefined }),
         // pageSize كبير عمدًا هون — هاي قوائم تعبئة Dropdown بالنموذج،
         // لا جداول معروضة، فالقصّ الافتراضي (20) كان رح يخفي موردين/فروع/
         // منتجات موجودة فعليًا بلا أي مؤشر للمستخدم إنها ناقصة.
-        this.apiClient.get<PagedResult<SupplierDto>>(ApiController.Suppliers, SuppliersOperation.List, undefined, { pageSize: 500 }),
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 }),
-        this.apiClient.get<PagedResult<ProductDto>>(ApiController.Products, ProductsOperation.List, undefined, { pageSize: 500 }),
+        allPages<PagedResult<SupplierDto>>(this.apiClient, ApiController.Suppliers, SuppliersOperation.List),
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List),
+        allPages<PagedResult<ProductDto>>(this.apiClient, ApiController.Products, ProductsOperation.List),
         this.apiClient.get<PaymentMethodDto[]>(ApiController.PaymentMethods, PaymentMethodsOperation.List)
       ]));
 
@@ -171,6 +177,14 @@ export class PurchasingComponent implements OnInit {
 
   supplierNameOf(id: string): string {
     return this.suppliers().find(s => s.id === id)?.name ?? '—';
+  }
+
+  search = searchFromRoute();
+
+  onSearch(value: string): void {
+    this.search = value;
+    this.pageNumber.set(1);
+    void this.loadAll();
   }
 
   onPageChanged(event: { pageNumber: number; pageSize: number }): void {
@@ -283,25 +297,22 @@ export class PurchasingComponent implements OnInit {
         newBatchExpiryDate: l.isBatchTracked && l.newBatchExpiryDate ? l.newBatchExpiryDate : null
       }));
 
-      if (opening) {
-        await firstValueFrom(
-          this.apiClient.post(ApiController.PurchaseInvoices, PurchaseInvoicesOperation.OpeningBalance, {
-            branchId: this.selectedBranchId,
-            note: this.supplierInvoiceReference.trim() || null,
-            items
-          })
-        );
-      } else {
-        await firstValueFrom(
-          this.apiClient.post(ApiController.PurchaseInvoices, PurchaseInvoicesOperation.Complete, {
+      const body = opening
+        ? { branchId: this.selectedBranchId, note: this.supplierInvoiceReference.trim() || null, items }
+        : {
             branchId: this.selectedBranchId,
             supplierId: this.selectedSupplierId,
             supplierInvoiceReference: this.supplierInvoiceReference.trim() || null,
             dueDate: this.dueDate || null,
             items
-          })
-        );
-      }
+          };
+      await firstValueFrom(
+        this.apiClient.post(
+          ApiController.PurchaseInvoices,
+          opening ? PurchaseInvoicesOperation.OpeningBalance : PurchaseInvoicesOperation.Complete,
+          { ...body, clientRequestId: this.invoiceRequestId.for(body) })
+      );
+      this.invoiceRequestId.done();
 
       this.closeForm();
       await this.loadAll();
@@ -318,7 +329,7 @@ export class PurchasingComponent implements OnInit {
 
   remainingDebt(invoice: PurchaseInvoiceListItemDto): number {
     // الرصيد الافتتاحي بلا مورد - ما عليه دين أبدًا.
-    return invoice.isOpeningBalance ? 0 : invoice.totalAmount - invoice.totalPaidAmount;
+    return invoice.isOpeningBalance ? 0 : roundMoney(invoice.totalAmount - invoice.totalPaidAmount);
   }
 
   openPaymentModal(invoice: PurchaseInvoiceListItemDto): void {
@@ -358,12 +369,13 @@ export class PurchasingComponent implements OnInit {
             paymentMethodId: this.paymentMethodId,
             amount: this.paymentAmount,
             externalReference: null,
-            clientRequestId: crypto.randomUUID()
+            clientRequestId: this.paymentRequestId.for([invoice.id, this.paymentMethodId, this.paymentAmount])
           },
           { purchaseInvoiceId: invoice.id }
         )
       );
 
+      this.paymentRequestId.done();
       this.closePaymentModal();
       await this.loadAll();
     } catch (err: unknown) {

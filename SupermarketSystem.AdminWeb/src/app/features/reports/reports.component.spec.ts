@@ -291,4 +291,28 @@ describe('ReportsComponent', () => {
       expect(component.reportNav[0].items[0]).toEqual({ id: 'sales-summary', title: 'ملخّص المبيعات' });
     });
   });
+
+  describe('تصدير', () => {
+    it('كل الصفوف مش الصفحة المعروضة بس، والأرقام أرقام', async () => {
+      component.selectedBranchId = 'b1';
+      component.activeReportId.set('recent-returned-items');
+      const config = component.activeConfig!;
+      expect(config).toBeTruthy();
+      const row = Object.fromEntries(config.columns.map(c => [c.key, c.type === 'number' || c.type === 'currency' ? 2 : c.type === 'date' ? '2026-01-01T10:00:00Z' : 'x']));
+      apiClientSpy.get.and.callFake(((_c: string, _o: string, _p: unknown, q: { pageNumber?: number }) =>
+        of({ items: q.pageNumber === 2 ? [row] : [row, row], totalCount: 3 })) as never);
+
+      const table = await (component as unknown as { buildTable(): Promise<{ rows: unknown[][]; columns: { type: string }[] }> }).buildTable();
+
+      expect(table.rows.length).toBe(3);
+      table.columns.forEach((c, i) => expect(typeof table.rows[0][i]).toBe(c.type === 'text' ? 'string' : 'number'));
+    });
+
+    it('تقرير فاضي: رسالة بدل ملف فاضي', async () => {
+      component.activeReportId.set('recent-returned-items');
+      await component.exportReport('excel');
+      expect(component.exportMessage()).toContain('ما في بيانات');
+      expect(component.exporting()).toBeNull();
+    });
+  });
 });

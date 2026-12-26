@@ -3,5 +3,6 @@ export enum UsersOperation {
   Create = '',
   List = '',
   Update = '{userId}',
-  ListRoles = 'roles'
+  ListRoles = 'roles',
+  ResetPassword = '{userId}/reset-password'
 }

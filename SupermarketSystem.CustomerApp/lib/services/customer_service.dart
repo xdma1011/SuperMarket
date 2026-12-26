@@ -23,7 +23,7 @@ class CustomerService {
     await _api.post('/customers/$customerId/device-tokens', body: {'token': token, 'platform': platform});
   }
 
-  Future<void> fileComplaint({required String customerId, String? orderId, required String text}) async {
-    await _api.post('/complaints', body: {'customerId': customerId, 'orderId': orderId, 'text': text});
+  Future<void> fileComplaint({String? orderId, required String text}) async {
+    await _api.post('/complaints', body: {'orderId': orderId, 'text': text});
   }
 }

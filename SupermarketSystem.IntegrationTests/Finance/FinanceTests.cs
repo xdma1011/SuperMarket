@@ -63,14 +63,14 @@ public sealed class FinanceTests : IntegrationTestBase
         var numberCategory = await client.PostAsJsonAsync("/api/v1/finance/expenses", new
         {
             branchId = Fixture.TestBranchId, category = 1, amount = 150.250m, paymentDateUtc = paymentDate,
-            periodYear = 2031, periodMonth = 1, notes = (string?)null
+            periodYear = 2001, periodMonth = 1, notes = (string?)null
         });
         Assert.Equal(HttpStatusCode.Created, numberCategory.StatusCode);
 
         var stringCategory = await client.PostAsJsonAsync("/api/v1/finance/expenses", new
         {
             branchId = Fixture.TestBranchId, category = "2", amount = 20.125m, paymentDateUtc = paymentDate,
-            periodYear = 2031, periodMonth = 1, notes = "فاتورة كهربا"
+            periodYear = 2001, periodMonth = 1, notes = "فاتورة كهربا"
         });
         Assert.Equal(HttpStatusCode.Created, stringCategory.StatusCode);
 
@@ -81,13 +81,13 @@ public sealed class FinanceTests : IntegrationTestBase
         Assert.Equal(HttpStatusCode.Created, capital.StatusCode);
 
         var expenses = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(
-            $"/api/v1/finance/expenses?branchId={Fixture.TestBranchId}&periodYear=2031&periodMonth=1");
+            $"/api/v1/finance/expenses?branchId={Fixture.TestBranchId}&periodYear=2001&periodMonth=1");
         var categories = expenses.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("category").GetString()).ToList();
         Assert.Contains("Rent", categories);
         Assert.Contains("Electricity", categories);
 
         var statement = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(
-            $"/api/v1/finance/profit-statement?branchId={Fixture.TestBranchId}&year=2031&month=1");
+            $"/api/v1/finance/profit-statement?branchId={Fixture.TestBranchId}&year=2001&month=1");
         Assert.Equal(170.375m, statement.GetProperty("totalExpenses").GetDecimal());
         Assert.Equal(-170.375m, statement.GetProperty("netProfit").GetDecimal());
 

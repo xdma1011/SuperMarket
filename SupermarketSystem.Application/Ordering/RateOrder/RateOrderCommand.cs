@@ -4,8 +4,8 @@ using SupermarketSystem.Application.Common.Results;
 
 namespace SupermarketSystem.Application.Ordering.RateOrder;
 
-/// <summary>⚠️ نفس تحذير PlaceOrderCommand - بلا تحقق هوية حقيقي بعد. مؤشر رضا سريع بس، لا يؤثر على أي عملية أخرى.</summary>
-public sealed record RateOrderCommand(Guid OrderId, int Rating, string? Comment);
+/// <summary>CustomerId = صاحب التوكن؛ طلب زبون تاني = "غير موجود". مؤشر رضا سريع بس، لا يؤثر على أي عملية أخرى.</summary>
+public sealed record RateOrderCommand(Guid CustomerId, Guid OrderId, int Rating, string? Comment);
 
 public sealed class RateOrderHandler
 {
@@ -18,13 +18,9 @@ public sealed class RateOrderHandler
 
     public async Task<Result> HandleAsync(RateOrderCommand command, CancellationToken cancellationToken)
     {
-        // IgnoreQueryFilters إلزامي هون: endpoint هذا AllowAnonymous (زبون
-        // بلا توكن)، فمرشِّح الفرع العام بيحجب أي صف Order دائمًا لطلب
-        // مجهول. آمن تجاهله لأن OrderId معروف صراحة (نفس منطق GetOrderById
-        // بالنسخة الموجَّهة للزبون - رقم الطلب وحده هو "بطاقة الدخول"
-        // هون، بلا تحقق هوية حقيقي، وهذا محدود ومقصود مؤقتًا).
+        // IgnoreQueryFilters: الزبون بلا claim فرع فمرشِّح الفرع بيحجب كل شي - والملكية مفحوصة بالشرط نفسه.
         var order = await _context.Orders.IgnoreQueryFilters()
-            .FirstOrDefaultAsync(o => o.Id == command.OrderId, cancellationToken);
+            .FirstOrDefaultAsync(o => o.Id == command.OrderId && o.CustomerId == command.CustomerId, cancellationToken);
         if (order is null)
         {
             return Result.Failure(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));

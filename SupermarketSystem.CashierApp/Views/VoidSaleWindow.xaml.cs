@@ -87,7 +87,7 @@ public partial class VoidSaleWindow : Window
             InvoiceNumber = i.InvoiceNumber,
             StatusTitle = i.StatusTitle,
             TotalAmount = i.TotalAmount,
-            CreatedAtUtc = i.CreatedAtUtc,
+            CreatedAtLocal = i.CreatedAtLocal,
             CustomerDisplay = BuildCustomerDisplay(i.CustomerName, i.CustomerPhone)
         }).ToList();
 
@@ -268,7 +268,7 @@ public partial class VoidSaleWindow : Window
         public string InvoiceNumber { get; init; } = string.Empty;
         public string StatusTitle { get; init; } = string.Empty;
         public decimal TotalAmount { get; init; }
-        public DateTime CreatedAtUtc { get; init; }
+        public DateTime CreatedAtLocal { get; init; }
         public string CustomerDisplay { get; init; } = string.Empty;
     }
 

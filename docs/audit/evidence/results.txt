@@ -1,0 +1,105 @@
+S1 | physical 7 after offline sale of 3 made before the count: system stock | expected=7 | actual=4.0000
+S1 | shortage value (nothing is missing) | expected=0 | actual=6.0000000000
+S1 | net profit = 15-6 | expected=9 | actual=-3.7500000000
+E1 | salary 300 deduct goods 10 | expected=201 | actual=201 
+E1 | outstanding after returning goods already deducted | expected=-10 (owed to employee) | actual=-10.0000
+E1 | next salary 300, deduct 0 | expected=201 | actual=422 {"type":"https://tools.ietf.org/html/rfc4918#section-11.2","title":"EmployeePayment.DeductionExceedsAdvance","status":422,"detail":"الخصم (0.000) أكتر من اللي على الموظف من سلف وبضاعة (-10.000).","traceId":"00-36f86d6d54b194e30e9a9c046cb1e59b-37de8e0fb40c5c29-00"}
+E1 | new advance 50 | expected=201 | actual=422 {"type":"https://tools.ietf.org/html/rfc4918#section-11.2","title":"EmployeePayment.DeductionExceedsAdvance","status":422,"detail":"الخصم (0.000) أكتر من اللي على الموظف من سلف وبضاعة (-10.000).","traceId":"00-58d1efe760132375255f6daa8b9eb1c2-63c35a7d5049e1d4-00"}
+M1 | last month's profit after a return made today | expected=20.00000000 | actual=10.00000000
+R1 | returned 1 piece + 1 carton of 12: totalQuantityReturned (pieces) | expected=13 | actual=2.0000
+P2 | purchase header total vs sum of lines | expected=0.3703 | actual=0.3703
+P2 | payable is a payable amount (3 decimals) | expected=0.370 | actual=0.3703
+O1 | at-cost of 1 unit, expired batch exists (status 201) | expected=taken from NEW, or flagged | actual=OLD=4.0000,NEW=5.0000
+Z22 | net revenue OK | expected=103.273 | actual=103.273
+Z22 | COGS OK | expected=74.961 | actual=74.961
+Z22 | expenses OK | expected=10.093 | actual=10.093
+Z22 | waste OK | expected=4.938 | actual=4.938
+Z22 | net profit OK | expected=13.281 | actual=13.281
+Z22 | stock qty OK | expected=59.057 | actual=59.057
+Z22 | stock qty OK | expected=158.876 | actual=158.876
+Z22 | stock qty OK | expected=131.115 | actual=131.115
+Z22 | stock qty OK | expected=109.355 | actual=109.355
+Z22 | inventory value OK | expected=737.823 | actual=737.823
+Z11 | net revenue OK | expected=270.775 | actual=270.775
+Z11 | COGS OK | expected=149.380 | actual=149.380
+Z11 | expenses OK | expected=11.458 | actual=11.458
+Z11 | waste OK | expected=4.514 | actual=4.514
+Z11 | net profit OK | expected=105.423 | actual=105.423
+Z11 | stock qty OK | expected=57.756 | actual=57.756
+Z11 | stock qty OK | expected=163.898 | actual=163.898
+Z11 | stock qty OK | expected=91.536 | actual=91.536
+Z11 | stock qty OK | expected=89.791 | actual=89.791
+Z11 | inventory value OK | expected=870.826 | actual=870.826
+Z44 | net revenue OK | expected=330.874 | actual=330.874
+Z44 | COGS OK | expected=215.830 | actual=215.830
+Z44 | expenses OK | expected=3.600 | actual=3.600
+Z44 | waste OK | expected=29.924 | actual=29.924
+Z44 | net profit OK | expected=81.520 | actual=81.520
+Z44 | stock qty OK | expected=40.712 | actual=40.712
+Z44 | stock qty OK | expected=129.695 | actual=129.695
+Z44 | stock qty OK | expected=98.624 | actual=98.624
+Z44 | stock qty OK | expected=145.581 | actual=145.581
+Z44 | inventory value OK | expected=2086.669 | actual=2086.669
+Z33 | net revenue OK | expected=377.184 | actual=377.184
+Z33 | COGS OK | expected=258.187 | actual=258.187
+Z33 | expenses OK | expected=13.122 | actual=13.122
+Z33 | waste OK | expected=32.681 | actual=32.681
+Z33 | net profit OK | expected=73.194 | actual=73.194
+Z33 | stock qty OK | expected=50.242 | actual=50.242
+Z33 | stock qty OK | expected=136.400 | actual=136.400
+Z33 | stock qty OK | expected=40.186 | actual=40.186
+Z33 | stock qty OK | expected=126.732 | actual=126.732
+Z33 | inventory value OK | expected=1466.368 | actual=1466.368
+S1 | physical 7 after offline sale of 3 made before the count: system stock | expected=7 | actual=4.0000
+S1 | shortage value (nothing is missing) | expected=0 | actual=6.0000000000
+S1 | net profit = 15 - COGS 6 | expected=9 | actual=3.0000000000
+Z22 | net revenue OK | expected=97.119 | actual=97.119
+Z22 | COGS OK | expected=69.135 | actual=69.135
+Z22 | expenses OK | expected=9.322 | actual=9.322
+Z22 | waste OK | expected=7.215 | actual=7.215
+Z22 | net profit OK | expected=11.447 | actual=11.447
+Z22 | stock qty OK | expected=65.858 | actual=65.858
+Z22 | stock qty OK | expected=115.396 | actual=115.396
+Z22 | stock qty OK | expected=101.420 | actual=101.420
+Z22 | stock qty OK | expected=168.071 | actual=168.071
+Z22 | inventory value OK | expected=748.481 | actual=748.481
+Z22 | customer debts OK | expected=17.304 | actual=17.304
+Z22 | supplier debts OK | expected=741.865 | actual=741.865
+Z11 | net revenue OK | expected=273.613 | actual=273.613
+Z11 | COGS OK | expected=180.147 | actual=180.147
+Z11 | expenses OK | expected=9.099 | actual=9.099
+Z11 | waste OK | expected=3.527 | actual=3.527
+Z11 | net profit OK | expected=80.840 | actual=80.840
+Z11 | stock qty OK | expected=55.856 | actual=55.856
+Z11 | stock qty OK | expected=182.898 | actual=182.898
+Z11 | stock qty OK | expected=96.765 | actual=96.765
+Z11 | stock qty OK | expected=61.439 | actual=61.439
+Z11 | inventory value OK | expected=819.714 | actual=819.714
+Z11 | customer debts OK | expected=53.026 | actual=53.026
+Z11 | supplier debts OK | expected=894.525 | actual=894.525
+Z11 | expected cash at closing OK | expected=110.008 | actual=110.008
+Z44 | net revenue OK | expected=313.495 | actual=313.495
+Z44 | COGS OK | expected=209.957 | actual=209.957
+Z44 | expenses OK | expected=3.600 | actual=3.600
+Z44 | waste OK | expected=29.851 | actual=29.851
+Z44 | net profit OK | expected=70.087 | actual=70.087
+Z44 | stock qty OK | expected=40.712 | actual=40.712
+Z44 | stock qty OK | expected=117.208 | actual=117.208
+Z44 | stock qty OK | expected=141.624 | actual=141.624
+Z44 | stock qty OK | expected=92.890 | actual=92.890
+Z44 | inventory value OK | expected=1853.020 | actual=1853.020
+Z44 | customer debts OK | expected=29.872 | actual=29.872
+Z44 | supplier debts OK | expected=1907.577 | actual=1907.577
+Z44 | expected cash at closing OK | expected=97.445 | actual=97.445
+Z33 | net revenue OK | expected=332.205 | actual=332.205
+Z33 | COGS OK | expected=189.294 | actual=189.294
+Z33 | expenses OK | expected=10.859 | actual=10.859
+Z33 | waste OK | expected=21.155 | actual=21.155
+Z33 | net profit OK | expected=110.897 | actual=110.897
+Z33 | stock qty OK | expected=58.968 | actual=58.968
+Z33 | stock qty OK | expected=182.802 | actual=182.802
+Z33 | stock qty OK | expected=120.312 | actual=120.312
+Z33 | stock qty OK | expected=128.196 | actual=128.196
+Z33 | inventory value OK | expected=1688.737 | actual=1688.737
+Z33 | customer debts OK | expected=7.482 | actual=7.482
+Z33 | supplier debts OK | expected=1530.546 | actual=1530.546

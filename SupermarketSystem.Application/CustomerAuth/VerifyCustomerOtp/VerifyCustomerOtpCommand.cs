@@ -37,35 +37,50 @@ public sealed class VerifyCustomerOtpHandler
         VerifyCustomerOtpCommand command, CancellationToken cancellationToken)
     {
         // حقل ناقص من الـJSON ({}) بيوصل null رغم الـnon-nullable - كان NRE (500) لحد ما كشفه الفز العنيف.
-        var phone = command.Phone?.Trim() ?? string.Empty;
+        var phone = CustomerAppPhone.Canonical(command.Phone) ?? string.Empty;
         var codeHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes((command.Code ?? string.Empty).Trim())));
         var now = _dateTimeProvider.UtcNow;
 
-        var otpCode = await _context.CustomerOtpCodes
+        var otpCode = await _context.CustomerOtpCodes.AsNoTracking()
             .Where(o => o.Phone == phone)
             .OrderByDescending(o => o.CreatedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (otpCode is null || !otpCode.IsValid(codeHash, now))
+        // المحاولة بتنحسب بجملة وحدة بالقاعدة *قبل* مقارنة الكود: مية تخمين بنفس اللحظة = 5 محاولات بس.
+        if (otpCode is null || await UsableCode(otpCode.Id, now)
+                .Where(o => o.Attempts < CustomerOtpCode.MaxAttempts)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Attempts, o => o.Attempts + 1), cancellationToken) == 0)
         {
-            return Result.Failure<VerifyCustomerOtpResponse>(
-                Error.Validation("CustomerOtp.InvalidOrExpired", "الكود غير صحيح أو منتهي الصلاحية."));
+            return InvalidCode();
         }
 
-        otpCode.MarkUsed();
+        // والكود بيشتغل مرة وحدة حتى لو طلبين صح وصلوا سوا.
+        var hashesMatch = CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(otpCode.CodeHash), Encoding.UTF8.GetBytes(codeHash));
+        if (!hashesMatch || await UsableCode(otpCode.Id, now)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.IsUsed, true), cancellationToken) == 0)
+        {
+            return InvalidCode();
+        }
 
-        var customer = await _context.Customers
-            .FirstOrDefaultAsync(c => c.Phone == phone && !c.IsDeleted, cancellationToken);
+        // نفس الشخص ممكن يكون انسجّل عند الكاشير بصيغة تانية لرقمه (962...) - نفس الزبون، مش زبون جديد بلا نقاطه ودينه.
+        var storedForms = CustomerAppPhone.StoredForms(phone);
+        var customers = await _context.Customers
+            .Where(c => c.Phone != null && storedForms.Contains(c.Phone) && !c.IsDeleted)
+            .OrderBy(c => c.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
 
+        if (customers.Any(c => c.IsBlocked))
+        {
+            return Result.Failure<VerifyCustomerOtpResponse>(
+                Error.Forbidden("CustomerOtp.Blocked", "هذا الرقم محظور من استخدام تطبيق الطلبات."));
+        }
+
+        var customer = customers.FirstOrDefault(c => c.Phone == phone) ?? customers.FirstOrDefault();
         if (customer is null)
         {
             customer = new Customer(phone, phone, email: null);
             _context.Customers.Add(customer);
-        }
-        else if (customer.IsBlocked)
-        {
-            return Result.Failure<VerifyCustomerOtpResponse>(
-                Error.Forbidden("CustomerOtp.Blocked", "هذا الرقم محظور من استخدام تطبيق الطلبات."));
         }
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -73,4 +88,10 @@ public sealed class VerifyCustomerOtpHandler
         var token = _customerAuthTokenService.CreateAccessToken(customer.Id, phone);
         return Result.Success(new VerifyCustomerOtpResponse(token.Token, token.ExpiresAtUtc, customer.Id));
     }
+
+    private IQueryable<CustomerOtpCode> UsableCode(Guid id, DateTime now) =>
+        _context.CustomerOtpCodes.Where(o => o.Id == id && !o.IsUsed && o.ExpiresAtUtc >= now);
+
+    private static Result<VerifyCustomerOtpResponse> InvalidCode() => Result.Failure<VerifyCustomerOtpResponse>(
+        Error.Validation("CustomerOtp.InvalidOrExpired", "الكود غير صحيح أو منتهي الصلاحية."));
 }

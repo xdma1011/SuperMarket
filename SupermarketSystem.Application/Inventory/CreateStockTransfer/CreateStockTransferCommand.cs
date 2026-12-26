@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
+using SupermarketSystem.Application.Sales.Common;
 using SupermarketSystem.Domain.Common;
 using SupermarketSystem.Domain.Identity;
 using SupermarketSystem.Domain.Inventory;
@@ -63,9 +64,8 @@ public static class CreateStockTransferValidator
 }
 
 /// <summary>
-/// خطوة الإرسال - البضاعة تخرج فعليًا من الفرع المصدر فورًا (خصم مباشر
-/// EF-tracked، لا الطريقة الذرية للبيع - هذا إجراء مدير نادر، لا ضغط POS
-/// متزامن). الفرع الوجهة ما بيتأثر إطلاقًا لحد خطوة الاستلام المنفصلة
+/// خطوة الإرسال - البضاعة تخرج فعليًا من الفرع المصدر فورًا (خصم ذري
+/// IStockOperations بترتيب قفل البيع: صنف ← دفعة). الفرع الوجهة ما بيتأثر إطلاقًا لحد خطوة الاستلام المنفصلة
 /// (ReceiveStockTransferCommand) - البضاعة "بالطريق" فترة انتقالية مقصودة.
 /// </summary>
 public sealed class CreateStockTransferHandler
@@ -75,14 +75,20 @@ public sealed class CreateStockTransferHandler
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly ICatalogVersionService _catalogVersionService;
+    private readonly IStockOperations _stockOperations;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     public CreateStockTransferHandler(
         IApplicationDbContext context,
         IDocumentNumberGenerator documentNumberGenerator,
         ICurrentUserContext currentUser,
         IDateTimeProvider dateTimeProvider,
-        ICatalogVersionService catalogVersionService)
+        ICatalogVersionService catalogVersionService,
+        IStockOperations stockOperations,
+        ITransactionalExecutor transactionalExecutor)
     {
+        _stockOperations = stockOperations;
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _documentNumberGenerator = documentNumberGenerator;
         _currentUser = currentUser;
@@ -97,6 +103,12 @@ public sealed class CreateStockTransferHandler
         if (validationError is not null)
         {
             return Result.Failure<CreateStockTransferResponse>(validationError);
+        }
+
+        if (!_currentUser.IsCrossBranchAccessAllowed && _currentUser.BranchId != command.SourceBranchId)
+        {
+            return Result.Failure<CreateStockTransferResponse>(
+                Error.Forbidden("StockTransfer.BranchNotAllowed", "ما بتقدر تنقل بضاعة من فرع غير فرعك."));
         }
 
         var sourceExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.SourceBranchId, cancellationToken);
@@ -116,7 +128,7 @@ public sealed class CreateStockTransferHandler
         var productIds = command.Items.Select(i => i.ProductId).Distinct().ToList();
         var products = await _context.Products.AsNoTracking()
             .Where(p => productIds.Contains(p.Id))
-            .Select(p => new { p.Id, p.IsBatchTracked })
+            .Select(p => new { p.Id, p.Name, p.IsBatchTracked })
             .ToDictionaryAsync(p => p.Id, cancellationToken);
 
         var missingProduct = productIds.FirstOrDefault(id => !products.ContainsKey(id));
@@ -178,7 +190,10 @@ public sealed class CreateStockTransferHandler
 
         var transfer = new StockTransfer(command.SourceBranchId, command.DestinationBranchId, invoiceNumber, actorUserId, occurredAtUtc);
         var newStockMovements = new List<StockMovement>();
-        var stockCache = new Dictionary<(Guid, Guid?), Domain.Inventory.Stock>();
+
+        // تكلفة البضاعة لحظة خروجها: بتروح معها للفرع الوجهة (دفعة = تكلفة دفعتها، غيرها = متوسط الفرع المصدر).
+        var (batchCosts, averageCosts) = await SaleUnitCosts.LoadAsync(
+            _context, command.SourceBranchId, command.Items.Select(i => (i.ProductId, i.SourceProductBatchId)).ToList(), occurredAtUtc, cancellationToken);
 
         foreach (var itemDto in command.Items)
         {
@@ -194,16 +209,10 @@ public sealed class CreateStockTransferHandler
                 batchExpiryDate = batch.ExpiryDate;
             }
 
-            var item = transfer.AddItem(itemDto.ProductId, itemDto.ProductUnitId, quantityBase, itemDto.SourceProductBatchId, batchNumber, batchExpiryDate);
-
-            var stock = await GetTrackedStockAsync(itemDto.ProductId, command.SourceBranchId, itemDto.SourceProductBatchId, stockCache, cancellationToken);
-            if (stock is null || stock.QuantityOnHand < quantityBase)
-            {
-                return Result.Failure<CreateStockTransferResponse>(
-                    Error.BusinessRule("StockTransfer.InsufficientStock", $"المخزون غير كافٍ للمنتج '{itemDto.ProductId}' بالفرع المصدر."));
-            }
-
-            stock.Decrease(quantityBase);
+            var item = transfer.AddItem(itemDto.ProductId, itemDto.ProductUnitId, quantityBase, itemDto.SourceProductBatchId, batchNumber, batchExpiryDate,
+                itemDto.SourceProductBatchId is { } costBatchId
+                    ? batchCosts.TryGetValue(costBatchId, out var batchCost) ? batchCost : null
+                    : averageCosts.TryGetValue(itemDto.ProductId, out var averageCost) ? Math.Round(averageCost, 6) : null);
 
             newStockMovements.Add(new StockMovement(
                 itemDto.ProductId, command.SourceBranchId, itemDto.ProductUnitId, itemDto.SourceProductBatchId,
@@ -214,30 +223,28 @@ public sealed class CreateStockTransferHandler
         _context.StockTransfers.Add(transfer);
         _context.StockMovements.AddRange(newStockMovements);
 
-        await _context.SaveChangesAsync(cancellationToken);
-        await _catalogVersionService.IncrementVersionAsync(cancellationToken);
+        var saved = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            foreach (var movement in newStockMovements.OrderBy(m => m.ProductId).ThenBy(m => m.ProductBatchId))
+            {
+                var outcome = await _stockOperations.TryDecreaseAsync(
+                    movement.ProductId, movement.BranchId, movement.ProductBatchId, movement.QuantityBase, allowNegative: false, ct);
+                if (outcome == StockDecrementOutcome.Failed)
+                {
+                    return Result.Failure<bool>(Error.BusinessRule(
+                        "StockTransfer.InsufficientStock", $"المخزون غير كافٍ للصنف '{products[movement.ProductId].Name}' بالفرع المصدر."));
+                }
+            }
+
+            await _context.SaveChangesAsync(ct);
+            await _catalogVersionService.IncrementVersionAsync(ct);
+            return Result.Success(true);
+        }, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return Result.Failure<CreateStockTransferResponse>(saved.Error!);
+        }
 
         return Result.Success(new CreateStockTransferResponse(transfer.Id, transfer.TransferNumber));
-    }
-
-    private async Task<Domain.Inventory.Stock?> GetTrackedStockAsync(
-        Guid productId, Guid branchId, Guid? productBatchId,
-        Dictionary<(Guid, Guid?), Domain.Inventory.Stock> cache, CancellationToken cancellationToken)
-    {
-        var key = (productId, productBatchId);
-        if (cache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        var stock = await _context.Stocks.FirstOrDefaultAsync(
-            s => s.ProductId == productId && s.BranchId == branchId && s.ProductBatchId == productBatchId, cancellationToken);
-
-        if (stock is not null)
-        {
-            cache[key] = stock;
-        }
-
-        return stock;
     }
 }

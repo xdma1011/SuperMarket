@@ -12,9 +12,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 16px;
-  border: 1px solid var(--border-color, #e5e7eb);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--card-bg, #fff);
+  background: var(--surface);
 }
 
 .delivery-row {
@@ -31,13 +31,13 @@
 
 .delivery-total {
   font-weight: bold;
-  color: #16a34a;
+  color: var(--green);
 }
 
 .delivery-note {
   font-size: 13px;
-  color: var(--text-muted, #6b7280);
-  background: var(--muted-bg, #f9fafb);
+  color: var(--ink-2);
+  background: var(--surface-2);
   padding: 8px;
   border-radius: 6px;
 }

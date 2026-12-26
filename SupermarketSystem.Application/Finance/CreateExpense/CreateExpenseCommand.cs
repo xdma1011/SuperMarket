@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
@@ -27,27 +28,34 @@ public sealed record CreateExpenseCommand(
     int PeriodMonth,
     string? Notes,
     Guid? ExpenseTypeId = null,
-    bool PaidFromDrawer = false);
+    bool PaidFromDrawer = false,
+    // مفتاح المحاولة (§3.2): بيصير هو نفسه رقم المصروف (Id)، فإعادة الإرسال بعد انقطاع ما بتسجّله مرتين.
+    Guid? ClientRequestId = null);
 
 public sealed record CreateExpenseResponse(Guid ExpenseId);
 
 public static class CreateExpenseValidator
 {
-    public static Error? Validate(CreateExpenseCommand command)
+    public static Error? Validate(CreateExpenseCommand command, DateTime nowUtc)
     {
         if (command.BranchId == Guid.Empty)
         {
-            return Error.Validation("Expense.BranchRequired", "A branch is required.");
+            return Error.Validation("Expense.BranchRequired", "اختار الفرع.");
         }
 
-        if (command.Amount <= 0)
+        if (MoneyInputPolicy.Round(command.Amount) <= 0)
         {
-            return Error.Validation("Expense.AmountInvalid", "Expense amount must be positive.");
+            return Error.Validation("Expense.AmountInvalid", "مبلغ المصروف لازم يكون أكبر من صفر.");
         }
 
         if (command.PeriodMonth is < 1 or > 12)
         {
-            return Error.Validation("Expense.PeriodMonthInvalid", "Period month must be between 1 and 12.");
+            return Error.Validation("Expense.PeriodMonthInvalid", "الشهر لازم يكون بين 1 و12.");
+        }
+
+        if (!MoneyInputPolicy.IsPlausibleYear(command.PeriodYear, nowUtc) || !MoneyInputPolicy.IsPlausibleYear(command.PaymentDateUtc.Year, nowUtc))
+        {
+            return Error.Validation("Expense.DateInvalid", "سنة الفترة أو تاريخ الدفع مش صحيح.");
         }
 
         if (command.ExpenseTypeId is null && command.Category is null)
@@ -93,17 +101,23 @@ public sealed class CreateExpenseHandler
 
     public async Task<Result<CreateExpenseResponse>> HandleAsync(CreateExpenseCommand command, CancellationToken cancellationToken)
     {
-        var validationError = CreateExpenseValidator.Validate(command);
+        var validationError = CreateExpenseValidator.Validate(command, _dateTimeProvider.UtcNow);
         if (validationError is not null)
         {
             return Result.Failure<CreateExpenseResponse>(validationError);
+        }
+
+        if (command.ClientRequestId is { } requestId
+            && await _context.Expenses.IgnoreQueryFilters().AsNoTracking().AnyAsync(e => e.Id == requestId, cancellationToken))
+        {
+            return Result.Success(new CreateExpenseResponse(requestId));
         }
 
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.BranchId, cancellationToken);
         if (!branchExists)
         {
             return Result.Failure<CreateExpenseResponse>(
-                Error.NotFound("Expense.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+                Error.NotFound("Expense.BranchNotFound", "الفرع مش موجود."));
         }
 
         var typeId = command.ExpenseTypeId ?? CreateExpenseValidator.TypeIdForCategory(command.Category!.Value);
@@ -125,8 +139,9 @@ public sealed class CreateExpenseHandler
         try
         {
             expense = new Expense(
-                command.BranchId, type.Id, type.CategoryForExpense, Math.Round(command.Amount, 3, MidpointRounding.AwayFromZero),
-                command.PaymentDateUtc, command.PeriodYear, command.PeriodMonth, command.Notes, actorUserId, command.PaidFromDrawer);
+                command.BranchId, type.Id, type.CategoryForExpense, MoneyInputPolicy.Round(command.Amount),
+                command.PaymentDateUtc, command.PeriodYear, command.PeriodMonth, command.Notes, actorUserId, command.PaidFromDrawer,
+                id: command.ClientRequestId);
         }
         catch (Domain.Common.DomainException ex)
         {

@@ -46,9 +46,9 @@ public sealed class DriverEndpointTests : IntegrationTestBase
 
         var adminClient = await CreateAuthenticatedClientAsync();
 
-        var placeResponse = await adminClient.PostAsJsonAsync("/api/v1/orders", new
+        var (customerClient, _) = await Ordering.OrderingTestDataHelper.CustomerClientAsync(Fixture, "0792000001");
+        var placeResponse = await customerClient.PostAsJsonAsync("/api/v1/orders", new
         {
-            CustomerPhone = "0792000001",
             CustomerName = (string?)null,
             BranchId = Fixture.TestBranchId,
             DeliveryNote = (string?)null,

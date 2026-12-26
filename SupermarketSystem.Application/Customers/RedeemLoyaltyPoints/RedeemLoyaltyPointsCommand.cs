@@ -18,9 +18,12 @@ public sealed class RedeemLoyaltyPointsHandler
 {
     private readonly IApplicationDbContext _context;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
-    public RedeemLoyaltyPointsHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
+    public RedeemLoyaltyPointsHandler(
+        IApplicationDbContext context, IDateTimeProvider dateTimeProvider, ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _dateTimeProvider = dateTimeProvider;
     }
@@ -40,19 +43,30 @@ public sealed class RedeemLoyaltyPointsHandler
             return Result.Failure(Error.NotFound("Customer.NotFound", "الزبون غير موجود."));
         }
 
+        // الرصيد محسوب مش مخزَّن: بنقفل صف الزبون لآخر المعاملة (تحديث بلا تغيير)، وإلا استبدالين سوا بيصرفوا نفس النقاط.
+        return await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            await _context.Customers.Where(c => c.Id == command.CustomerId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.IsBlocked, c => c.IsBlocked), ct);
+            return await RedeemAsync(command, ct);
+        }, cancellationToken);
+    }
+
+    private async Task<Result<bool>> RedeemAsync(RedeemLoyaltyPointsCommand command, CancellationToken cancellationToken)
+    {
         var balance = await _context.CustomerLoyaltyPointsEntries.AsNoTracking()
             .Where(e => e.CustomerId == command.CustomerId)
             .SumAsync(e => (int?)e.Points, cancellationToken) ?? 0;
 
         if (balance < command.Points)
         {
-            return Result.Failure(Error.BusinessRule("Loyalty.InsufficientBalance", $"رصيد النقاط الحالي ({balance}) أقل من المطلوب استبداله ({command.Points})."));
+            return Result.Failure<bool>(Error.BusinessRule("Loyalty.InsufficientBalance", $"رصيد النقاط الحالي ({balance}) أقل من المطلوب استبداله ({command.Points})."));
         }
 
         _context.CustomerLoyaltyPointsEntries.Add(new CustomerLoyaltyPointsEntry(
             command.CustomerId, -command.Points, LoyaltyPointsReason.Redeemed, orderId: null, _dateTimeProvider.UtcNow));
 
         await _context.SaveChangesAsync(cancellationToken);
-        return Result.Success();
+        return Result.Success(true);
     }
 }

@@ -1,3 +1,6 @@
+import '../utils/formatting.dart';
+import 'utc_date.dart';
+
 /// حالات الطلب - تطابق OrderStatus بالباك إند (Domain/Ordering/Order.cs) بالضبط.
 enum OrderStatus { pending, accepted, completed, rejected }
 
@@ -19,9 +22,9 @@ OrderStatus orderStatusFromInt(int value) {
 String orderStatusLabel(OrderStatus status) {
   switch (status) {
     case OrderStatus.pending:
-      return 'قيد الانتظار';
+      return 'بانتظار الفرع';
     case OrderStatus.accepted:
-      return 'تم القبول - جاري التجهيز';
+      return 'عم يتجهّز';
     case OrderStatus.completed:
       return 'تم التسليم';
     case OrderStatus.rejected:
@@ -54,7 +57,7 @@ class OrderListItem {
       deliveryNote: json['deliveryNote'] as String?,
       estimatedTotal: (json['estimatedTotal'] as num).toDouble(),
       itemsCount: json['itemCount'] as int,
-      createdAtUtc: DateTime.parse(json['createdAtUtc'] as String),
+      createdAtUtc: parseUtc(json['createdAtUtc'] as String),
     );
   }
 }
@@ -65,6 +68,8 @@ class OrderItemDetail {
   final String unitName;
   final double quantity;
   final double estimatedUnitPrice;
+
+  double get lineTotal => roundMoney(quantity * estimatedUnitPrice);
 
   OrderItemDetail({
     required this.productId,
@@ -95,6 +100,18 @@ class OrderDetail {
   final DateTime createdAtUtc;
   final int? rating;
   final String? ratingComment;
+  final String? couponCode;
+  final double couponDiscount;
+
+  /// المجموع من السيرفر: بعد عروض الكمية وقبل الكوبون. null = سيرفر قديم ما بيبعته.
+  final double? estimatedTotal;
+
+  double get linesTotal => roundMoney(items.fold(0, (sum, i) => sum + i.lineTotal));
+  double get subtotal => estimatedTotal ?? linesTotal;
+
+  /// توفير عروض الكمية ("3 بسعر 2")؛ صفر لو ما في عرض.
+  double get offersSaving => roundMoney((linesTotal - subtotal).clamp(0, double.infinity).toDouble());
+  double get total => roundMoney((subtotal - couponDiscount).clamp(0, double.infinity).toDouble());
 
   OrderDetail({
     required this.id,
@@ -105,6 +122,9 @@ class OrderDetail {
     this.rejectionReason,
     this.rating,
     this.ratingComment,
+    this.couponCode,
+    this.couponDiscount = 0,
+    this.estimatedTotal,
   });
 
   factory OrderDetail.fromJson(Map<String, dynamic> json) {
@@ -116,9 +136,12 @@ class OrderDetail {
       items: (json['items'] as List<dynamic>)
           .map((e) => OrderItemDetail.fromJson(e as Map<String, dynamic>))
           .toList(),
-      createdAtUtc: DateTime.parse(json['createdAtUtc'] as String),
+      createdAtUtc: parseUtc(json['createdAtUtc'] as String),
       rating: json['rating'] as int?,
       ratingComment: json['ratingComment'] as String?,
+      couponCode: json['couponCode'] as String?,
+      couponDiscount: (json['couponDiscount'] as num?)?.toDouble() ?? 0,
+      estimatedTotal: (json['estimatedTotal'] as num?)?.toDouble(),
     );
   }
 }

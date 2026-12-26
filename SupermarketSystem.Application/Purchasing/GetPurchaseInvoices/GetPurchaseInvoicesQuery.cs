@@ -38,6 +38,14 @@ public sealed class GetPurchaseInvoicesHandler
             invoices = invoices.Where(pi => pi.BranchId == branchId);
         }
 
+        if (!string.IsNullOrWhiteSpace(paging.Search))
+        {
+            var pattern = $"%{paging.Search.Trim()}%";
+            invoices = invoices.Where(pi => EF.Functions.Like(pi.InvoiceNumber, pattern)
+                || (pi.SupplierInvoiceReference != null && EF.Functions.Like(pi.SupplierInvoiceReference, pattern))
+                || _context.Suppliers.IgnoreQueryFilters().Any(s => s.Id == pi.SupplierId && EF.Functions.Like(s.Name, pattern)));
+        }
+
         invoices = invoices.OrderByDescending(pi => pi.CreatedAtUtc).ThenByDescending(pi => pi.Id);
 
         var totalCount = await invoices.CountAsync(cancellationToken);

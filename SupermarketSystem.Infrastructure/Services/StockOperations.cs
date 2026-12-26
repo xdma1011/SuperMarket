@@ -87,23 +87,20 @@ public sealed class StockOperations : IStockOperations
 
         // === الإعداد مفعّل: نعيد المحاولة بلا شرط "الرصيد كافٍ" ===
         // نفس آلية الذرية (UPDATE واحدة)، بس بلا الحد الأدنى — الرصيد ممكن
-        // يصير سالب، وهذا مقبول ومقصود.
-        var forcedRows = await DecrementAsync(productId, branchId, productBatchId, quantityBase, requireSufficientBalance: false, cancellationToken);
-
-        if (forcedRows == 1)
+        // يصير سالب، وهذا مقبول ومقصود. ولا صف موجود إطلاقًا (منتج جديد ما
+        // انباع ولا اتشرى بهاد الفرع) = INSERT ذري برصيد سالب؛ ولو طلب تاني
+        // سبقنا وأنشأ الصف بنفس اللحظة، نعيد الخصم عليه (كان يرجع "مخزون غير كافٍ").
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            return StockDecrementOutcome.SucceededWentNegative;
+            if (await DecrementAsync(productId, branchId, productBatchId, quantityBase, requireSufficientBalance: false, cancellationToken) == 1
+                || await InsertStockRowIfMissingAsync(productId, branchId, productBatchId, -quantityBase, cancellationToken))
+            {
+                return StockDecrementOutcome.SucceededWentNegative;
+            }
         }
 
-        // === ولا صف موجود إطلاقًا لهاد المنتج بهاد الفرع/الدفعة ===
-        // (مثلًا: منتج جديد كليًا، ما انباع ولا اتشرى بهاد الفرع قط).
-        // ننشئ صف جديد برصيد سالب مباشرة عبر INSERT ذري.
-        var inserted = await InsertNegativeStockRowIfMissingAsync(
-            productId, branchId, productBatchId, quantityBase, cancellationToken);
-
-        return inserted ? StockDecrementOutcome.SucceededWentNegative : StockDecrementOutcome.Failed;
+        return StockDecrementOutcome.Failed;
     }
-
 
     // أربع صيغ literal (بلا نص ديناميكي): بلا دفعة / بدفعة × مع شرط الرصيد / بلا شرط. كل وحدة بـindex hint على الفهرس الفريد المناسب.
     private const string NoBatchSufficient = @"
@@ -206,21 +203,6 @@ public sealed class StockOperations : IStockOperations
         throw new InvalidOperationException($"تعذّرت زيادة المخزون للصنف {productId} بالفرع {branchId} (الصف مش موجود ولا قابل للإنشاء).");
     }
 
-    /// <summary>
-    /// ينشئ صف Stock جديد برصيد سالب، بس لو ما في صف موجود أصلًا لنفس
-    /// المفتاح (ProductId + BranchId + ProductBatchId). جملة
-    /// "INSERT ... WHERE NOT EXISTS" بتمنع تكرار الصف بأغلب الحالات حتى
-    /// تحت تزامن — بس القفل النهائي والفعلي هو الـfiltered unique index
-    /// الموجود أصلًا على جدول Stocks (من تصميم D6): لو صارت مصادفة نادرة
-    /// وطلبين اتسابقوا بالضبط بنفس اللحظة، قاعدة البيانات نفسها بترفض
-    /// الصف الثاني، ووسيط معالجة الأخطاء العام (ExceptionHandlingMiddleware)
-    /// أصلًا بيترجم هذا لـ409 بدل خطأ 500 غامض. يعني هذا "دفاع بعمق
-    /// طبقتين"، مش اعتماد كامل على جملة النفي هون لحالها.
-    /// </summary>
-    private async Task<bool> InsertNegativeStockRowIfMissingAsync(
-        Guid productId, Guid branchId, Guid? productBatchId, decimal quantityBase, CancellationToken cancellationToken) =>
-        await InsertStockRowIfMissingAsync(productId, branchId, productBatchId, -quantityBase, cancellationToken);
-
     private const string InsertNoBatchIfMissing = @"
         INSERT INTO [Stocks] ([Id], [ProductId], [BranchId], [ProductBatchId], [QuantityOnHand])
         SELECT @id, @productId, @branchId, NULL, @q
@@ -235,7 +217,9 @@ public sealed class StockOperations : IStockOperations
             SELECT 1 FROM [Stocks] WITH (INDEX(IX_Stocks_ProductId_BranchId_ProductBatchId))
             WHERE [ProductId] = @productId AND [BranchId] = @branchId AND [ProductBatchId] IS NOT NULL AND [ProductBatchId] = @batchId)";
 
-    /// <summary>INSERT ذري لصف مخزون بكمية ابتدائية (موجبة لزيادة، سالبة لبيع بلا صف)، بس لو ما في صف بنفس المفتاح - seek على الفهرس الفريد بدل مسح.</summary>
+    /// <summary>INSERT ذري لصف مخزون بكمية ابتدائية (موجبة لزيادة، سالبة لبيع بلا صف)، بس لو ما في صف بنفس المفتاح - seek على الفهرس الفريد بدل مسح.
+    /// طلبين بنفس اللحظة ممكن الاتنين يعدّوا NOT EXISTS: الفهرس الفريد بيرفض التاني (2601/2627) - هاد "سبقني حدا" مش خطأ (كان يطلع 500)،
+    /// وSQL Server بيلغي الجملة بس مش المعاملة، فالمنادي بيكمّل بـUPDATE على الصف الموجود.</summary>
     private async Task<bool> InsertStockRowIfMissingAsync(
         Guid productId, Guid branchId, Guid? productBatchId, decimal initialQuantity, CancellationToken cancellationToken)
     {
@@ -251,8 +235,15 @@ public sealed class StockOperations : IStockOperations
             parameters.Add(new SqlParameter("@batchId", batchId));
         }
 
-        var rows = await _context.Database.ExecuteSqlRawAsync(productBatchId is null ? InsertNoBatchIfMissing : InsertBatchIfMissing, parameters, cancellationToken);
-        return rows == 1;
+        try
+        {
+            return await _context.Database.ExecuteSqlRawAsync(
+                productBatchId is null ? InsertNoBatchIfMissing : InsertBatchIfMissing, parameters, cancellationToken) == 1;
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            return false;
+        }
     }
 }
 
@@ -288,8 +279,19 @@ public sealed class TransactionalExecutor : ITransactionalExecutor
         // to give the strategy the entire retriable block.
         var strategy = _context.Database.CreateExecutionStrategy();
 
+        // عطل عابر بنص العملية (deadlock، انقطاع): القاعدة بترجع لورا بس EF بيضل يفكّر إنه حفظ، فالإعادة كانت تكرر خصم المخزون بلا فاتورة
+        // ولا حركة، أو تضيف الحركة مرتين. قبل كل إعادة بنرجّع الكيانات لحالتها قبل المحاولة الأولى.
+        var snapshot = ChangeTrackerSnapshot.Take(_context);
+        var firstAttempt = true;
+
         return await strategy.ExecuteAsync(async () =>
         {
+            if (!firstAttempt)
+            {
+                snapshot.Restore(_context);
+            }
+
+            firstAttempt = false;
             await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
             try

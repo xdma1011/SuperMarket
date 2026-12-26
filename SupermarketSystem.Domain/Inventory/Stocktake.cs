@@ -57,7 +57,7 @@ public class Stocktake : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != StocktakeStatus.Draft && Status != StocktakeStatus.InProgress)
         {
-            throw new DomainException("Cannot add items to a stocktake that is not Draft or InProgress.");
+            throw new DomainException("ما بصير تضيف أصناف لجرد مخلّص.");
         }
 
         var item = new StocktakeItem(Id, productId, productBatchId, expectedQuantity);
@@ -69,7 +69,7 @@ public class Stocktake : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != StocktakeStatus.Draft)
         {
-            throw new DomainException("Only a Draft stocktake can begin.");
+            throw new DomainException("الجرد هاد مبلّش من قبل.");
         }
 
         Status = StocktakeStatus.InProgress;
@@ -84,12 +84,12 @@ public class Stocktake : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != StocktakeStatus.InProgress)
         {
-            throw new DomainException("Only an InProgress stocktake can be completed.");
+            throw new DomainException("الجرد هاد مش قيد العدّ.");
         }
 
         if (_items.Any(i => i.CountedQuantity is null))
         {
-            throw new DomainException("Cannot complete a stocktake while items remain uncounted.");
+            throw new DomainException("في أصناف لسا ما انعدّت.");
         }
 
         Status = StocktakeStatus.Completed;
@@ -106,7 +106,7 @@ public class Stocktake : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != StocktakeStatus.Completed)
         {
-            throw new DomainException("Only a Completed stocktake can be approved.");
+            throw new DomainException("لازم ينتهي العدّ قبل اعتماد الجرد.");
         }
 
         Status = StocktakeStatus.Approved;
@@ -118,7 +118,7 @@ public class Stocktake : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status is StocktakeStatus.Approved or StocktakeStatus.Cancelled)
         {
-            throw new DomainException($"Cannot cancel a stocktake in status {Status}.");
+            throw new DomainException("ما بصير تلغي هالجرد بحالته الحالية.");
         }
 
         Status = StocktakeStatus.Cancelled;
@@ -157,11 +157,21 @@ public class StocktakeItem : Entity
         ExpectedQuantity = expectedQuantity;
     }
 
-    /// <summary>يُستدعى في أي وقت خلال InProgress — آخر استدعاء هو اللي يُعتمد (last write wins) لو صار عدّ مزدوج مصادفةً لنفس الصنف.</summary>
-    public void RecordCount(decimal countedQuantity, Guid countedByUserId, DateTime countedAtUtc)
+    /// <summary>
+    /// يُستدعى في أي وقت خلال InProgress — آخر استدعاء هو اللي يُعتمد (last write wins) لو صار عدّ مزدوج مصادفةً لنفس الصنف.
+    /// currentQuantity = رصيد السيستم لحظة العدّ: الفرق لازم يكون بين العدّ والرصيد بنفس اللحظة. المقارنة برصيد لحظة إنشاء الجرد
+    /// كانت تخصم أي بيعة صارت بين الإنشاء والعدّ مرتين (رصيد 10، انباع 2، انعدّ 8 = كان يصير 6).
+    /// </summary>
+    public void RecordCount(decimal countedQuantity, decimal currentQuantity, Guid countedByUserId, DateTime countedAtUtc)
     {
+        ExpectedQuantity = currentQuantity;
         CountedQuantity = countedQuantity;
         CountedByUserId = countedByUserId;
         CountedAtUtc = countedAtUtc;
     }
+
+    /// <summary>
+    /// جرد تاني لنفس الصنف انعتمد بعد ما انعدّ هون: تصحيحه صار بالرصيد، فبينضاف للمتوقع عشان نفس الفرق ما يتطبّق مرتين.
+    /// </summary>
+    public void AbsorbLaterCorrections(decimal netCorrection) => ExpectedQuantity += netCorrection;
 }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
 
@@ -69,7 +70,8 @@ public sealed class RecordPurchaseInvoicePaymentHandler
     public async Task<Result<RecordPurchaseInvoicePaymentResponse>> HandleAsync(
         RecordPurchaseInvoicePaymentCommand command, CancellationToken cancellationToken)
     {
-        if (command.Amount <= 0)
+        var amount = MoneyInputPolicy.Round(command.Amount);
+        if (amount <= 0)
         {
             return Result.Failure<RecordPurchaseInvoicePaymentResponse>(
                 Error.Validation("Payment.AmountMustBePositive", "قيمة الدفعة يجب أن تكون موجبة."));
@@ -110,11 +112,18 @@ public sealed class RecordPurchaseInvoicePaymentHandler
         var userId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن تسجيل دفعة بلا هوية مستخدم مصادَق عليها.");
 
+        var remaining = invoice.TotalAmount - invoice.TotalPaidAmount;
+        if (amount > MoneyInputPolicy.Round(remaining))
+        {
+            return Result.Failure<RecordPurchaseInvoicePaymentResponse>(Error.Validation(
+                "Payment.ExceedsInvoiceTotal", $"الباقي على الفاتورة {remaining:0.000} د.أ بس - ما بينفع تدفع أكتر منه."));
+        }
+
         Domain.Purchasing.PurchaseInvoicePayment newPayment;
         try
         {
             newPayment = invoice.AddPayment(
-                command.PaymentMethodId, command.Amount, userId, invoice.BranchId,
+                command.PaymentMethodId, MoneyInputPolicy.SettleAmount(amount, remaining), userId, invoice.BranchId,
                 command.ExternalReference, command.ClientRequestId);
         }
         catch (Domain.Common.DomainException ex)
@@ -135,7 +144,7 @@ public sealed class RecordPurchaseInvoicePaymentHandler
             _context.CashDrawerLogs.Add(new CashDrawerLog(
                 invoice.BranchId,
                 CashDrawerMovementType.PurchasePaymentCashOut,
-                command.Amount,
+                amount,
                 CashDrawerReferenceType.PurchaseInvoicePayment,
                 newPayment.Id,
                 userId,

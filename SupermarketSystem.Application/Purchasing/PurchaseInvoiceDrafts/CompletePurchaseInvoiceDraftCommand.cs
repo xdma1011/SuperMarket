@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Purchasing.CompletePurchaseInvoice;
+using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Domain.Purchasing;
 
 namespace SupermarketSystem.Application.Purchasing.PurchaseInvoiceDrafts;
@@ -21,11 +23,13 @@ public sealed class CompletePurchaseInvoiceDraftHandler
     private readonly CompletePurchaseInvoiceHandler _completeInvoiceHandler;
     private readonly ICurrentUserContext _currentUser;
     private readonly ITransactionalExecutor _transactionalExecutor;
+    private readonly INotificationDispatcher _notificationDispatcher;
 
     public CompletePurchaseInvoiceDraftHandler(
         IApplicationDbContext context, CompletePurchaseInvoiceHandler completeInvoiceHandler, ICurrentUserContext currentUser,
-        ITransactionalExecutor transactionalExecutor)
+        ITransactionalExecutor transactionalExecutor, INotificationDispatcher notificationDispatcher)
     {
+        _notificationDispatcher = notificationDispatcher;
         _transactionalExecutor = transactionalExecutor;
         _context = context;
         _completeInvoiceHandler = completeInvoiceHandler;
@@ -36,47 +40,76 @@ public sealed class CompletePurchaseInvoiceDraftHandler
     /// الفاتورة والمخزون والدفعة وحالة المسودة بمعاملة وحدة: أي فشل بيرجّع الكل، فإعادة المحاولة ما بتكرر فاتورة.
     /// اعتمادين متزامنين لنفس المسودة: التاني بيفشل بـRowVersion المسودة وبتنلغى فاتورته معه.
     /// </summary>
-    public Task<Result<CompletePurchaseInvoiceResponse>> HandleAsync(
-        CompletePurchaseInvoiceDraftCommand command, CancellationToken cancellationToken) =>
-        _transactionalExecutor.ExecuteAsync(ct => CompleteAsync(command, ct), cancellationToken);
-
-    private async Task<Result<CompletePurchaseInvoiceResponse>> CompleteAsync(
+    public async Task<Result<CompletePurchaseInvoiceResponse>> HandleAsync(
         CompletePurchaseInvoiceDraftCommand command, CancellationToken cancellationToken)
     {
+        var overpaid = 0m;
+        var result = await _transactionalExecutor.ExecuteAsync(async ct =>
+        {
+            var (completed, extra) = await CompleteAsync(command, ct);
+            overpaid = extra;
+            return completed;
+        }, cancellationToken);
+
+        if (result.IsSuccess && overpaid > 0)
+        {
+            await _notificationDispatcher.NotifyAsync(
+                $"دفعنا للمورد أكتر من الفاتورة — {result.Value.InvoiceNumber}",
+                $"وقت رفع صورة الفاتورة انصرف للمورد مبلغ أكبر من مجموعها بعد المراجعة بـ{overpaid:0.000} د.أ.\n" +
+                "الفاتورة انحسبت مدفوعة كاملة، والزيادة طالعة من الصندوق - استرجعها من المورد أو صحّح الفاتورة.",
+                cancellationToken, NotificationSeverity.Critical, link: "/purchases");
+        }
+
+        return result;
+    }
+
+    private async Task<(Result<CompletePurchaseInvoiceResponse> Result, decimal Overpaid)> CompleteAsync(
+        CompletePurchaseInvoiceDraftCommand command, CancellationToken cancellationToken)
+    {
+        var overpaid = 0m;
         var draft = await _context.PurchaseInvoiceDrafts
             .FirstOrDefaultAsync(d => d.Id == command.DraftId, cancellationToken);
 
         if (draft is null)
         {
-            return Result.Failure<CompletePurchaseInvoiceResponse>(
-                Error.NotFound("PurchaseInvoiceDraft.NotFound", $"مسودة الفاتورة '{command.DraftId}' غير موجودة."));
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(
+                Error.NotFound("PurchaseInvoiceDraft.NotFound", $"مسودة الفاتورة '{command.DraftId}' غير موجودة.")), 0m);
         }
 
         if (draft.Status != PurchaseInvoiceDraftStatus.PendingReview)
         {
-            return Result.Failure<CompletePurchaseInvoiceResponse>(Error.BusinessRule(
-                "PurchaseInvoiceDraft.NotPendingReview", "لا يمكن اعتماد مسودة فاتورة تم اعتمادها أو تجاهلها مسبقًا."));
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(Error.BusinessRule(
+                "PurchaseInvoiceDraft.NotPendingReview", "لا يمكن اعتماد مسودة فاتورة تم اعتمادها أو تجاهلها مسبقًا.")), 0m);
         }
 
         if (draft.MatchedSupplierId is not { } supplierId)
         {
-            return Result.Failure<CompletePurchaseInvoiceResponse>(Error.Validation(
-                "PurchaseInvoiceDraft.SupplierNotMatched", "لازم تحديد المورد الصحيح قبل الاعتماد."));
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(Error.Validation(
+                "PurchaseInvoiceDraft.SupplierNotMatched", "لازم تحديد المورد الصحيح قبل الاعتماد.")), 0m);
         }
 
         var items = PurchaseInvoiceDraftItemsSerializer.Deserialize(draft.ItemsJson);
         if (items.Count == 0)
         {
-            return Result.Failure<CompletePurchaseInvoiceResponse>(
-                Error.Validation("PurchaseInvoiceDraft.ItemsRequired", "لازم سطر واحد على الأقل."));
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(
+                Error.Validation("PurchaseInvoiceDraft.ItemsRequired", "لازم سطر واحد على الأقل.")), 0m);
         }
 
         var unmatchedItem = items.FirstOrDefault(i => i.MatchedProductId is null || i.MatchedProductUnitId is null);
         if (unmatchedItem is not null)
         {
-            return Result.Failure<CompletePurchaseInvoiceResponse>(Error.Validation(
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(Error.Validation(
                 "PurchaseInvoiceDraft.ItemNotMatched",
-                $"الصنف \"{unmatchedItem.RawProductName}\" لسا غير مطابَق بمنتج فعلي - اختره يدويًا قبل الاعتماد."));
+                $"الصنف \"{unmatchedItem.RawProductName}\" لسا غير مطابَق بمنتج فعلي - اختره يدويًا قبل الاعتماد.")), 0m);
+        }
+
+        // سعر ما انقرأ من الصورة ≠ صفر: كان ينحفظ بتكلفة 0، فكل البيعة تطلع ربح والفاتورة ناقصة. بضاعة مجانية = بينكتب 0 صراحة.
+        var missingCost = items.FirstOrDefault(i => i.UnitCost is null);
+        if (missingCost is not null)
+        {
+            return (Result.Failure<CompletePurchaseInvoiceResponse>(Error.Validation(
+                "PurchaseInvoiceDraft.UnitCostRequired",
+                $"الصنف \"{missingCost.RawProductName}\" بلا سعر - اكتب سعره قبل الاعتماد (أو 0 لو بضاعة مجانية).")), 0m);
         }
 
         var completeItems = items.Select(i =>
@@ -87,7 +120,7 @@ public sealed class CompletePurchaseInvoiceDraftHandler
                 i.MatchedProductId!.Value,
                 i.MatchedProductUnitId!.Value,
                 i.Quantity,
-                i.UnitCost ?? 0,
+                i.UnitCost!.Value,
                 ExistingProductBatchId: null,
                 NewBatchNumber: i.NewBatchNumber,
                 NewBatchExpiryDate: expiry);
@@ -98,12 +131,14 @@ public sealed class CompletePurchaseInvoiceDraftHandler
             supplierId,
             draft.SupplierInvoiceReference,
             completeItems,
-            ImageReferences: new[] { draft.ImageReference });
+            ImageReferences: new[] { draft.ImageReference },
+            // المسودة الوحدة = فاتورة وحدة، حتى لو انقطع الاعتماد بالنص وانعاد.
+            ClientRequestId: draft.Id);
 
         var completeResult = await _completeInvoiceHandler.HandleAsync(completeCommand, cancellationToken);
         if (completeResult.IsFailure)
         {
-            return completeResult;
+            return (completeResult, 0m);
         }
 
         draft.MarkCompleted(completeResult.Value.PurchaseInvoiceId);
@@ -123,27 +158,23 @@ public sealed class CompletePurchaseInvoiceDraftHandler
 
             var actorUserId = _currentUser.UserId ?? Domain.Identity.User.SystemUserId;
 
-            try
+            // المدفوع أكبر من الفاتورة بعد المراجعة: الفاتورة بتتسكّر كاملة والزيادة بتتنبّه. كانت الدفعة تنشال بصمت وتضل الفاتورة "دين"،
+            // ولما حدا يسجّلها يدويًا بيطلع نفس الكاش من الدرج مرتين.
+            var settled = Math.Min(MoneyInputPolicy.SettleAmount(paidNowAmount, invoice.TotalAmount), invoice.TotalAmount);
+            if (settled > 0)
             {
                 var payment = invoice.AddPayment(
-                    paidNowMethodId, paidNowAmount, actorUserId, invoice.BranchId,
-                    externalReference: "AI-Draft-PaidNow", clientRequestId: Guid.NewGuid());
+                    paidNowMethodId, settled, actorUserId, invoice.BranchId,
+                    externalReference: "AI-Draft-PaidNow", clientRequestId: draft.Id);
                 // صريح: دفعة على فاتورة محفوظة أصلًا بيعتبرها EF تعديل (409) لو ما انضافت هيك - راجع RecordPurchaseInvoicePayment.
                 _context.PurchaseInvoicePayments.Add(payment);
             }
-            catch (Domain.Common.DomainException)
-            {
-                // المبلغ المدفوع مسبقًا أكبر من إجمالي الفاتورة الفعلي (بعد
-                // ما راجع المستخدم الكميات/الأسعار) - حالة نادرة بس ممكنة.
-                // ما بنوقف الاعتماد (الفاتورة والمخزون) لأجل
-                // هالتفصيل، بنسيبها بلا دفعة تلقائية والمستخدم يسجّلها يدويًا
-                // من شاشة دفعات المورد العادية (المبلغ نفسه مسجَّل أصلًا
-                // بحركة الدرج لحظة الرفع، فمافي كاش ضايع أو مخفي).
-            }
+
+            overpaid = MoneyInputPolicy.Round(paidNowAmount - invoice.TotalAmount);
         }
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return completeResult;
+        return (completeResult, overpaid);
     }
 }

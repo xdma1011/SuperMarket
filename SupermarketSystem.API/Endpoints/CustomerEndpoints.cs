@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
@@ -18,23 +19,22 @@ public static class CustomerEndpoints
 {
     public static IEndpointRouteBuilder MapCustomerEndpoints(this IEndpointRouteBuilder app)
     {
-        // ⚠️ نفس تحذير OrderingEndpoints.cs - بلا تحقق هوية حقيقي بعد.
         app.MapPost("/api/v1/complaints", async (
-            FileComplaintCommand command,
+            FileComplaintRequest request,
+            ClaimsPrincipal user,
             FileComplaintHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var result = await handler.HandleAsync(command, cancellationToken);
+            var result = await handler.HandleAsync(new FileComplaintCommand(user.CustomerId(), request.OrderId, request.Text), cancellationToken);
             return result.ToHttpResult(response => Results.Created($"/api/v1/complaints/{response.ComplaintId}", response));
         })
         .WithName("FileComplaint")
         .WithTags("Customers")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - يسجّل شكوى زبون، مرتبطة بطلب أو عامة.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) يسجّل شكوى زبون، مرتبطة بطلب أو عامة.")
         .Produces<FileComplaintResponse>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        // ⚠️ نفس تحذير OrderingEndpoints.cs - بلا تحقق هوية حقيقي بعد.
         app.MapGet("/api/v1/customers/{customerId:guid}/qr-token", async (
             Guid customerId,
             GetCustomerQrTokenHandler handler,
@@ -45,8 +45,8 @@ public static class CustomerEndpoints
         })
         .WithName("GetCustomerQrToken")
         .WithTags("Customers")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - يولّد توكن QR ثابت لهوية الزبون يعرضه تطبيق الطلبات.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) يولّد توكن QR ثابت لهوية الزبون يعرضه تطبيق الطلبات.")
         .Produces<GetCustomerQrTokenResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -68,7 +68,6 @@ public static class CustomerEndpoints
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
-        // ⚠️ نفس تحذير OrderingEndpoints.cs - بلا تحقق هوية حقيقي بعد.
         app.MapPost("/api/v1/customers/{customerId:guid}/device-tokens", async (
             Guid customerId,
             RegisterCustomerDeviceTokenRequest request,
@@ -81,12 +80,11 @@ public static class CustomerEndpoints
         })
         .WithName("RegisterCustomerDeviceToken")
         .WithTags("Customers")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - يسجّل توكن جهاز FCM لتفعيل إشعارات Push لتطبيق الطلبات.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) يسجّل توكن جهاز FCM لتفعيل إشعارات Push لتطبيق الطلبات.")
         .Produces(StatusCodes.Status204NoContent)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
-        // ⚠️ نفس تحذير OrderingEndpoints.cs - بلا تحقق هوية حقيقي بعد.
         app.MapGet("/api/v1/customers/{customerId:guid}/loyalty-balance", async (
             Guid customerId,
             GetCustomerLoyaltyBalanceHandler handler,
@@ -97,8 +95,8 @@ public static class CustomerEndpoints
         })
         .WithName("GetCustomerLoyaltyBalance")
         .WithTags("Customers")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - رصيد نقاط الولاء الحالي (محسوب حيًّا، راجع تعليق CustomerLoyaltyPointsEntry).")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) رصيد نقاط الولاء الحالي (محسوب حيًّا، راجع تعليق CustomerLoyaltyPointsEntry).")
         .Produces<GetCustomerLoyaltyBalanceResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -123,7 +121,7 @@ public static class CustomerEndpoints
 
         // مجموعة إدارة الزبائن - عمدًا برّا المجموعة الأعلى (RequirePermission
         // على مستوى المجموعة، راجع CLAUDE.md §3.4) - الشكوى فوق ما تنحط
-        // جوّاها لأنها AllowAnonymous.
+        // جوّاها لأنها بهوية الزبون.
         var group = app.MapGroup("/api/v1/customers").WithTags("Customers").RequirePermission(PermissionCodes.CustomersManage);
 
         group.MapGet("/", async (
@@ -168,6 +166,7 @@ public static class CustomerEndpoints
         return app;
     }
 
+    public sealed record FileComplaintRequest(Guid? OrderId, string Text);
     public sealed record ResolveCustomerQrTokenRequest(string QrToken);
     public sealed record RegisterCustomerDeviceTokenRequest(string Token, DevicePlatform Platform);
     public sealed record RedeemLoyaltyPointsRequest(int Points);

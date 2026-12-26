@@ -1,5 +1,5 @@
+using System.Data.Common;
 using System.Runtime.CompilerServices;
-using Microsoft.Data.SqlClient;
 using SupermarketSystem.IntegrationTests;
 
 namespace SupermarketSystem.CashierHeadlessTests;
@@ -28,10 +28,13 @@ internal static class TestDatabaseRedirect
             return;
         }
 
-        var builder = new SqlConnectionStringBuilder(connectionString);
-        if (!builder.InitialCatalog.EndsWith("_cashier", StringComparison.OrdinalIgnoreCase))
+        // DbConnectionStringBuilder العام: "Database" بتشتغل للنوعين (INTEGRATION_TEST_PROVIDER)؛ SqlConnectionStringBuilder بيرفض نص اتصال PostgreSQL.
+        var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
+        var key = builder.ContainsKey("Initial Catalog") ? "Initial Catalog" : "Database";
+        var database = builder.TryGetValue(key, out var value) ? value?.ToString() : null;
+        if (!string.IsNullOrWhiteSpace(database) && !database.EndsWith("_cashier", StringComparison.OrdinalIgnoreCase))
         {
-            builder.InitialCatalog += "_cashier";
+            builder[key] = database + "_cashier";
             Environment.SetEnvironmentVariable("INTEGRATION_TEST_CONNECTION_STRING", builder.ConnectionString);
         }
     }

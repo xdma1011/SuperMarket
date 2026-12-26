@@ -21,18 +21,9 @@ public sealed record GetCustomerDebtsResponse(
 /// الصريح 22/9/2026). بس فواتير بيع Completed/PartiallyReturned/
 /// FullyReturned (كل الحالات ما عدا Voided - فاتورة ملغاة ما فيها دين
 /// أصلًا) لزبون معروف (CustomerId != null - بيع لزبون walk-in ما بيقدر
-/// يكون بالدين أصلًا، راجع CompleteSaleCommand). RemainingDebt =
-/// TotalAmount - TotalPaidAmount لكل فاتورة، مجمّعة على مستوى الزبون -
-/// بلا Ledger مخزَّن، نفس فلسفة Customer.cs الموثَّقة (CustomerPurchaseHistory
-/// عمدًا مو كيان مخزَّن).
-///
-/// نقطة عمياء موثَّقة (لم تُطلَب، لم تُلمَس): SaleInvoice.RegisterReturn
-/// (استدعاها ProcessReturnHandler) بتحدّث TotalReturnedAmount بس، بلا أي
-/// أثر على TotalPaidAmount أو TotalAmount - يعني إرجاع جزئي/كامل على بيع
-/// بالدين غير مسدَّد بالكامل **ما بينقص الدين المحسوب هون تلقائيًا**
-/// (نفس فجوة GetSupplierDebtsQuery المكافئة تمامًا، غير مُصلَحة هناك
-/// أيضًا). يحتاج تصميم منفصل (هل الإرجاع ينقص الدين المتبقي مباشرة، أو
-/// يحتاج تسوية يدوية؟) لو صار سيناريو فعلي واجهه صاحب المشروع.
+/// يكون بالدين أصلًا، راجع CompleteSaleCommand). الدين لكل فاتورة = SaleInvoice.RemainingDebt
+/// (صافي بعد المرتجع والمسترجع - الإرجاع بينقّص الدين لحاله، 23/12/2026)، مجمّع على مستوى
+/// الزبون بلا Ledger مخزَّن. TotalAmount وTotalPaidAmount صافيين كمان، فالفرق بينهم = الدين.
 /// </summary>
 public sealed class GetCustomerDebtsHandler
 {
@@ -47,7 +38,7 @@ public sealed class GetCustomerDebtsHandler
     {
         var invoices = await _context.SaleInvoices.AsNoTracking()
             .Where(s => s.Status != SaleInvoiceStatus.Voided && s.CustomerId != null)
-            .Select(s => new { CustomerId = s.CustomerId!.Value, s.TotalAmount, s.TotalPaidAmount })
+            .Select(s => new { CustomerId = s.CustomerId!.Value, Total = s.TotalAmount - s.TotalReturnedAmount, Paid = s.TotalPaidAmount - s.TotalRefundedAmount })
             .ToListAsync(cancellationToken);
 
         var customerNames = await _context.Customers.AsNoTracking()
@@ -58,10 +49,10 @@ public sealed class GetCustomerDebtsHandler
             .Select(g => new CustomerDebtDto(
                 g.Key,
                 customerNames.GetValueOrDefault(g.Key, "(غير معروف)"),
-                g.Sum(i => i.TotalAmount),
-                g.Sum(i => i.TotalPaidAmount),
-                g.Sum(i => i.TotalAmount - i.TotalPaidAmount),
-                g.Count(i => i.TotalAmount > i.TotalPaidAmount)))
+                g.Sum(i => i.Total),
+                g.Sum(i => Math.Min(i.Paid, i.Total)),
+                g.Sum(i => Math.Max(0m, i.Total - i.Paid)),
+                g.Count(i => i.Total > i.Paid)))
             .Where(c => c.RemainingDebt > 0)
             .OrderByDescending(c => c.RemainingDebt)
             .ToList();

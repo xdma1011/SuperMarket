@@ -10,10 +10,16 @@ namespace SupermarketSystem.Domain.Customers;
 /// </summary>
 public class CustomerOtpCode : Entity
 {
+    public const int MaxAttempts = 5;
+
     public string Phone { get; private set; } = null!;
     public string CodeHash { get; private set; } = null!;
     public DateTime ExpiresAtUtc { get; private set; }
     public bool IsUsed { get; private set; }
+
+    /// <summary>كم مرة انجرّب هالكود (صح أو غلط). بعد <see cref="MaxAttempts"/> بيموت الكود - وإلا التخمين بيصير مسألة وقت.</summary>
+    public int Attempts { get; private set; }
+
     public DateTime CreatedAtUtc { get; private set; }
 
     private CustomerOtpCode() { } // EF Core
@@ -25,9 +31,4 @@ public class CustomerOtpCode : Entity
         CreatedAtUtc = createdAtUtc;
         ExpiresAtUtc = expiresAtUtc;
     }
-
-    public bool IsValid(string codeHash, DateTime nowUtc)
-        => !IsUsed && nowUtc <= ExpiresAtUtc && CodeHash == codeHash;
-
-    public void MarkUsed() => IsUsed = true;
 }

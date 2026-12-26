@@ -74,6 +74,17 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     /// <summary>Guarded running counter, mirrors TotalPaidAmount — see §13.2.</summary>
     public decimal TotalReturnedAmount { get; private set; }
 
+    /// <summary>المصاري اللي رجعت فعليًا للزبون بالإرجاعات (أقل من TotalReturnedAmount لو جزء منها نقّص دينه).</summary>
+    public decimal TotalRefundedAmount { get; private set; }
+
+    /// <summary>
+    /// الباقي على الفاتورة: صافيها بعد المرتجع ناقص صافي المدفوع بعد المسترجع. الإرجاع بينقّص الدين لحاله (قرار صاحب المشروع 23/12/2026).
+    /// الاستعلامات (GetCustomerDebts، LookupCreditCustomer، PartnerLedger، EmployeeBalances) بتكتب نفس المعادلة.
+    /// </summary>
+    public decimal RemainingDebt => Status == SaleInvoiceStatus.Voided
+        ? 0m
+        : Math.Max(0m, TotalAmount - TotalReturnedAmount - TotalPaidAmount + TotalRefundedAmount);
+
     public DateTime? VoidedAtUtc { get; private set; }
     public Guid? VoidedByUserId { get; private set; }
     public VoidReason? VoidReason { get; private set; }
@@ -101,6 +112,9 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     /// </summary>
     public bool IsDeductedFromShare { get; private set; }
 
+    /// <summary>بيع لموظف (23/12/2026). مع IsDeductedFromShare = بينخصم من راتبه (داخل بـEmployeeBalances)، مش من نصيب شريك.</summary>
+    public Guid? EmployeeId { get; private set; }
+
     /// <summary>
     /// وقت وصول البيعة للسيرفر (بند 22). CreatedAtUtc = وقت البيع الفعلي عند الكاشير (الأوفلاين بيختمه بساعة موثوقة)؛
     /// الاثنين نفس الشي لبيعة أونلاين عادية. null = فاتورة قديمة (قبل هالعمود، CreatedAtUtc كان وقت الوصول).
@@ -109,6 +123,7 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
 
     // غير مخزَّن: وقت البيع اللي لازم يختمه SetCreationAudit بدل وقت الحفظ (راجع SetSaleTime).
     private DateTime? _saleTimeOverrideUtc;
+    private Guid? _soldByOverride;
 
     public byte[]? RowVersion { get; private set; }
 
@@ -130,9 +145,12 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
         ReceivedAtUtc = receivedAtUtc;
     }
 
+    /// <summary>بيعة من طابور الأوفلاين بعتها كاشير تاني: CreatedByUserId = اللي باعها. مين بعتها فعلًا بيضل بسجل التدقيق (AuditLog).</summary>
+    public void SetSoldBy(Guid userId) => _soldByOverride = userId;
+
     public override void SetCreationAudit(DateTime utcNow, Guid? userId)
     {
-        base.SetCreationAudit(_saleTimeOverrideUtc ?? utcNow, userId);
+        base.SetCreationAudit(_saleTimeOverrideUtc ?? utcNow, _soldByOverride ?? userId);
         ReceivedAtUtc ??= utcNow;
     }
 
@@ -140,7 +158,7 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (clientRequestId == Guid.Empty)
         {
-            throw new DomainException("A client request id is required; it is the sale's idempotency key.");
+            throw new DomainException("رقم العملية ناقص. حدّث الصفحة وجرّب مرة تانية.");
         }
 
         BranchId = branchId;
@@ -206,8 +224,9 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
 
     private static decimal RoundMoney(decimal value) => Math.Round(value, 3, MidpointRounding.AwayFromZero);
 
-    public void MarkAsAtCostWithdrawal(bool deductFromShare)
+    public void MarkAsAtCostWithdrawal(bool deductFromShare, Guid? employeeId = null)
     {
+        EmployeeId = employeeId;
         IsAtCostWithdrawal = true;
         IsDeductedFromShare = deductFromShare;
     }
@@ -230,9 +249,9 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     /// </summary>
     public SaleInvoicePayment AddPayment(Guid paymentMethodId, decimal amount, Guid userId, Guid branchId, string? externalReference, Guid clientRequestId)
     {
-        if (TotalPaidAmount + amount > TotalAmount)
+        if (TotalPaidAmount - TotalRefundedAmount + amount > TotalAmount - TotalReturnedAmount)
         {
-            throw new DomainException("This payment would cause total payments to exceed the invoice total.");
+            throw new DomainException("المبلغ أكبر من الباقي على الفاتورة.");
         }
 
         var payment = new SaleInvoicePayment(Id, paymentMethodId, amount, userId, branchId, externalReference, clientRequestId);
@@ -248,14 +267,15 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     /// (SaleInvoiceItem.RecordReturn) is applied per line before this is
     /// called for the header total.
     /// </summary>
-    public void RegisterReturn(decimal returnedAmount, bool allItemsFullyReturned)
+    public void RegisterReturn(decimal returnedAmount, decimal refundedAmount, bool allItemsFullyReturned)
     {
         if (Status is SaleInvoiceStatus.Voided or SaleInvoiceStatus.FullyReturned)
         {
-            throw new DomainException($"Cannot register a return against an invoice in status {Status}.");
+            throw new DomainException("ما بصير إرجاع على هالفاتورة (ملغاة أو مرتجعة بالكامل).");
         }
 
         TotalReturnedAmount += returnedAmount;
+        TotalRefundedAmount += refundedAmount;
         Status = allItemsFullyReturned ? SaleInvoiceStatus.FullyReturned : SaleInvoiceStatus.PartiallyReturned;
     }
 
@@ -277,7 +297,7 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     public void ReversePayment(Guid paymentId, Guid reversedByUserId, DateTime reversedAtUtc, string reason)
     {
         var payment = _payments.FirstOrDefault(p => p.Id == paymentId)
-            ?? throw new DomainException($"Payment '{paymentId}' does not belong to this invoice.");
+            ?? throw new DomainException("الدفعة مش لهالفاتورة.");
 
         payment.Reverse(reversedByUserId, reversedAtUtc, reason);
         TotalPaidAmount -= payment.Amount;
@@ -287,12 +307,12 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (Status != SaleInvoiceStatus.Completed)
         {
-            throw new DomainException("Only a Completed invoice with no returns recorded can be voided.");
+            throw new DomainException("الإلغاء لفاتورة مكتملة بلا أي إرجاع بس.");
         }
 
         if (TotalReturnedAmount > 0)
         {
-            throw new DomainException("An invoice with returns already recorded cannot be voided; it can only be further returned.");
+            throw new DomainException("فاتورة عليها إرجاع ما بتنلغى - كمّل إرجاع الباقي.");
         }
 
         Status = SaleInvoiceStatus.Voided;
@@ -311,7 +331,7 @@ public class SaleInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (ReviewedAtUtc is not null)
         {
-            throw new DomainException("This sale invoice has already been marked as reviewed.");
+            throw new DomainException("الفاتورة هاي انراجعت من قبل.");
         }
 
         ReviewedByUserId = reviewedByUserId;
@@ -375,17 +395,17 @@ public class SaleInvoiceItem : Entity
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Sale quantity must be positive.");
+            throw new DomainException("كمية البيع لازم تكون أكبر من صفر.");
         }
 
         if (promotionAmount < 0)
         {
-            throw new DomainException("Promotion amount cannot be negative.");
+            throw new DomainException("خصم العرض ما بصير يكون سالب.");
         }
 
         if (unitCostSnapshot is < 0)
         {
-            throw new DomainException("Unit cost snapshot cannot be negative.");
+            throw new DomainException("تكلفة الوحدة ما بصير تكون سالبة.");
         }
 
         SaleInvoiceId = saleInvoiceId;
@@ -400,15 +420,22 @@ public class SaleInvoiceItem : Entity
         PromotionTitleSnapshot = promotionTitleSnapshot;
         UnitCostSnapshot = unitCostSnapshot;
         IsCostEstimated = isCostEstimated && unitCostSnapshot is not null;
-        LineTotal = (quantity * unitPriceSnapshot) - discountSnapshot - promotionAmount;
+        LineTotal = LineTotalOf(quantity, unitPriceSnapshot, discountSnapshot, promotionAmount);
         QuantityReturned = 0;
     }
+
+    /// <summary>
+    /// مجموع السطر مقرّب للفلس (3 خانات): وزن بكسور (0.333 كغ × 1.337 = 0.445221) ما بينقبض، فكانت الفاتورة تنحفظ بكسور فلس والدفعة
+    /// العادية (0.445) تنرفض أو يضل دين ما بيتسكّر. نفس التقريب بالكاشير (CartLine) والويب وتطبيق الزبون.
+    /// </summary>
+    public static decimal LineTotalOf(decimal quantity, decimal unitPrice, decimal discount, decimal promotionAmount) =>
+        Math.Round((quantity * unitPrice) - discount - promotionAmount, 3, MidpointRounding.AwayFromZero);
 
     public void RecordReturn(decimal returnQuantity)
     {
         if (QuantityReturned + returnQuantity > Quantity)
         {
-            throw new DomainException("Return quantity would exceed the quantity originally sold minus quantities already returned.");
+            throw new DomainException("الكمية أكبر من الباقي للإرجاع.");
         }
 
         QuantityReturned += returnQuantity;

@@ -1,11 +1,31 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ApiController } from './api-controller.enum';
 
 export type RouteParams = Record<string, string>;
 export type QueryParams = Record<string, string | number | boolean | null | undefined>;
+
+const ISO_WITHOUT_ZONE = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/;
+
+/**
+ * السيرفر بيبعت أوقات الـUTC بلا "Z" (بتطلع من قاعدة البيانات بلا نوع)، والمتصفح بيعتبرها توقيت الجهاز: كل الأوقات باللوحة
+ * كانت تبين أقل بـ3 ساعات. هون المكان الوحيد: أي حقل اسمه بينتهي بـUtc بينضافله الـZ. (تطبيق الزبون والكاشير عندهم نفس التصحيح.)
+ */
+export function markUtcDates<T>(value: T): T {
+  if (Array.isArray(value)) {
+    value.forEach(markUtcDates);
+  } else if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const [key, field] of Object.entries(record)) {
+      if (typeof field !== 'string') markUtcDates(field);
+      else if (key.endsWith('Utc') && ISO_WITHOUT_ZONE.test(field)) record[key] = `${field}Z`;
+    }
+  }
+  return value;
+}
 
 /**
  * كل استدعاء API بالتطبيق لازم يمر من هون — لا HttpClient مباشر بأي
@@ -32,7 +52,7 @@ export class ApiClient {
   ): Observable<T> {
     return this.http.get<T>(this.buildUrl(controller, operation, routeParams), {
       params: this.buildHttpParams(queryParams)
-    });
+    }).pipe(map(markUtcDates));
   }
 
   post<T>(
@@ -44,15 +64,15 @@ export class ApiClient {
   ): Observable<T> {
     return this.http.post<T>(this.buildUrl(controller, operation, routeParams), body, {
       params: this.buildHttpParams(queryParams)
-    });
+    }).pipe(map(markUtcDates));
   }
 
   put<T>(controller: ApiController, operation: string, body: unknown = {}, routeParams?: RouteParams): Observable<T> {
-    return this.http.put<T>(this.buildUrl(controller, operation, routeParams), body);
+    return this.http.put<T>(this.buildUrl(controller, operation, routeParams), body).pipe(map(markUtcDates));
   }
 
   delete<T>(controller: ApiController, operation: string, routeParams?: RouteParams): Observable<T> {
-    return this.http.delete<T>(this.buildUrl(controller, operation, routeParams));
+    return this.http.delete<T>(this.buildUrl(controller, operation, routeParams)).pipe(map(markUtcDates));
   }
 
   private buildUrl(controller: ApiController, operation: string, routeParams?: RouteParams): string {

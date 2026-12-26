@@ -28,11 +28,11 @@
                        VerticalAlignment="Center" Foreground="#1F1B16" />
 
             <!-- حذف نهائي - فقط لفاتورة برفض فعلي من السيرفر لا يمكن حلّه بإعادة المحاولة (راجع تعليق DiscardButton_Click بالكود-behind) -->
-            <Button x:Name="DiscardButton" Grid.Column="2" Width="130" Height="38" Content="🗑 حذف المحدَّد"
-                    Style="{StaticResource SecondaryButton}" Click="DiscardButton_Click" />
+            <Button x:Name="DiscardButton" Grid.Column="2" Width="130" Height="38" Tag="&#xE74D;" Content="حذف المحدَّد"
+                    Style="{StaticResource IconButton}" Click="DiscardButton_Click" />
 
-            <Button x:Name="SyncNowButton" Grid.Column="4" Width="130" Height="38" Content="🔄 مزامنة الآن"
-                    Style="{StaticResource SecondaryButton}" Click="SyncNowButton_Click" />
+            <Button x:Name="SyncNowButton" Grid.Column="4" Width="130" Height="38" Tag="&#xE72C;" Content="مزامنة الآن"
+                    Style="{StaticResource IconButton}" Click="SyncNowButton_Click" />
         </Grid>
 
         <Border Grid.Row="2" Background="White" CornerRadius="10" BorderBrush="#E5E2DD" BorderThickness="1">

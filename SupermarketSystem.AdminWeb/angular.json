@@ -16,7 +16,7 @@
             "browser": "src/main.ts",
             "polyfills": ["src/polyfills.ts"],
             "tsConfig": "tsconfig.json",
-            "assets": [],
+            "assets": [{ "glob": "**/*", "input": "src/assets", "output": "assets" }, { "glob": "**/*", "input": "src/pwa", "output": "/" }],
             "styles": ["src/styles.css"]
           },
           "configurations": {
@@ -39,7 +39,7 @@
           "options": {
             "polyfills": ["src/polyfills.ts", "zone.js/testing"],
             "tsConfig": "tsconfig.spec.json",
-            "assets": [],
+            "assets": [{ "glob": "**/*", "input": "src/assets", "output": "assets" }],
             "styles": ["src/styles.css"],
             "karmaConfig": "karma.conf.js"
           }

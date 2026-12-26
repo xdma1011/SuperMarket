@@ -9,7 +9,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  border-bottom: 1px solid var(--line);
 }
 
 .setting-row:last-child {
@@ -30,7 +30,9 @@
 .setting-number {
   width: 110px;
   padding: 6px 10px;
-  border: 1px solid var(--border-color, #d1d5db);
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
   border-radius: 6px;
   font-family: inherit;
   text-align: center;
@@ -60,7 +62,7 @@
   position: absolute;
   cursor: pointer;
   inset: 0;
-  background-color: #ccc;
+  background-color: color-mix(in oklab, var(--ink-2) 45%, transparent);
   transition: 0.2s;
   border-radius: 24px;
 }
@@ -78,7 +80,7 @@
 }
 
 .switch input:checked + .slider {
-  background-color: #16a34a;
+  background-color: var(--green);
 }
 
 .switch input:checked + .slider::before {

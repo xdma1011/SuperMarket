@@ -53,7 +53,7 @@ public sealed class GetComplimentaryMonthlySummaryHandler
         var movements = await LoadMovementsAsync(query.BranchId, startUtc, endUtc, cancellationToken);
         var estimatedMarginPercent = await EstimatedCost.LoadMarginPercentAsync(_context, cancellationToken);
         var unitCostOf = await MovementUnitCosts.LoadAsync(
-            _context, movements.Select(m => (m.ProductId, m.ProductBatchId)).ToList(), endUtc, cancellationToken,
+            _context, movements.Select(m => (m.ProductId, m.ProductBatchId, m.OccurredAtUtc)).ToList(), endUtc, cancellationToken,
             query.BranchId, estimatedMarginPercent);
 
         // آخر 12 شهر لحد الشهر المختار (كل شهر بتقييمه لحد نهايته - نفس كشف ربح ذاك الشهر).
@@ -64,7 +64,7 @@ public sealed class GetComplimentaryMonthlySummaryHandler
             var (y, mo) = (monthIndex / 12, monthIndex % 12 + 1);
             last12Months.Add(back == 0
                 ? new ComplimentaryMonthTotalDto(y, mo, movements.Count,
-                    movements.Sum(m => m.QuantityBase * (unitCostOf(m.ProductId, m.ProductBatchId) ?? 0m)))
+                    movements.Sum(m => m.QuantityBase * (unitCostOf(m.ProductId, m.ProductBatchId, m.OccurredAtUtc) ?? 0m)))
                 : await MonthTotalAsync(query.BranchId, businessTime, y, mo, estimatedMarginPercent, cancellationToken));
         }
 
@@ -88,7 +88,7 @@ public sealed class GetComplimentaryMonthlySummaryHandler
             m.UserId,
             m.QuantityBase,
             m.NeedsReview,
-            Cost = unitCostOf(m.ProductId, m.ProductBatchId) is { } unitCost ? m.QuantityBase * unitCost : (decimal?)null,
+            Cost = unitCostOf(m.ProductId, m.ProductBatchId, m.OccurredAtUtc) is { } unitCost ? m.QuantityBase * unitCost : (decimal?)null,
             Selling = sellingPrices.TryGetValue(m.ProductId, out var price) ? m.QuantityBase * price : (decimal?)null
         }).ToList();
 
@@ -126,19 +126,19 @@ public sealed class GetComplimentaryMonthlySummaryHandler
         }
 
         var unitCostOf = await MovementUnitCosts.LoadAsync(
-            _context, rows.Select(m => (m.ProductId, m.ProductBatchId)).ToList(), endUtc, cancellationToken,
+            _context, rows.Select(m => (m.ProductId, m.ProductBatchId, m.OccurredAtUtc)).ToList(), endUtc, cancellationToken,
             branchId, estimatedMarginPercent);
         return new ComplimentaryMonthTotalDto(year, month, rows.Count,
-            rows.Sum(m => m.QuantityBase * (unitCostOf(m.ProductId, m.ProductBatchId) ?? 0m)));
+            rows.Sum(m => m.QuantityBase * (unitCostOf(m.ProductId, m.ProductBatchId, m.OccurredAtUtc) ?? 0m)));
     }
 
-    private sealed record MovementRow(Guid ProductId, Guid? ProductBatchId, decimal QuantityBase, Guid UserId, bool NeedsReview);
+    private sealed record MovementRow(Guid ProductId, Guid? ProductBatchId, decimal QuantityBase, Guid UserId, bool NeedsReview, DateTime OccurredAtUtc);
 
     // نفس فلتر كشف الربح بالضبط: الفرع، ComplimentaryOut، [بداية الشهر، بداية الشهر الجاي).
     private Task<List<MovementRow>> LoadMovementsAsync(Guid branchId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken) =>
         _context.StockMovements.AsNoTracking()
             .Where(m => m.BranchId == branchId && m.MovementType == MovementType.ComplimentaryOut
                         && m.OccurredAtUtc >= startUtc && m.OccurredAtUtc < endUtc)
-            .Select(m => new MovementRow(m.ProductId, m.ProductBatchId, m.QuantityBase, m.UserId, m.NeedsReview))
+            .Select(m => new MovementRow(m.ProductId, m.ProductBatchId, m.QuantityBase, m.UserId, m.NeedsReview, m.OccurredAtUtc))
             .ToListAsync(cancellationToken);
 }

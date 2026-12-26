@@ -157,7 +157,7 @@ public sealed class ReverseReinvestmentHandler
         if (command.ClientRequestId == Guid.Empty)
         {
             return Result.Failure<ReverseReinvestmentResponse>(
-                Error.Validation("PartnerReinvest.ClientRequestIdRequired", "A client request id is required."));
+                Error.Validation("PartnerReinvest.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         if (command.Reason is { Length: > PartnerReinvestmentReversal.MaxReasonLength })

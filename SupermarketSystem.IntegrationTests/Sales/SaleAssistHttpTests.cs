@@ -259,7 +259,9 @@ public sealed class SaleAssistHttpTests : IntegrationTestBase
                 .Where(n => n.Title.StartsWith("سحب بسعر التكلفة")).ToListAsync();
             // تنبيه لكل سحب (المُرسِل بيعمل نسخة لكل مستلم، فالعدّ بالرسالة).
             Assert.Equal(2, alerts.Select(a => a.Message).Distinct().Count());
-            Assert.All(alerts, a => Assert.Equal(NotificationSeverity.Warning, a.Severity));
+            // "اخصمها مني" من حساب مش مربوط بشريك = ما في رصيد تنخصم منه، فالتنبيه حرج (23/12/2026).
+            Assert.Equal(2, alerts.Select(a => a.Severity).Distinct().Count());
+            Assert.All(alerts.Where(a => a.Severity == NotificationSeverity.Critical), a => Assert.Contains("شريك", a.Message));
         }
 
         // قائمة المبيعات بتعلّمها.

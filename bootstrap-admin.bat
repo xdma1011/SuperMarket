@@ -53,7 +53,7 @@ powershell -NoProfile -Command ^
     "  Write-Host ('كلمة السر    : ' + $r.password);" ^
     "  Write-Host ('الفرع        : ' + $r.branchName);" ^
     "  Write-Host '';" ^
-    "  Write-Host 'غيّر كلمة السر فورًا بعد أول دخول.' -ForegroundColor Yellow;" ^
+    "  Write-Host 'احفظها هلق - ما رح تنعرض مرة تانية. بتقدر تغيّرها بعد الدخول من زر تغيير كلمة السر.' -ForegroundColor Yellow;" ^
     "} catch {" ^
     "  $resp = $_.Exception.Response;" ^
     "  if ($resp -and $resp.StatusCode.value__ -eq 409) {" ^

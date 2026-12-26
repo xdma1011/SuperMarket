@@ -100,6 +100,16 @@
               @if (item.matchedProductId) {
                 <span class="paid-chip">{{ item.matchedProductName }}</span>
                 <button type="button" class="link-btn" (click)="clearMatch(item)">تغيير</button>
+                @if (item.units?.length) {
+                  <select [(ngModel)]="item.matchedProductUnitId" aria-label="وحدة الشراء" title="الكمية والسعر بهالوحدة">
+                    @for (u of item.units; track u.id) {
+                      <option [value]="u.id">{{ u.unitName }}</option>
+                    }
+                  </select>
+                  @if (unitMismatch(item)) {
+                    <small class="unit-warning">الفاتورة مكتوب فيها "{{ item.unitOfMeasure }}" - تأكد من الوحدة</small>
+                  }
+                }
               } @else {
                 <div class="match-search">
                   <input
@@ -126,8 +136,8 @@
               }
             </span>
 
-            <input type="number" [(ngModel)]="item.quantity" min="0" step="0.01" />
-            <input type="number" [(ngModel)]="item.unitCost" min="0" step="0.01" />
+            <input type="number" [(ngModel)]="item.quantity" min="0" step="0.001" />
+            <input type="number" [(ngModel)]="item.unitCost" min="0" step="0.001" />
 
             <span></span>
           </div>

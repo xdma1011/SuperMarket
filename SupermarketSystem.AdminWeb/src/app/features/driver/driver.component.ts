@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { newRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { DriverOperation, PaymentMethodsOperation } from '../../core/api/operations';
 
@@ -48,6 +49,7 @@ export class DriverComponent implements OnInit {
 
   readonly payModalOpen = signal(false);
   payAmount: number | null = null;
+  private expectedAmount: number | null = null;
   payPaymentMethodId = '';
   private targetDelivery: MyDeliveryDto | null = null;
 
@@ -86,6 +88,7 @@ export class DriverComponent implements OnInit {
   openPayModal(delivery: MyDeliveryDto): void {
     this.targetDelivery = delivery;
     this.payAmount = delivery.estimatedTotal;
+    this.expectedAmount = delivery.estimatedTotal;
     this.payModalOpen.set(true);
   }
 
@@ -95,7 +98,9 @@ export class DriverComponent implements OnInit {
   }
 
   async confirmPay(): Promise<void> {
-    if (!this.targetDelivery || !this.payAmount || this.payAmount <= 0 || !this.payPaymentMethodId) {
+    // صفر مقبول بس لو الكوبون غطّى الطلب كله.
+    const free = this.payAmount === 0 && this.expectedAmount === 0;
+    if (!this.targetDelivery || (!free && (!this.payAmount || this.payAmount <= 0)) || !this.payPaymentMethodId) {
       this.errorMessage.set('حدّد مبلغًا موجبًا وطريقة الدفع.');
       return;
     }
@@ -111,7 +116,7 @@ export class DriverComponent implements OnInit {
           {
             paymentMethodId: this.payPaymentMethodId,
             amountCollected: this.payAmount,
-            clientRequestId: crypto.randomUUID()
+            clientRequestId: newRequestId()
           },
           { orderId: this.targetDelivery.orderId }
         )

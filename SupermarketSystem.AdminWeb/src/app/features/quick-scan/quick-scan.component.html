@@ -132,18 +132,37 @@
         }
         <div class="total-row">
           <span>بسعر البيع <s class="money">{{ q.sellingValue | number: '1.3-3' }}</s></span>
-          <span class="money-strong">{{ q.total | number: '1.3-3' }} <small>د.أ بالتكلفة</small></span>
+          <span class="money-strong">{{ q.total | number: '1.3-3' }} <small>{{ buyer === 'employee' ? 'د.أ على الموظف' : 'د.أ بالتكلفة' }}</small></span>
         </div>
       } @else if (quoting()) {
         <div class="total-row"><span>جارٍ حساب التكلفة…</span></div>
       }
 
-      <div class="settlement" role="radiogroup">
+      @if (employees().length > 0) {
+        <div class="settlement" role="radiogroup" aria-label="لمين البضاعة">
+          <label [class.active]="buyer === 'me'">
+            <input type="radio" name="buyer" value="me" [ngModel]="buyer" (ngModelChange)="setBuyer($event)" /> إلي
+          </label>
+          <label [class.active]="buyer === 'employee'">
+            <input type="radio" name="buyer" value="employee" [ngModel]="buyer" (ngModelChange)="setBuyer($event)" /> لموظف
+          </label>
+        </div>
+        @if (buyer === 'employee') {
+          <select class="branch" [(ngModel)]="employeeId" aria-label="الموظف">
+            <option value="">— اختار الموظف —</option>
+            @for (e of employees(); track e.id) {
+              <option [value]="e.id">{{ e.fullName }}</option>
+            }
+          </select>
+        }
+      }
+
+      <div class="settlement" role="radiogroup" aria-label="الدفع">
         <label [class.active]="settlement === 'pay'">
-          <input type="radio" name="settlement" value="pay" [(ngModel)]="settlement" /> بدفع حقها (للصندوق)
+          <input type="radio" name="settlement" value="pay" [(ngModel)]="settlement" /> {{ buyer === 'employee' ? 'بيدفع هلأ (للصندوق)' : 'بدفع حقها (للصندوق)' }}
         </label>
         <label [class.active]="settlement === 'deduct'">
-          <input type="radio" name="settlement" value="deduct" [(ngModel)]="settlement" /> اخصمها مني
+          <input type="radio" name="settlement" value="deduct" [(ngModel)]="settlement" /> {{ buyer === 'employee' ? 'من راتبه' : 'اخصمها مني' }}
         </label>
       </div>
 
@@ -155,11 +174,11 @@
         </select>
       }
       @if (settlement === 'deduct') {
-        <p class="hint">بتنسجّل عليك بسعر التكلفة، وبتنخصم من نصيبك لما تنبني حسابات الشركاء.</p>
+        <p class="hint">{{ buyer === 'employee' ? 'بتنسجّل عليه مع السلف، وبتنخصم لما تصرف راتبه من صفحة الموظفين.' : 'بتنسجّل عليك بسعر التكلفة، وبتنخصم من رصيدك بصفحة الشركاء.' }}</p>
       }
 
       <button type="button" class="btn-primary big" [disabled]="submitting() || !canConfirmAtCost()" (click)="confirmAtCost()">
-        {{ submitting() ? 'جارٍ التسجيل…' : 'تأكيد السحب' }}
+        {{ submitting() ? 'جارٍ التسجيل…' : (buyer === 'employee' ? 'تأكيد البيع' : 'تأكيد السحب') }}
       </button>
     </footer>
   }

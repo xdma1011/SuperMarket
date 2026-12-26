@@ -51,7 +51,7 @@ public class SuspendedSale : AuditableEntity, IBranchOwned
     {
         if (ticketNumber < 1)
         {
-            throw new DomainException("Ticket number must be positive.");
+            throw new DomainException("رقم الطلب المجهّز مش صحيح.");
         }
 
         BranchId = branchId;
@@ -66,7 +66,7 @@ public class SuspendedSale : AuditableEntity, IBranchOwned
     {
         if (Status != SuspendedSaleStatus.Open)
         {
-            throw new DomainException("Only an open prepared order can be completed.");
+            throw new DomainException("الطلب المجهّز انباع أو انلغى من قبل.");
         }
 
         Status = SuspendedSaleStatus.Completed;
@@ -78,7 +78,7 @@ public class SuspendedSale : AuditableEntity, IBranchOwned
     {
         if (Status != SuspendedSaleStatus.Open)
         {
-            throw new DomainException("Only an open prepared order can be cancelled.");
+            throw new DomainException("الطلب المجهّز انباع أو انلغى من قبل.");
         }
 
         Status = SuspendedSaleStatus.Cancelled;

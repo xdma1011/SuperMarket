@@ -41,7 +41,8 @@ describe('app.routes', () => {
   it('كل مسار فرعي محمي بصلاحية (غير الرئيسية الفاضية) عنده requirePermissionGuard مُفعَّل', () => {
     const shell = routes.find(r => r.path === '');
     for (const child of shell?.children ?? []) {
-      if (child.path === '') continue;
+      // تغيير كلمة السر لأي مستخدم داخل (authGuard ع الأب)، بلا صلاحية.
+      if (child.path === '' || child.path === 'change-password') continue;
       expect(child.canActivate?.length).withContext(`path: ${child.path}`).toBeGreaterThan(0);
     }
   });

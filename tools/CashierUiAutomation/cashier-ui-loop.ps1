@@ -52,6 +52,8 @@ Log "SEED=$Seed ops=$Operations work=$work db=$Database"
 $script:apiProcess = $null
 function Start-Api {
     $env:ConnectionStrings__DefaultConnection = $connectionString
+    $env:Database__Provider = 'SqlServer'
+    $env:Bootstrap__AdminPassword = '123'
     if (-not $env:Jwt__SigningKey) { $env:Jwt__SigningKey = "ui-automation-only-signing-key-" + [guid]::NewGuid().ToString("N") }
     $env:ASPNETCORE_URLS = "http://localhost:$ApiPort"
     $env:RateLimiting__Enabled = "false"

@@ -38,6 +38,9 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
         // Rate Limiting بيتقرأ eagerly بـProgram.cs (نفس سبب مفتاح JWT فوق) - الاختبارات بتسجّل دخول مئات المرات من نفس الـIP
         // بالدقيقة، فمطفي افتراضيًا هون؛ اختبار الحد نفسه بيشغّل مصنع بـRateLimiting__Enabled=true صراحة.
         Environment.SetEnvironmentVariable("RateLimiting__Enabled", "false");
+
+        // نوع القاعدة بينقرأ eagerly بـAddInfrastructure - نفس سبب المتغيّرين فوق.
+        Environment.SetEnvironmentVariable("Database__Provider", DatabaseFixture.Provider.ToString());
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

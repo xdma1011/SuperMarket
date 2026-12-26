@@ -4,9 +4,11 @@ using SupermarketSystem.Application.Backups.DeleteBackup;
 using SupermarketSystem.Application.Backups.GetBackupById;
 using SupermarketSystem.Application.Backups.GetBackups;
 using SupermarketSystem.Application.Backups.TriggerBackup;
+using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.Backups;
+using SupermarketSystem.IntegrationTests.Common;
 using Xunit;
 
 namespace SupermarketSystem.IntegrationTests.Backups;
@@ -16,6 +18,31 @@ namespace SupermarketSystem.IntegrationTests.Backups;
 public sealed class BackupLifecycleTests : IntegrationTestBase
 {
     public BackupLifecycleTests(DatabaseFixture fixture) : base(fixture) { }
+
+    /// <summary>LocalDB (محرك Express) ما إله مجلد نسخ افتراضي - بنحدد مجلد مؤقت، وعلى أي سيرفر تاني بيضل المجلد الافتراضي.</summary>
+    public override async Task InitializeAsync()
+    {
+        await base.InitializeAsync();
+        using var scope = CreateScope();
+        var db = CreateDbContext(scope);
+        if (!db.Database.IsSqlServer()) return;
+
+        var isLocalDb = await db.Database.SqlQueryRaw<int>("SELECT CAST(SERVERPROPERTY('IsLocalDB') AS int) AS Value").SingleAsync();
+        if (isLocalDb != 1) return;
+
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "sprmrkt_test_backups")).FullName;
+        await TestDataBuilder.SetSettingAsync(scope, BackupSettingsKeys.StorageDirectory, directory);
+    }
+
+    public override async Task DisposeAsync()
+    {
+        using (var scope = CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<ISettingsProvider>().Invalidate(BackupSettingsKeys.StorageDirectory);
+        }
+
+        await base.DisposeAsync();
+    }
 
     [Fact]
     public async Task إنشاء_نسخة_احتياطية_فعلية_ينجح_ضد_حاوية_SQL_Server_الحقيقية()

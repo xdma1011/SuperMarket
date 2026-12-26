@@ -160,8 +160,10 @@ public sealed class OfflineCashierScenarioTests : IntegrationTestBase
                 // بيقصّه لوقت الوصول (SaleTimeRules). ملاحظة (8/10/2026): بعد إعادة تشغيل الـAPI أول طلب وقت بطيء (JIT/تسخين)،
                 // وتصحيح نص زمن الرحلة بيقدّم ساعة الكاشير ~1-2 ثانية لحد الدورة الجاية - مسجَّل بتقرير الاختبار.
                 Assert.NotNull(invoice.ReceivedAtUtc);
-                var expected = sale.OccurredAtUtc > invoice.ReceivedAtUtc!.Value ? invoice.ReceivedAtUtc.Value : sale.OccurredAtUtc;
-                Assert.True(Math.Abs((invoice.CreatedAtUtc - expected).TotalMilliseconds) < 50,
+                var clipped = sale.OccurredAtUtc > invoice.ReceivedAtUtc!.Value;
+                var expected = clipped ? invoice.ReceivedAtUtc.Value : sale.OccurredAtUtc;
+                // المقصوص = بداية معالجة الطلب وReceivedAtUtc = لحظة إنشاء الفاتورة: بينهم زمن المعالجة (150ms على جهاز محمَّل، 23/12/2026).
+                Assert.True(Math.Abs((invoice.CreatedAtUtc - expected).TotalMilliseconds) < (clipped ? 2000 : 50),
                     $"{invoice.InvoiceNumber}: CreatedAtUtc={invoice.CreatedAtUtc:O} OccurredAt={sale.OccurredAtUtc:O} Received={invoice.ReceivedAtUtc:O}");
             }
 

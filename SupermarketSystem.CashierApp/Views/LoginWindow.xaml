@@ -15,7 +15,7 @@
                 <DropShadowEffect Color="#000000" Opacity="0.08" BlurRadius="24" ShadowDepth="4" Direction="270" />
             </Border.Effect>
 
-            <Grid Margin="32,36,32,28">
+            <Grid Margin="32,28,32,20">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="6" />
@@ -38,22 +38,22 @@
 
                 <TextBlock Grid.Row="0" Text="نظام نقاط البيع" FontSize="21" FontWeight="Bold"
                            HorizontalAlignment="Center" Foreground="#1F1B16" />
-                <TextBlock Grid.Row="2" Text="سجّل دخولك لبدء وردية البيع" FontSize="11.5"
+                <TextBlock Grid.Row="2" Text="سجّل دخولك لبدء وردية البيع" FontSize="13"
                            HorizontalAlignment="Center" Foreground="#6B6355" />
 
-                <TextBlock Grid.Row="4" Text="اسم المستخدم" FontSize="12" Foreground="#6B6355" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="4" Text="اسم المستخدم" FontSize="13" Foreground="#6B6355" />
                 <TextBox x:Name="UsernameBox" Grid.Row="6" Height="42" />
 
-                <TextBlock Grid.Row="8" Text="كلمة السر" FontSize="12" Foreground="#6B6355" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="8" Text="كلمة السر" FontSize="13" Foreground="#6B6355" />
                 <PasswordBox x:Name="PasswordBox" Grid.Row="10" Height="42" KeyDown="PasswordBox_KeyDown" />
 
-                <TextBlock x:Name="ErrorText" Grid.Row="12" Foreground="#DC2626" FontSize="11.5" TextWrapping="Wrap"
+                <TextBlock x:Name="ErrorText" Grid.Row="12" Foreground="#DC2626" FontSize="13" TextWrapping="Wrap"
                            Visibility="Collapsed" HorizontalAlignment="Center" TextAlignment="Center" />
 
                 <Button x:Name="LoginButton" Grid.Row="14" Height="44" Content="تسجيل الدخول" FontSize="14"
                         Click="LoginButton_Click" IsDefault="True" />
 
-                <TextBlock x:Name="StatusText" Grid.Row="16" FontSize="10.5" Foreground="#6B6355"
+                <TextBlock x:Name="StatusText" Grid.Row="16" FontSize="12" Foreground="#6B6355"
                            HorizontalAlignment="Center" Text="" />
             </Grid>
         </Border>

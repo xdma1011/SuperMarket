@@ -179,6 +179,15 @@ describe('AuthService', () => {
       expect(service.defaultBranchId([{ id: 'b1' }, { id: 'b2' }])).toBe('b2');
     });
 
+    it('الفرع اللي بالرابط (نتيجة بحث لموظف بفرع تاني) قبل فرع الجلسة', () => {
+      const before = location.href;
+      history.replaceState({}, '', '?branch=B3');
+      service.currentBranchId.set('b2');
+      expect(service.defaultBranchId([{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }])).toBe('b3');
+      expect(service.defaultBranchId([{ id: 'b1' }, { id: 'b2' }])).toBe('b2');
+      history.replaceState({}, '', before);
+    });
+
     it('بيرجع لأول فرع لو فرع الجلسة مش بالقائمة، وفاضي لو القائمة فاضية', () => {
       service.currentBranchId.set('zz');
       expect(service.defaultBranchId([{ id: 'b1' }, { id: 'b2' }])).toBe('b1');

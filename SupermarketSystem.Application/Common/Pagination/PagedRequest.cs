@@ -16,7 +16,8 @@ namespace SupermarketSystem.Application.Common.Pagination;
 /// </summary>
 public sealed record PagedRequest
 {
-    private const int MaxPageSize = 100;
+    // 500: قوائم الاختيار بلوحة الإدارة بتطلب 500 بالصفحة وبتكمّل الباقي صفحة صفحة (ApiClient.getAll).
+    private const int MaxPageSize = 500;
     private const int DefaultPageSize = 20;
     private const int MaxSearchLength = 100;
 

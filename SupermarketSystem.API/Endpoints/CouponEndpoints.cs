@@ -6,7 +6,7 @@ namespace SupermarketSystem.API.Endpoints;
 
 /// <summary>
 /// كوبونات خصم تطبيق الزبائن (29/9/2026) - الإدارة تحت Customers.Manage. جهة الزبون (قائمة كوبوناته وفحص الكود)
-/// AllowAnonymous بنفس تحذير OrderingEndpoints.cs (بلا تحقق هوية زبون حقيقي بعد) - برّا المجموعة (§3.4).
+/// بهوية الزبون نفسه (RequireCustomer) - برّا المجموعة (§3.4).
 /// </summary>
 public static class CouponEndpoints
 {
@@ -51,13 +51,12 @@ public static class CouponEndpoints
             .Produces<SendCouponResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
-        // ⚠️ نفس تحذير OrderingEndpoints.cs - بلا تحقق هوية زبون حقيقي بعد.
         app.MapGet("/api/v1/customers/{customerId:guid}/coupons", async (Guid customerId, GetCustomerCouponsHandler handler, CancellationToken cancellationToken) =>
                 Results.Ok(await handler.HandleAsync(customerId, cancellationToken)))
             .WithName("GetCustomerCoupons")
             .WithTags("Coupons")
-            .AllowAnonymous()
-            .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - كوبونات الزبون الشغّالة (المخصصة إله + العامة) بالتطبيق.")
+            .RequireCustomer()
+            .WithSummary("(توكن زبون) كوبونات الزبون الشغّالة (المخصصة إله + العامة) بالتطبيق.")
             .Produces<IReadOnlyList<CustomerCouponDto>>(StatusCodes.Status200OK);
 
         app.MapPost("/api/v1/customers/{customerId:guid}/coupons/preview", async (
@@ -65,8 +64,8 @@ public static class CouponEndpoints
                 (await handler.HandleAsync(new PreviewCouponQuery(customerId, request.Code, request.EstimatedTotal), cancellationToken)).ToHttpResult())
             .WithName("PreviewCoupon")
             .WithTags("Coupons")
-            .AllowAnonymous()
-            .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - فحص كود خصم على مجموع السلة قبل الطلب (بلا حجز).")
+            .RequireCustomer()
+            .WithSummary("(توكن زبون) فحص كود خصم على مجموع السلة قبل الطلب (بلا حجز).")
             .Produces<PreviewCouponResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest);
 

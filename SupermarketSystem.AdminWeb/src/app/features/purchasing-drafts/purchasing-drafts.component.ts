@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PurchaseInvoiceDraftsOperation, BranchesOperation, PaymentMethodsOperation } from '../../core/api/operations';
@@ -85,7 +86,7 @@ export class PurchasingDraftsComponent implements OnInit {
       const [draftsResult, branchesResult, paymentMethodsResult] = await this.loadRequest.run(forkJoin([
         this.apiClient.get<PagedResult<PurchaseInvoiceDraftListItemDto>>(
           ApiController.PurchaseInvoices, PurchaseInvoiceDraftsOperation.List, undefined, { pageSize: 100 }),
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 }),
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List),
         this.apiClient.get<PaymentMethodDto[]>(ApiController.PaymentMethods, PaymentMethodsOperation.List)
       ]));
 

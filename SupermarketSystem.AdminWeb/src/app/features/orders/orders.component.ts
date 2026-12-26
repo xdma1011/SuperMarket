@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { newRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { OrdersOperation, PaymentMethodsOperation } from '../../core/api/operations';
 
@@ -68,6 +69,7 @@ export class OrdersComponent implements OnInit {
   readonly assignDriverModalOpen = signal(false);
   rejectReason = '';
   completeAmount: number | null = null;
+  private expectedAmount: number | null = null;
   completePaymentMethodId = '';
   selectedDriverId = '';
   targetOrder: OrderListItemDto | null = null;
@@ -165,6 +167,7 @@ export class OrdersComponent implements OnInit {
     this.targetOrder = order;
     // الكوبون بينطبق بالسيرفر وقت التسليم - المبلغ المتوقع = المجموع ناقص الخصم التقديري.
     this.completeAmount = Math.round((order.estimatedTotal - (order.estimatedCouponDiscount ?? 0)) * 1000) / 1000;
+    this.expectedAmount = this.completeAmount;
     this.completeModalOpen.set(true);
   }
 
@@ -174,7 +177,9 @@ export class OrdersComponent implements OnInit {
   }
 
   async confirmComplete(): Promise<void> {
-    if (!this.targetOrder || !this.completeAmount || this.completeAmount <= 0 || !this.completePaymentMethodId) {
+    // صفر مقبول بس لو الكوبون غطّى الطلب كله.
+    const free = this.completeAmount === 0 && this.expectedAmount === 0;
+    if (!this.targetOrder || (!free && (!this.completeAmount || this.completeAmount <= 0)) || !this.completePaymentMethodId) {
       this.errorMessage.set('حدّد مبلغًا موجبًا وطريقة الدفع.');
       return;
     }
@@ -188,8 +193,8 @@ export class OrdersComponent implements OnInit {
           ApiController.Orders,
           OrdersOperation.Complete,
           {
-            payments: [{ paymentMethodId: this.completePaymentMethodId, amount: this.completeAmount, externalReference: null }],
-            clientRequestId: crypto.randomUUID()
+            payments: free ? [] : [{ paymentMethodId: this.completePaymentMethodId, amount: this.completeAmount, externalReference: null }],
+            clientRequestId: newRequestId()
           },
           { orderId: this.targetOrder.id }
         )

@@ -50,7 +50,7 @@ public class PriceChangeRequest : AuditableEntity
     {
         if (requestedPrice < 0)
         {
-            throw new DomainException("Requested price cannot be negative.");
+            throw new DomainException("السعر المطلوب ما بصير يكون سالب.");
         }
 
         ProductBranchId = productBranchId;
@@ -73,7 +73,7 @@ public class PriceChangeRequest : AuditableEntity
     {
         if (Status != PriceChangeRequestStatus.Pending)
         {
-            throw new DomainException("Only a pending price change request can be approved.");
+            throw new DomainException("طلب السعر هاد انبتّ فيه من قبل.");
         }
 
         Status = PriceChangeRequestStatus.Approved;
@@ -86,7 +86,7 @@ public class PriceChangeRequest : AuditableEntity
     {
         if (Status != PriceChangeRequestStatus.Approved)
         {
-            throw new DomainException("Only an approved price change has an applied catalog version.");
+            throw new DomainException("طلب السعر لسا ما انوافق عليه.");
         }
 
         AppliedAtCatalogVersion = catalogVersion;
@@ -96,7 +96,7 @@ public class PriceChangeRequest : AuditableEntity
     {
         if (Status != PriceChangeRequestStatus.Pending)
         {
-            throw new DomainException("Only a pending price change request can be rejected.");
+            throw new DomainException("طلب السعر هاد انبتّ فيه من قبل.");
         }
 
         Status = PriceChangeRequestStatus.Rejected;

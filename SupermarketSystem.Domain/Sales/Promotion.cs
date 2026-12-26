@@ -70,12 +70,38 @@ public class Promotion : AuditableEntity, IHasRowVersion
         EndAtUtc = endAtUtc;
     }
 
+    /// <summary>
+    /// تعديل شروط عرض بلّش: العرض القديم بيوقف بشروطه، والشروط الجديدة بعرض جديد بنفس الفروع. الكاشير الأوفلاين بيبعت رقم العرض
+    /// اللي باع عليه، فلو تغيّرت شروط نفس العرض بينحسب عليه مبلغ غير اللي دفعه الزبون والبيعة بتنرفض للأبد.
+    /// </summary>
+    public Promotion ReplaceFromNow(
+        string title, int bundleQuantity, decimal bundlePrice, decimal? maxQuantityPerInvoice, DateTime startAtUtc, DateTime endAtUtc, DateTime nowUtc)
+    {
+        var replacement = new Promotion(
+            ProductId, title, bundleQuantity, bundlePrice, maxQuantityPerInvoice, startAtUtc > nowUtc ? startAtUtc : nowUtc, endAtUtc);
+        foreach (var branch in _branches)
+        {
+            var copy = replacement.AddBranch(branch.BranchId);
+            if (!branch.IsActive)
+            {
+                copy.Deactivate();
+            }
+        }
+
+        if (EndAtUtc > nowUtc)
+        {
+            EndAtUtc = nowUtc;
+        }
+
+        return replacement;
+    }
+
     /// <summary>لو الفرع عنده صف أصلًا (حتى لو مُعطَّل)، ما يُكرَّر - استخدم PromotionBranch.Activate بدل هيك.</summary>
     public PromotionBranch AddBranch(Guid branchId)
     {
         if (_branches.Any(b => b.BranchId == branchId))
         {
-            throw new DomainException("This promotion is already linked to this branch.");
+            throw new DomainException("العرض مربوط بهالفرع من قبل.");
         }
 
         var branch = new PromotionBranch(Id, branchId);
@@ -89,27 +115,27 @@ public class Promotion : AuditableEntity, IHasRowVersion
     {
         if (string.IsNullOrWhiteSpace(title))
         {
-            throw new DomainException("Promotion title is required.");
+            throw new DomainException("اكتب عنوان العرض.");
         }
 
         if (bundleQuantity <= 0)
         {
-            throw new DomainException("Bundle quantity must be positive.");
+            throw new DomainException("كمية العرض لازم تكون أكبر من صفر.");
         }
 
         if (bundlePrice < 0)
         {
-            throw new DomainException("Bundle price cannot be negative.");
+            throw new DomainException("سعر العرض ما بصير يكون سالب.");
         }
 
         if (maxQuantityPerInvoice is <= 0)
         {
-            throw new DomainException("Max quantity per invoice, if set, must be positive.");
+            throw new DomainException("أقصى كمية بالفاتورة لازم تكون أكبر من صفر.");
         }
 
         if (endAtUtc <= startAtUtc)
         {
-            throw new DomainException("Promotion end date must be after its start date.");
+            throw new DomainException("تاريخ نهاية العرض لازم يكون بعد بدايته.");
         }
     }
 }

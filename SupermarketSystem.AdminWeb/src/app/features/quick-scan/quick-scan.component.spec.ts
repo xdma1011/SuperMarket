@@ -172,4 +172,37 @@ describe('QuickScanComponent', () => {
       expect(component.lines().length).toBe(0);
     });
   });
+
+  describe('بيع لموظف بسعر التكلفة', () => {
+    beforeEach(async () => {
+      apiClientSpy.get.and.callFake(((_: string, operation: string) =>
+        of(operation === 'at-cost/employees' ? [{ id: 'e1', fullName: 'موظف تجربة' }] : [])) as never);
+      await component.onBranchChange();
+      await fixture.whenStable();
+      component.mode.set('at-cost');
+      component.lines.set([{ ...MILK, quantity: 1 } as never]);
+      component.quote.set({ total: 1, lines: [], missingCost: [] } as never);
+      component.setBuyer('employee');
+      component.quote.set({ total: 1, lines: [], missingCost: [] } as never);
+      component.settlement = 'deduct' as never;
+      apiClientSpy.post.calls.reset();
+    });
+
+    it('بلا اختيار موظف ما بيتبعت إشي', async () => {
+      const confirmSpy = spyOn(window, 'confirm').and.returnValue(true);
+      await component.confirmAtCost();
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(component.errorMessage()).toBe('اختار الموظف.');
+    });
+
+    it('بيبعت الموظف وبيوضّح إنها من راتبه', async () => {
+      spyOn(window, 'confirm').and.returnValue(true);
+      apiClientSpy.post.and.returnValue(of({ invoiceNumber: 'I-1', totalAmount: 1, deductFromShare: true }));
+      component.employeeId = 'e1';
+      await component.confirmAtCost();
+      const body = apiClientSpy.post.calls.allArgs().find(a => (a[1] as string) === 'at-cost')![2] as { employeeId: string };
+      expect(body.employeeId).toBe('e1');
+      expect(component.successMessage()).toContain('من راتبه');
+    });
+  });
 });

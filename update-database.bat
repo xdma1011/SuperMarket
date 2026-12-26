@@ -37,6 +37,11 @@ set "APPSETTINGS=%API_PROJECT_DIR%appsettings.json"
 set "FACTORY_FILE=%DB_PROJECT_DIR%Persistence\AppDbContextFactory.cs"
 
 echo === Connection string ===
+if exist "%API_PROJECT_DIR%appsettings.Local.json" (
+    echo   This shop was set up with choose-database.bat - using the connection in
+    echo   appsettings.Local.json, next to the API project.
+    goto :connection_done
+)
 where powershell >nul 2>&1
 if errorlevel 1 (
     echo   [NOTE] PowerShell not found on PATH - skipping the replace-connection-string step.
@@ -72,11 +77,13 @@ if errorlevel 1 (
         )
     )
 )
+
+:connection_done
 echo.
 
 echo === WARNING ===
 echo This will actually connect to the database defined by DefaultConnection
-echo in this file: %APPSETTINGS%
+echo in appsettings.Local.json if it exists, otherwise: %APPSETTINGS%
 echo and apply every pending migration to it. Make sure this is the right
 echo database before continuing.
 echo.

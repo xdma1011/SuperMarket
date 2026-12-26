@@ -130,6 +130,7 @@ public class CustomerOtpCodeConfiguration : IEntityTypeConfiguration<CustomerOtp
         builder.Property(o => o.ExpiresAtUtc).HasColumnType("datetime2").IsRequired();
         builder.Property(o => o.CreatedAtUtc).HasColumnType("datetime2").IsRequired();
         builder.Property(o => o.IsUsed).IsRequired();
+        builder.Property(o => o.Attempts).IsRequired().HasDefaultValue(0);
 
         // آخر كود فعّال لرقم معيّن - يُقرأ Descending بالإنشاء لجلب الأحدث.
         builder.HasIndex(o => new { o.Phone, o.CreatedAtUtc });

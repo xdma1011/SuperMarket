@@ -23,6 +23,7 @@ public static class PurchaseInvoiceDraftEndpoints
             Guid branchId,
             decimal? paidNowAmount,
             Guid? paidNowPaymentMethodId,
+            Guid? clientRequestId,
             CreatePurchaseInvoiceDraftFromImageHandler handler,
             CancellationToken cancellationToken) =>
         {
@@ -39,7 +40,7 @@ public static class PurchaseInvoiceDraftEndpoints
             }
 
             var result = await handler.HandleAsync(
-                new CreatePurchaseInvoiceDraftFromImageCommand(branchId, imageBytes, file.ContentType, paidNowAmount, paidNowPaymentMethodId),
+                new CreatePurchaseInvoiceDraftFromImageCommand(branchId, imageBytes, file.ContentType, paidNowAmount, paidNowPaymentMethodId, clientRequestId),
                 cancellationToken);
 
             return result.ToHttpResult(response =>

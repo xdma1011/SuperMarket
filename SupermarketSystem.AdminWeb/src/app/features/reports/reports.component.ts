@@ -4,11 +4,15 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { MAX_PAGE_SIZE, allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { ReportsOperation, PurchaseInvoicesOperation, SalesOperation, BranchesOperation, ProductsOperation } from '../../core/api/operations';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 import { REPORT_CONFIGS, ReportConfig, buildReportNav } from './report-configs';
+import { ReportTable, exportFileName } from '../../core/export/report-table';
+import { buildReportHtml, printReport } from '../../core/export/print-report';
+import { downloadXlsx } from '../../core/export/xlsx';
 import { AuthService } from '../../core/services/auth.service';
 import { BusinessTimeService } from '../../core/services/business-time.service';
 
@@ -122,6 +126,8 @@ export class ReportsComponent implements OnInit {
 
   readonly loading = signal(false);
   readonly errorMessage = signal<string | null>(null);
+  /** رسالة التصدير لحالها جنب الأزرار؛ أغلاط التحميل بتضل جوّا التقرير. */
+  readonly exportMessage = signal<string | null>(null);
 
   readonly rows = signal<Record<string, unknown>[]>([]);
   readonly totalCount = signal(0);
@@ -160,7 +166,7 @@ export class ReportsComponent implements OnInit {
   private async loadBranches(): Promise<void> {
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<{ items: { id: string; name: string }[] }>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 })
+        allPages<{ items: { id: string; name: string }[] }>(this.apiClient, ApiController.Branches, BranchesOperation.List)
       );
       this.branches.set(result.items);
       if (result.items.length > 0) {
@@ -175,10 +181,19 @@ export class ReportsComponent implements OnInit {
     return this.standardReports.find(r => r.id === this.activeReportId());
   }
 
-  selectReport(id: string): void {
+  /** تلفون: التقرير بيفتح تحت القائمة الطويلة - ننزل عليه. */
+  async openReport(id: string, content: HTMLElement): Promise<void> {
+    await this.selectReport(id);
+    if (window.matchMedia('(max-width: 860px)').matches && this.activeReportId() === id) {
+      setTimeout(() => content.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+  }
+
+  selectReport(id: string): Promise<void> {
+    this.exportMessage.set(null);
     this.activeReportId.set(id);
     this.pageNumber.set(1);
-    this.loadActiveReport();
+    return this.loadActiveReport();
   }
 
   async loadActiveReport(): Promise<void> {
@@ -367,6 +382,167 @@ export class ReportsComponent implements OnInit {
     }
   }
 
+  // ===== إصدار التقرير (23/12/2026): كل الصفوف مش الصفحة المعروضة بس =====
+
+  readonly exporting = signal<'excel' | 'pdf' | null>(null);
+
+  async exportReport(format: 'excel' | 'pdf'): Promise<void> {
+    if (this.exporting()) return;
+    this.exporting.set(format);
+    this.exportMessage.set(null);
+    try {
+      const table = await this.buildTable();
+      if (!table) return;
+      if (table.rows.length === 0) {
+        this.exportMessage.set('ما في بيانات بهالتقرير لتصديرها.');
+        return;
+      }
+      const name = (extension: string) => exportFileName(table.title, this.businessTime.localDate(), extension);
+      if (format === 'excel') {
+        downloadXlsx(table, name('xlsx'));
+      } else {
+        printReport(buildReportHtml(table, this.storeName(), name('pdf').replace(/\.pdf$/, '')));
+      }
+    } catch {
+      this.exportMessage.set('تعذّر تصدير التقرير. جرّب مرة تانية.');
+    } finally {
+      this.exporting.set(null);
+    }
+  }
+
+  private storeName(): string {
+    try {
+      return localStorage.getItem('store.name') ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  private async buildTable(): Promise<ReportTable | null> {
+    const id = this.activeReportId();
+    const title = this.reportNav.flatMap(g => g.items).find(r => r.id === id)?.title ?? 'تقرير';
+    const range = { fromUtc: this.rangeStartUtc(), toUtc: this.rangeEndUtc() };
+    // يوم/شهر/سنة: التاريخ بالشرطات بينعكس ترتيبه جوّا سطر عربي.
+    const day = (value: string) => value.split('-').reverse().join('/');
+    const period = `الفترة: ${day(this.fromDate)} إلى ${day(this.toDate)}`;
+    const branch = `الفرع: ${this.branches().find(b => b.id === this.selectedBranchId)?.name ?? '—'}`;
+    const issued = `صدر: ${this.businessTime.formatDateTime(new Date()).replace(',', '')}`;
+
+    if (id === 'sales-summary') {
+      const { period: p } = await firstValueFrom(
+        this.apiClient.get<GetSalesSummaryResponse>(ApiController.Reports, ReportsOperation.SalesSummary, undefined, range));
+      return {
+        title, details: [period, issued], totals: [],
+        columns: [{ label: 'البند', type: 'text' }, { label: 'القيمة', type: 'currency' }],
+        rows: [
+          ['عدد الفواتير', String(p.invoiceCount)], ['إجمالي المبيعات', p.totalSales], ['الخصومات اليدوية', p.totalDiscounts],
+          ['توفير العروض', p.totalPromotionDiscounts ?? 0], ['إجمالي المرتجعات', p.totalReturnedAmount], ['صافي الإيراد', p.netRevenue]
+        ]
+      };
+    }
+    if (id === 'capital-value') {
+      const { items, first } = await this.allNested<CapitalValueItemDto, GetCurrentCapitalValueResponse>(ReportsOperation.CurrentCapitalValue, {});
+      return {
+        title, details: [issued],
+        totals: [
+          { label: 'إجمالي قيمة رأس المال', value: first.totalCapitalValue, type: 'currency' },
+          { label: 'أصناف مستثناة (بلا تاريخ تكلفة)', value: first.productsExcludedNoCostHistory, type: 'number' }
+        ],
+        columns: [
+          { label: 'المنتج', type: 'text' }, { label: 'الكمية المتوفرة', type: 'number' },
+          { label: 'متوسط التكلفة', type: 'currency' }, { label: 'القيمة الإجمالية', type: 'currency' }
+        ],
+        rows: items.map(i => [i.productName, i.quantityOnHand, i.weightedAverageCost, i.totalValue])
+      };
+    }
+    if (id === 'product-margin') {
+      if (!this.selectedBranchId) {
+        this.exportMessage.set('هذا التقرير يحتاج تحديد فرع أولًا.');
+        return null;
+      }
+      const { items, first } = await this.allNested<ProductMarginItemDto, GetProductMarginReportResponse>(
+        ReportsOperation.ProductMargin, { ...range, branchId: this.selectedBranchId });
+      return {
+        title, details: [branch, period, issued],
+        totals: [
+          { label: 'صافي الإيراد', value: first.totalNetRevenue, type: 'currency' },
+          { label: 'التكلفة', value: first.totalCost, type: 'currency' },
+          { label: 'الهامش', value: first.totalMargin, type: 'currency' }
+        ],
+        columns: [
+          { label: 'المنتج', type: 'text' }, { label: 'الكمية المباعة', type: 'number' }, { label: 'الإيراد الصافي', type: 'currency' },
+          { label: 'التكلفة', type: 'currency' }, { label: 'الهامش', type: 'currency' }, { label: 'نسبة الهامش', type: 'percent' },
+          { label: 'أسطر بلا تكلفة معروفة', type: 'number' }
+        ],
+        rows: items.map(i => [i.productName, i.quantitySold, i.netRevenue, i.cost, i.margin, i.marginPercent, i.linesExcludedNoCostHistory])
+      };
+    }
+    if (id === 'supplier-debts' || id === 'customer-debts') {
+      const suppliers = id === 'supplier-debts';
+      const result = suppliers
+        ? await firstValueFrom(this.apiClient.get<GetSupplierDebtsResponse>(ApiController.PurchaseInvoices, PurchaseInvoicesOperation.SupplierDebts))
+        : await firstValueFrom(this.apiClient.get<GetCustomerDebtsResponse>(ApiController.Sales, SalesOperation.CustomerDebts));
+      const rows = 'suppliers' in result
+        ? result.suppliers.map(s => ({ ...s, name: s.supplierName }))
+        : result.customers.map(c => ({ ...c, name: c.customerName }));
+      return {
+        title, details: [issued], totals: [{ label: 'إجمالي الديون', value: result.grandTotalDebt, type: 'currency' }],
+        columns: [
+          { label: suppliers ? 'المورد' : 'الزبون', type: 'text' }, { label: 'إجمالي الفواتير', type: 'currency' }, { label: 'المدفوع', type: 'currency' },
+          { label: 'المتبقي (الدين)', type: 'currency' }, { label: 'فواتير غير مسدَّدة', type: 'number' }
+        ],
+        rows: rows.map(r => [r.name, r.totalInvoiced, r.totalPaid, r.remainingDebt, r.unpaidInvoiceCount])
+      };
+    }
+
+    const config = this.activeConfig;
+    if (!config) return null;
+    if (config.requiresProduct && !this.selectedProductId) {
+      this.exportMessage.set('اختر منتجًا لعرض مقارنة أسعار الموردين.');
+      return null;
+    }
+    if (config.requiresBranch && !this.selectedBranchId) {
+      this.exportMessage.set('هذا التقرير يحتاج تحديد فرع أولًا.');
+      return null;
+    }
+    const result = await firstValueFrom(allPages<PagedResult<Record<string, unknown>>>(this.apiClient, ApiController.Reports, config.operation, {
+      ...(config.requiresDateRange ? range : {}),
+      ...(config.requiresProduct ? { productId: this.selectedProductId } : {}),
+      ...(config.requiresBranch ? { branchId: this.selectedBranchId } : {})
+    }));
+    return {
+      title,
+      details: [
+        ...(config.requiresBranch ? [branch] : []),
+        ...(config.requiresProduct ? [`المنتج: ${this.products().find(p => p.id === this.selectedProductId)?.name ?? '—'}`] : []),
+        ...(config.requiresDateRange ? [period] : []), issued
+      ],
+      totals: [],
+      columns: config.columns.map(c => ({ label: c.label, type: c.type === 'currency' || c.type === 'number' ? c.type : 'text' })),
+      rows: result.items.map(row => config.columns.map(c => {
+        const value = row[c.key];
+        if (value === null || value === undefined) return null;
+        return c.type === 'currency' || c.type === 'number' ? Number(value) : this.formatCell(value, c);
+      }))
+    };
+  }
+
+  /** تقارير صفوفها جوّا `items` والمجاميع جنبها: كل الصفحات، والمجاميع من أول رد. */
+  private async allNested<TItem, TResponse extends { items: PagedResult<TItem> }>(
+    operation: ReportsOperation, params: Record<string, string>
+  ): Promise<{ items: TItem[]; first: TResponse }> {
+    const page = (pageNumber: number) => firstValueFrom(
+      this.apiClient.get<TResponse>(ApiController.Reports, operation, undefined, { ...params, pageNumber, pageSize: MAX_PAGE_SIZE }));
+    const first = await page(1);
+    const items = [...first.items.items];
+    for (let n = 2; items.length < first.items.totalCount; n++) {
+      const next = (await page(n)).items.items;
+      if (next.length === 0) break;
+      items.push(...next);
+    }
+    return { items, first };
+  }
+
   onPageChanged(event: { pageNumber: number; pageSize: number }): void {
     this.pageNumber.set(event.pageNumber);
     this.pageSize.set(event.pageSize);
@@ -392,7 +568,7 @@ export class ReportsComponent implements OnInit {
     if (this.products().length > 0) return;
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<{ items: { id: string; name: string }[] }>(ApiController.Products, ProductsOperation.List, undefined, { pageSize: 500 })
+        allPages<{ items: { id: string; name: string }[] }>(this.apiClient, ApiController.Products, ProductsOperation.List)
       );
       this.products.set(result.items);
     } catch {

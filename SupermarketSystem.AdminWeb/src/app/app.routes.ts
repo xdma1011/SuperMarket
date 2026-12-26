@@ -19,6 +19,10 @@ export const routes: Routes = [
         loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent)
       },
       {
+        path: 'change-password',
+        loadComponent: () => import('./features/change-password/change-password.component').then(m => m.ChangePasswordComponent)
+      },
+      {
         path: 'sales',
         canActivate: [requirePermissionGuard('Sales.Create')],
         loadComponent: () => import('./features/sales/sales.component').then(m => m.SalesComponent)

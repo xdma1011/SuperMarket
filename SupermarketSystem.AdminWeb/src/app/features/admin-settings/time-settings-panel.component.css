@@ -22,7 +22,7 @@
 }
 .btn-primary {
   height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent);
-  color: oklch(0.99 0.01 85); font: inherit; font-size: 13px; font-weight: 600;
+  color: var(--on-accent); font: inherit; font-size: 13px; font-weight: 600;
 }
 .btn-primary:disabled { opacity: .6; }
 .alert-banner { background: var(--red-soft); color: var(--red); border: 1px solid var(--red); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; }

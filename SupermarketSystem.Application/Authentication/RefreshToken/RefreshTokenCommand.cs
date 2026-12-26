@@ -86,6 +86,15 @@ public sealed class RefreshTokenHandler
             return Result.Failure<RefreshTokenResponse>(InvalidToken());
         }
 
+        // انتقل لفرع تاني بعد ما دخل: التجديد ما بيعطيه توكن بفرعه القديم - بيدخل من جديد على فرعه الحالي.
+        if (session.BranchId is { } sessionBranchId
+            && !await _context.UserBranches.AsNoTracking().AnyAsync(ub => ub.UserId == user.Id && ub.BranchId == sessionBranchId, cancellationToken))
+        {
+            session.Revoke(SessionRevocationReason.RevokedByAdministrator, utcNow);
+            await _context.SaveChangesAsync(cancellationToken);
+            return Result.Failure<RefreshTokenResponse>(InvalidToken());
+        }
+
         var newRefreshToken = _tokenService.CreateRefreshToken();
         session.Rotate(newRefreshToken.TokenHash, utcNow, newRefreshToken.ExpiresAtUtc);
 

@@ -19,6 +19,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "API build failed" }
 
     $env:ConnectionStrings__DefaultConnection = $cs
+    $env:Database__Provider = 'SqlServer'
+    $env:Bootstrap__AdminPassword = '123'
     if (-not $env:Jwt__SigningKey) { $env:Jwt__SigningKey = "e2e-only-signing-key-" + [guid]::NewGuid().ToString("N") }
     $env:ASPNETCORE_URLS = "http://localhost:5000"
     $env:RateLimiting__Enabled = "false"

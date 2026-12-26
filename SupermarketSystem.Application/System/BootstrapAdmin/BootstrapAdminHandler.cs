@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
@@ -12,8 +13,8 @@ public sealed record BootstrapAdminResponse(
 
 /// <summary>
 /// نقطة تمهيد لمرة واحدة — تنشئ فرعًا رئيسيًا ومستخدمًا إداريًا كامل
-/// الصلاحيات (Master Admin) دفعة واحدة، بكلمة سر افتراضية ثابتة (123)
-/// لسهولة أول دخول فقط.
+/// الصلاحيات (Master Admin) دفعة واحدة، بكلمة سر عشوائية بترجع بالرد مرة
+/// وحدة (bootstrap-admin.bat بيعرضها).
 ///
 /// أمان مقصود مبسَّط، لا معدوم بالكامل: لا فحص صلاحية على هذا الـendpoint
 /// (طبيعي — قبل وجود أي مستخدم، ما في هوية تُفحص أصلًا). الحارس الوحيد:
@@ -21,8 +22,8 @@ public sealed record BootstrapAdminResponse(
 /// يعني قابل للتشغيل مرة وحدة بس، أول مرة، على نظام فارغ تمامًا. بعدها
 /// بيقفل نفسه تلقائيًا، بلا حاجة نحذفه من الكود يدويًا قبل أي نشر فعلي.
 ///
-/// كلمة السر الافتراضية (123) لازم تتغيّر فورًا بعد أول دخول — هذا
-/// endpoint إعداد مبدئي بحت، لا مسار مُعتمَد للاستخدام المتكرر.
+/// كانت "123" ثابتة لكل محل ومكتوبة بمستودع عام. الاختبارات الآلية بتثبّتها
+/// بإعداد Bootstrap__AdminPassword على قاعدة اختبار بس.
 /// </summary>
 public sealed class BootstrapAdminHandler
 {
@@ -30,7 +31,6 @@ public sealed class BootstrapAdminHandler
     private static readonly Guid MasterAdminRoleId = Guid.Parse("50e6125a-cac0-4d82-a0b8-9f3c6fff59d7");
 
     private const string DefaultUsername = "admin";
-    private const string DefaultPassword = "123";
     private const string MainBranchName = "الفرع الرئيسي";
     private const string MainBranchCode = "MAIN";
 
@@ -43,8 +43,13 @@ public sealed class BootstrapAdminHandler
         _passwordHasher = passwordHasher;
     }
 
-    public async Task<Result<BootstrapAdminResponse>> HandleAsync(CancellationToken cancellationToken)
+    public async Task<Result<BootstrapAdminResponse>> HandleAsync(CancellationToken cancellationToken, string? configuredPassword = null)
     {
+        // 12 خانة بلا أحرف بتتشابه (0/O، 1/l).
+        var password = string.IsNullOrEmpty(configuredPassword)
+            ? RandomNumberGenerator.GetString("abcdefghjkmnpqrstuvwxyz23456789", 12)
+            : configuredPassword;
+
         // مستخدم "system" مبذور بالـMigrations نفسها (User.SystemUserId، معطّل وبلا كلمة سر) - موجود
         // بكل قاعدة من أول لحظة، فعدّه كان بيخلّي التمهيد يرفض دايمًا على قاعدة جديدة فاضية.
         // (انصلح 25/9 بـ77880eb، ورجع انكسر برفع ملفات 202c006 - انمسك بتست الشاشات 9/10/2026.)
@@ -69,7 +74,7 @@ public sealed class BootstrapAdminHandler
         }
 
         var user = new User(fullName: "مدير النظام", username: DefaultUsername, email: "admin@local.test");
-        user.SetPasswordHash(_passwordHasher.Hash(DefaultPassword));
+        user.SetPasswordHash(_passwordHasher.Hash(password));
         _context.Users.Add(user);
 
         _context.UserRoles.Add(new UserRole(user.Id, MasterAdminRoleId, branchId: null));
@@ -78,6 +83,6 @@ public sealed class BootstrapAdminHandler
         await _context.SaveChangesAsync(cancellationToken);
 
         return Result.Success(new BootstrapAdminResponse(
-            user.Id, DefaultUsername, DefaultPassword, branch.Id, branch.Name));
+            user.Id, DefaultUsername, password, branch.Id, branch.Name));
     }
 }

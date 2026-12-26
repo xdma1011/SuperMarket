@@ -1,8 +1,9 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, ActivatedRoute } from '@angular/router';
 import { AuthService, PublicBranchDto } from '../../core/services/auth.service';
+import { PasskeyService } from '../../core/services/passkey.service';
 import { PermissionsService } from '../../core/services/permissions.service';
 
 @Component({
@@ -22,6 +23,9 @@ export class LoginComponent implements OnInit {
 
   readonly branches = signal<PublicBranchDto[]>([]);
   readonly isSubmitting = signal(false);
+  private readonly passkeys = inject(PasskeyService);
+  /** بصمة مفعّلة على هالجهاز = الزر أول شي. */
+  readonly passkeyEnabled = signal(false);
   readonly errorMessage = signal<string | null>(null);
 
   constructor(
@@ -32,6 +36,7 @@ export class LoginComponent implements OnInit {
   ) {}
 
   async ngOnInit(): Promise<void> {
+    void this.passkeys.isAvailable().then(ok => this.passkeyEnabled.set(ok && this.passkeys.isEnabledOnThisDevice()));
     // رسالة صريحة لما التوجيه لهون صار بسبب جلسة انتهت أو أوقفها الأدمن
     // (عبر authInterceptor عند 401) — لا صمت، ولا خطأ عام مربك.
     if (this.route.snapshot.queryParamMap.get('sessionExpired') === '1') {
@@ -64,20 +69,37 @@ export class LoginComponent implements OnInit {
     this.isSubmitting.set(false);
 
     if (result.success) {
-      // سائق (Orders.Deliver بلا Sales.Create) يُوجَّه مباشرة لصفحته
-      // الوحيدة - لا للوحة الرئيسية العادية. تحميل الصلاحيات هون (لا
-      // بانتظار ShellComponent) عشان نعرف الوجهة قبل أول تنقّل.
-      this.permissionsService.reset();
-      await this.permissionsService.load();
-
-      if (this.permissionsService.has('Orders.Deliver') && !this.permissionsService.has('Sales.Create')) {
-        this.router.navigateByUrl('/driver');
-      } else {
-        this.router.navigateByUrl('/');
-      }
+      await this.openHome();
     } else {
       this.errorMessage.set(result.message);
       this.password = '';
+    }
+  }
+
+  async onPasskey(): Promise<void> {
+    this.isSubmitting.set(true);
+    this.errorMessage.set(null);
+    try {
+      if (await this.passkeys.login(this.selectedBranchId || null)) await this.openHome();
+    } catch (err) {
+      const response = err as { status?: number; error?: { detail?: string } };
+      this.errorMessage.set(response?.error?.detail ?? 'ما زبط الدخول بالبصمة. ادخل بكلمة السر.');
+    } finally {
+      this.isSubmitting.set(false);
+    }
+  }
+
+  private async openHome(): Promise<void> {
+    // سائق (Orders.Deliver بلا Sales.Create) يُوجَّه مباشرة لصفحته
+    // الوحيدة - لا للوحة الرئيسية العادية. تحميل الصلاحيات هون (لا
+    // بانتظار ShellComponent) عشان نعرف الوجهة قبل أول تنقّل.
+    this.permissionsService.reset();
+    await this.permissionsService.load();
+
+    if (this.permissionsService.has('Orders.Deliver') && !this.permissionsService.has('Sales.Create')) {
+      this.router.navigateByUrl('/driver');
+    } else {
+      this.router.navigateByUrl('/');
     }
   }
 }

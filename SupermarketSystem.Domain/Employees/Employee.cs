@@ -31,12 +31,12 @@ public class Employee : AuditableEntity, IBranchOwned
         var name = fullName?.Trim() ?? string.Empty;
         if (name.Length == 0 || name.Length > MaxNameLength)
         {
-            throw new DomainException($"Employee name must be 1-{MaxNameLength} characters.");
+            throw new DomainException($"اسم الموظف لازم يكون بين حرف و{MaxNameLength} حرف.");
         }
 
         if (monthlySalary < 0)
         {
-            throw new DomainException("Monthly salary cannot be negative.");
+            throw new DomainException("الراتب الشهري ما بصير يكون سالب.");
         }
 
         FullName = name;
@@ -88,17 +88,17 @@ public class EmployeePayment : Entity, IBranchOwned
     {
         if (grossAmount <= 0)
         {
-            throw new DomainException("Salary amount must be positive.");
+            throw new DomainException("مبلغ الراتب لازم يكون أكبر من صفر.");
         }
 
         if (advanceDeducted < 0 || advanceDeducted > grossAmount)
         {
-            throw new DomainException("Advance deduction must be between zero and the salary amount.");
+            throw new DomainException("خصم السلفة لازم يكون بين صفر ومبلغ الراتب.");
         }
 
         if (periodMonth is < 1 or > 12)
         {
-            throw new DomainException("Period month must be between 1 and 12.");
+            throw new DomainException("الشهر لازم يكون بين 1 و12.");
         }
 
         return new EmployeePayment
@@ -116,7 +116,7 @@ public class EmployeePayment : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("Advance amount must be positive.");
+            throw new DomainException("مبلغ السلفة لازم يكون أكبر من صفر.");
         }
 
         return new EmployeePayment

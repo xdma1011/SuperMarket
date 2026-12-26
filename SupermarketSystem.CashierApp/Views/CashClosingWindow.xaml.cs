@@ -54,6 +54,8 @@ public partial class CashClosingWindow : Window
         }
     }
 
+    private Guid _clientRequestId = Guid.NewGuid();
+
     private async void SubmitButton_Click(object sender, RoutedEventArgs e)
     {
         if (!DateOnly.TryParse(BusinessDateBox.Text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var businessDate))
@@ -62,7 +64,7 @@ public partial class CashClosingWindow : Window
             return;
         }
 
-        if (!decimal.TryParse(CountedCashBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var countedCash) || countedCash < 0)
+        if (!MoneyInput.TryParse(CountedCashBox.Text, out var countedCash) || countedCash < 0)
         {
             ResultText.Text = "المبلغ المعدود غير صالح - رقم موجب أو صفر.";
             return;
@@ -77,7 +79,7 @@ public partial class CashClosingWindow : Window
                 continue;
             }
 
-            if (!decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount < 0)
+            if (!MoneyInput.TryParse(text, out var amount) || amount < 0)
             {
                 ResultText.Text = "أحد مبالغ العدّ الإضافي غير صالح.";
                 return;
@@ -120,7 +122,7 @@ public partial class CashClosingWindow : Window
         ResultText.Text = "جارٍ الحفظ…";
 
         var result = await _apiClient.CompleteCashClosingAsync(
-            _branchId, businessDate, countedCash, countedDetails, CancellationToken.None, pendingCount, pendingAmount);
+            _branchId, businessDate, countedCash, countedDetails, CancellationToken.None, pendingCount, pendingAmount, _clientRequestId);
 
         SubmitButton.IsEnabled = true;
 
@@ -130,6 +132,8 @@ public partial class CashClosingWindow : Window
             return;
         }
 
+        // نجح = التقفيل الجاي عملية جديدة. قبل النجاح بيضل نفس المفتاح، فالمحاولة التانية بعد انقطاع ما بتعمل وردية وهمية.
+        _clientRequestId = Guid.NewGuid();
         var response = result.Response;
         ResultText.Text =
             $"تم التقفيل بنجاح.\nالمتوقَّع: {response.ExpectedCash:0.000}\nالمعدود: {response.CountedCash:0.000}\nالفرق: {response.Variance:0.000}";

@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { StocktakesOperation, BranchesOperation, ProductsOperation } from '../../core/api/operations';
@@ -112,7 +113,7 @@ export class StocktakesComponent implements OnInit {
   private async loadBranches(): Promise<void> {
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 })
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List)
       );
       this.branches.set(result.items);
       if (result.items.length > 0) {

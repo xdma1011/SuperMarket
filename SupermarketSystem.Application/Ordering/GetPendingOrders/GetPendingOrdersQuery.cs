@@ -27,7 +27,7 @@ public sealed record OrderListItemDto(
 internal static class OrderCouponInfo
 {
     public static async Task<List<OrderListItemDto>> AttachAsync(
-        IApplicationDbContext context, List<OrderListItemDto> items, CancellationToken cancellationToken)
+        IApplicationDbContext context, List<OrderListItemDto> items, DateTime nowUtc, CancellationToken cancellationToken)
     {
         var orderIds = items.Select(i => i.Id).ToList();
         if (orderIds.Count == 0)
@@ -39,11 +39,17 @@ internal static class OrderCouponInfo
             from r in context.CouponRedemptions.AsNoTracking()
             join c in context.Coupons.AsNoTracking() on r.CouponId equals c.Id
             where orderIds.Contains(r.OrderId) && r.Status != CouponRedemptionStatus.Released
-            select new { r.OrderId, c.Code, Discount = r.DiscountAmount ?? r.EstimatedDiscountAmount })
+            select new { r.OrderId, c.Code })
             .ToDictionaryAsync(x => x.OrderId, cancellationToken);
+        var amounts = await OrderAmounts.LoadAsync(context, orderIds, nowUtc, cancellationToken);
 
         return items
-            .Select(i => coupons.TryGetValue(i.Id, out var c) ? i with { CouponCode = c.Code, EstimatedCouponDiscount = c.Discount } : i)
+            .Select(i => i with
+            {
+                EstimatedTotal = amounts.TryGetValue(i.Id, out var amount) ? amount.Total : i.EstimatedTotal,
+                EstimatedCouponDiscount = amount?.CouponDiscount ?? 0m,
+                CouponCode = coupons.TryGetValue(i.Id, out var c) ? c.Code : null
+            })
             .ToList();
     }
 }
@@ -51,9 +57,11 @@ internal static class OrderCouponInfo
 public sealed class GetPendingOrdersHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly IDateTimeProvider _dateTimeProvider;
 
-    public GetPendingOrdersHandler(IApplicationDbContext context)
+    public GetPendingOrdersHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
     {
+        _dateTimeProvider = dateTimeProvider;
         _context = context;
     }
 
@@ -97,7 +105,7 @@ public sealed class GetPendingOrdersHandler
                 order.DriverId,
                 driver == null ? null : driver.FullName))
             .ToListAsync(cancellationToken);
-        items = await OrderCouponInfo.AttachAsync(_context, items, cancellationToken);
+        items = await OrderCouponInfo.AttachAsync(_context, items, _dateTimeProvider.UtcNow, cancellationToken);
 
         return new PagedResult<OrderListItemDto>(items, totalCount, paging.PageNumber, paging.PageSize);
     }

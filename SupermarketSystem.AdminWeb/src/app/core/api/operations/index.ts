@@ -20,6 +20,7 @@ export * from './returns.operations';
 export * from './sale-assist.operations';
 export * from './reviews.operations';
 export * from './sales.operations';
+export * from './search.operations';
 export * from './stock-transfers.operations';
 export * from './stocktakes.operations';
 export * from './suppliers.operations';

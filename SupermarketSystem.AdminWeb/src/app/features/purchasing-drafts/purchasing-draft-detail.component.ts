@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { LatestRequest, isRequestCancelled } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PurchaseInvoiceDraftsOperation, SuppliersOperation, ProductsOperation, PaymentMethodsOperation } from '../../core/api/operations';
@@ -66,12 +67,17 @@ interface ProductUnitDto {
   isBaseUnit: boolean;
 }
 
+function normalizeUnit(name: string | null): string {
+  return (name ?? '').trim().toLowerCase().replace(/ة/g, 'ه').replace(/أ/g, 'ا').replace(/ـ/g, '');
+}
+
 /** سطر مع حالة بحث المطابقة المحلية (بلا علاقة بشكل الـDTO المرسَل للسيرفر) */
 interface EditableItem extends PurchaseInvoiceDraftItemDto {
   searchTerm: string;
   searchResults: ProductSearchResultDto[];
   searching: boolean;
   barcodeInput: string;
+  units?: ProductUnitDto[];
 }
 
 /**
@@ -130,7 +136,7 @@ export class PurchasingDraftDetailComponent implements OnInit {
             ApiController.PurchaseInvoices, PurchaseInvoiceDraftsOperation.GetById, { draftId: this.draftId })
         ),
         firstValueFrom(
-          this.apiClient.get<{ items: SupplierDto[] }>(ApiController.Suppliers, SuppliersOperation.List, undefined, { pageSize: 500 })
+          allPages<{ items: SupplierDto[] }>(this.apiClient, ApiController.Suppliers, SuppliersOperation.List)
         ),
         firstValueFrom(this.apiClient.get<PaymentMethodDto[]>(ApiController.PaymentMethods, PaymentMethodsOperation.List))
       ]);
@@ -145,8 +151,10 @@ export class PurchasingDraftDetailComponent implements OnInit {
         searchTerm: '',
         searchResults: [],
         searching: false,
-        barcodeInput: ''
+        barcodeInput: '',
+        units: []
       }));
+      await Promise.all(this.items.filter(i => i.matchedProductId).map(i => this.loadUnits(i)));
 
       await this.loadImage();
     } catch {
@@ -231,14 +239,30 @@ export class PurchasingDraftDetailComponent implements OnInit {
     item.searchTerm = '';
     item.searchResults = [];
 
+    item.matchedProductUnitId = null;
+    await this.loadUnits(item);
+  }
+
+  /** وحدة مكتوبة بالفاتورة (كرتونة) والمختارة غيرها - ممكن 4 كراتين تدخل 4 حبات. */
+  unitMismatch(item: EditableItem): boolean {
+    const chosen = item.units?.find(u => u.id === item.matchedProductUnitId);
+    return !!item.unitOfMeasure && !!chosen && normalizeUnit(item.unitOfMeasure) !== normalizeUnit(chosen.unitName);
+  }
+
+  /** وحدات الصنف للاختيار. لو لسه ما في وحدة: اللي اسمها مكتوب بالفاتورة (كرتونة)، وإلا الأساسية. */
+  private async loadUnits(item: EditableItem): Promise<void> {
     try {
-      const units = await firstValueFrom(
-        this.apiClient.get<ProductUnitDto[]>(ApiController.Products, ProductsOperation.GetUnits, { productId: product.id })
+      item.units = await firstValueFrom(
+        this.apiClient.get<ProductUnitDto[]>(ApiController.Products, ProductsOperation.GetUnits, { productId: item.matchedProductId! })
       );
-      const baseUnit = units.find(u => u.isBaseUnit) ?? units[0];
-      item.matchedProductUnitId = baseUnit?.id ?? null;
+      if (!item.matchedProductUnitId) {
+        const written = normalizeUnit(item.unitOfMeasure);
+        const unit = item.units.find(u => written && normalizeUnit(u.unitName) === written)
+          ?? item.units.find(u => u.isBaseUnit) ?? item.units[0];
+        item.matchedProductUnitId = unit?.id ?? null;
+      }
     } catch {
-      item.matchedProductUnitId = null;
+      item.units = [];
     }
   }
 
@@ -246,6 +270,7 @@ export class PurchasingDraftDetailComponent implements OnInit {
     item.matchedProductId = null;
     item.matchedProductName = null;
     item.matchedProductUnitId = null;
+    item.units = [];
     item.isBatchTracked = false;
   }
 
@@ -297,6 +322,12 @@ export class PurchasingDraftDetailComponent implements OnInit {
     const missingBatch = this.items.find(i => i.isBatchTracked && !i.newBatchNumber?.trim());
     if (missingBatch) {
       this.errorMessage.set(`الصنف "${missingBatch.matchedProductName}" يتتبّع دفعات - أدخل رقم الدفعة له قبل الاعتماد.`);
+      return;
+    }
+
+    const missingCost = this.items.find(i => i.unitCost === null || i.unitCost === undefined);
+    if (missingCost) {
+      this.errorMessage.set(`الصنف "${missingCost.rawProductName}" بلا سعر - اكتب سعره (أو 0 لو بضاعة مجانية) قبل الاعتماد.`);
       return;
     }
 

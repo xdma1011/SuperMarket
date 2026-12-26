@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
@@ -18,6 +19,8 @@ namespace SupermarketSystem.Application.Employees;
 //     السلفة كانت مصاري طلعت من قبل بس مش مصروف (دين على الموظف)، ولما تنخصم بتصير جزء من الراتب.
 //     المدفوع فعليًا = الراتب − السلفة المخصومة (NetPaid).
 //   - سلفة: مش مصروف بالكشف (دين على الموظف)، بتنخصم من راتب جاي. رصيد السلف = مجموع السلف − مجموع المخصوم.
+//   - بضاعة أخدها على حسابه (23/12/2026، SaleInvoice.EmployeeId): دين زي السلفة بالضبط، بتنخصم من نفس الخانة. الإيراد
+//     انسجّل وقت البيع، فالخصم من الراتب ما بيغيّر الربح. رصيد سالب = إله عند المحل (رجّع بضاعة بعد ما انخصمت).
 //   - من الصندوق: PayOut بالمبلغ اللي طلع فعليًا (NetPaid) - فالتقفيل ما بيطلع عجز وهمي. "من برّا" = بلا أثر عالصندوق.
 //   - سجل تاريخي بحت (بلا تعديل/حذف) + ClientRequestId (§3.2).
 // =====================================================================================
@@ -25,7 +28,9 @@ namespace SupermarketSystem.Application.Employees;
 public sealed record EmployeeDto(
     Guid Id, Guid BranchId, string FullName, string? Phone, decimal MonthlySalary, bool IsActive, string? Notes,
     decimal OutstandingAdvance, decimal TotalSalariesPaid, decimal TotalAdvancesGiven,
-    int? LastSalaryYear, int? LastSalaryMonth);
+    int? LastSalaryYear, int? LastSalaryMonth,
+    // بضاعة أخدها على حسابه (لكل الوقت، صافي المرتجع والملغى) - جزء من OutstandingAdvance لحد ما تنخصم.
+    decimal GoodsOnAccount = 0m);
 
 public sealed record GetEmployeesQuery(Guid? BranchId, bool IncludeInactive);
 
@@ -64,9 +69,9 @@ public static class EmployeeTitles
 
 internal static class EmployeeBalances
 {
-    public sealed record Totals(decimal Advances, decimal Deducted, decimal Salaries, int? LastYear, int? LastMonth)
+    public sealed record Totals(decimal Advances, decimal Deducted, decimal Salaries, int? LastYear, int? LastMonth, decimal Goods)
     {
-        public decimal OutstandingAdvance => Advances - Deducted;
+        public decimal OutstandingAdvance => Advances + Goods - Deducted;
     }
 
     public static async Task<Dictionary<Guid, Totals>> LoadAsync(IApplicationDbContext context, IReadOnlyCollection<Guid> employeeIds, CancellationToken cancellationToken)
@@ -75,6 +80,13 @@ internal static class EmployeeBalances
             .Where(p => employeeIds.Contains(p.EmployeeId))
             .Select(p => new { p.EmployeeId, p.Type, p.GrossAmount, p.AdvanceDeducted, p.PeriodYear, p.PeriodMonth })
             .ToListAsync(cancellationToken);
+
+        var goods = await context.SaleInvoices.IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.EmployeeId != null && employeeIds.Contains(s.EmployeeId.Value) && s.IsDeductedFromShare
+                        && s.Status != Domain.Sales.SaleInvoiceStatus.Voided)
+            .GroupBy(s => s.EmployeeId!.Value)
+            .Select(g => new { g.Key, Amount = g.Sum(s => s.TotalAmount - s.TotalReturnedAmount - s.TotalPaidAmount + s.TotalRefundedAmount) })
+            .ToDictionaryAsync(g => g.Key, g => g.Amount, cancellationToken);
 
         return employeeIds.ToDictionary(id => id, id =>
         {
@@ -85,7 +97,7 @@ internal static class EmployeeBalances
                 mine.Where(r => r.Type == EmployeePaymentType.Advance).Sum(r => r.GrossAmount),
                 salaries.Sum(r => r.AdvanceDeducted),
                 salaries.Sum(r => r.GrossAmount),
-                last?.PeriodYear, last?.PeriodMonth);
+                last?.PeriodYear, last?.PeriodMonth, goods.GetValueOrDefault(id));
         });
     }
 }
@@ -119,7 +131,7 @@ public sealed class GetEmployeesHandler
         {
             var t = totals[e.Id];
             return new EmployeeDto(e.Id, e.BranchId, e.FullName, e.Phone, e.MonthlySalary, e.IsActive, e.Notes,
-                t.OutstandingAdvance, t.Salaries, t.Advances, t.LastYear, t.LastMonth);
+                t.OutstandingAdvance, t.Salaries, t.Advances, t.LastYear, t.LastMonth, t.Goods);
         }).ToList();
     }
 }
@@ -194,11 +206,13 @@ public sealed class RecordEmployeePaymentHandler
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     public RecordEmployeePaymentHandler(
         IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider,
-        INotificationDispatcher notificationDispatcher)
+        INotificationDispatcher notificationDispatcher, ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _currentUser = currentUser;
         _dateTimeProvider = dateTimeProvider;
@@ -209,7 +223,7 @@ public sealed class RecordEmployeePaymentHandler
     {
         if (command.ClientRequestId == Guid.Empty)
         {
-            return Result.Failure<RecordEmployeePaymentResponse>(Error.Validation("EmployeePayment.ClientRequestIdRequired", "A client request id is required."));
+            return Result.Failure<RecordEmployeePaymentResponse>(Error.Validation("EmployeePayment.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         var replay = await _context.EmployeePayments.IgnoreQueryFilters().AsNoTracking()
@@ -246,18 +260,57 @@ public sealed class RecordEmployeePaymentHandler
             return Result.Failure<RecordEmployeePaymentResponse>(Error.BusinessRule("EmployeePayment.EmployeeInactive", "الموظف موقوف - ما في سلفة لموظف موقوف."));
         }
 
+        // السلف المتبقية محسوبة مش مخزَّنة: قفل صف الموظف لآخر المعاملة (تحديث بلا تغيير)، وإلا راتبين سوا بيخصموا نفس السلفة مرتين.
+        var now = _dateTimeProvider.UtcNow;
+        var recorded = await _transactionalExecutor.ExecuteAsync<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(async ct =>
+        {
+            await _context.Employees.Where(e => e.Id == employee.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.IsActive, e => e.IsActive), ct);
+            return await RecordAsync(command, employee, now, ct);
+        }, cancellationToken);
+        if (recorded.IsFailure)
+        {
+            return Result.Failure<RecordEmployeePaymentResponse>(recorded.Error!);
+        }
+
+        // التنبيهات بعد الالتزام (NotificationDispatcher بيحفظ لحاله).
+        var saved = recorded.Value.Payment;
+        // راتب بفترة شهر نزل كشفه = الكشف صار قديم (الراتب بيتسجّل كمصروف بفترته) - بند 2.
+        if (saved.Type == EmployeePaymentType.Salary)
+        {
+            await PartnerStatementStaleness.MarkAndNotifyAsync(
+                _context, _notificationDispatcher, now, employee.BranchId,
+                new[] { (saved.PeriodYear!.Value, saved.PeriodMonth!.Value) },
+                $"انصرف راتب ({saved.GrossAmount:0.000} د.أ) بفترة {saved.PeriodMonth}/{saved.PeriodYear} بعد نزول الكشف.", cancellationToken);
+            // نفس تنبيه المصروف بفترة بعيدة (ثغرة #7) - الراتب مصروف بفترته، فراتب على شهر بعيد بيحرّك الربح بين الشهور زيه.
+            await Finance.ExpensePeriodAlerts.NotifyIfFarFromEntryAsync(
+                _context, _notificationDispatcher, now, employee.BranchId,
+                saved.GrossAmount, saved.PeriodYear!.Value, saved.PeriodMonth!.Value, $"راتب {employee.FullName}", "/employees", cancellationToken);
+        }
+
+        return Result.Success(recorded.Value.Response);
+    }
+
+    private async Task<Result<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>> RecordAsync(
+        RecordEmployeePaymentCommand command, Employee employee, DateTime now, CancellationToken cancellationToken)
+    {
         var amount = Math.Round(command.Amount, 3, MidpointRounding.AwayFromZero);
         var deducted = command.Type == EmployeePaymentType.Salary ? Math.Round(command.AdvanceDeducted, 3, MidpointRounding.AwayFromZero) : 0m;
 
         var totals = (await EmployeeBalances.LoadAsync(_context, new[] { employee.Id }, cancellationToken))[employee.Id];
         if (deducted > totals.OutstandingAdvance)
         {
-            return Result.Failure<RecordEmployeePaymentResponse>(Error.BusinessRule("EmployeePayment.DeductionExceedsAdvance",
-                $"الخصم ({deducted:0.000}) أكتر من السلف المتبقية على الموظف ({totals.OutstandingAdvance:0.000})."));
+            return Result.Failure<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(Error.BusinessRule("EmployeePayment.DeductionExceedsAdvance",
+                $"الخصم ({deducted:0.000}) أكتر من اللي على الموظف من سلف وبضاعة ({totals.OutstandingAdvance:0.000})."));
         }
 
-        var now = _dateTimeProvider.UtcNow;
         var occurredAt = command.OccurredAtUtc is { } requested && requested <= now ? DateTime.SpecifyKind(requested, DateTimeKind.Utc) : now;
+        if (!MoneyInputPolicy.IsPlausiblePastDate(occurredAt, now)
+            || (command.Type == EmployeePaymentType.Salary && command.PeriodYear is { } periodYear && !MoneyInputPolicy.IsPlausibleYear(periodYear, now)))
+        {
+            return Result.Failure<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(Error.Validation("EmployeePayment.DateInvalid", "التاريخ أو سنة الراتب مش صحيح."));
+        }
+
         var actor = _currentUser.UserId ?? User.SystemUserId;
 
         EmployeePayment payment;
@@ -267,7 +320,7 @@ public sealed class RecordEmployeePaymentHandler
             {
                 if (command.PeriodYear is null || command.PeriodMonth is null)
                 {
-                    return Result.Failure<RecordEmployeePaymentResponse>(Error.Validation("EmployeePayment.PeriodRequired", "اختار شهر الراتب."));
+                    return Result.Failure<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(Error.Validation("EmployeePayment.PeriodRequired", "اختار شهر الراتب."));
                 }
 
                 payment = EmployeePayment.Salary(employee.Id, employee.BranchId, amount, deducted, command.PeriodYear.Value, command.PeriodMonth.Value,
@@ -280,13 +333,7 @@ public sealed class RecordEmployeePaymentHandler
         }
         catch (DomainException ex)
         {
-            return Result.Failure<RecordEmployeePaymentResponse>(Error.Validation("EmployeePayment.Invalid", ex.Message switch
-            {
-                var m when m.Contains("positive") => "المبلغ لازم يكون أكبر من صفر.",
-                var m when m.Contains("deduction") => "خصم السلفة لازم يكون بين صفر والراتب.",
-                var m when m.Contains("month") => "شهر الراتب مش صحيح.",
-                var m => m
-            }));
+            return Result.Failure<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(Error.Validation("EmployeePayment.Invalid", ex.Message));
         }
 
         // سماح مع تنبيه بالواجهة (§1.6): راتب تاني لنفس الشهر مسموح (دفعة على دفعتين، مكافأة) - بنرجّع اللي انصرف قبل.
@@ -324,26 +371,13 @@ public sealed class RecordEmployeePaymentHandler
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        // راتب بفترة شهر نزل كشفه = الكشف صار قديم (الراتب بيتسجّل كمصروف بفترته) - بند 2.
-        if (payment.Type == EmployeePaymentType.Salary)
-        {
-            await PartnerStatementStaleness.MarkAndNotifyAsync(
-                _context, _notificationDispatcher, now, employee.BranchId,
-                new[] { (payment.PeriodYear!.Value, payment.PeriodMonth!.Value) },
-                $"انصرف راتب ({payment.GrossAmount:0.000} د.أ) بفترة {payment.PeriodMonth}/{payment.PeriodYear} بعد نزول الكشف.", cancellationToken);
-            // نفس تنبيه المصروف بفترة بعيدة (ثغرة #7) - الراتب مصروف بفترته، فراتب على شهر بعيد بيحرّك الربح بين الشهور زيه.
-            await Finance.ExpensePeriodAlerts.NotifyIfFarFromEntryAsync(
-                _context, _notificationDispatcher, now, employee.BranchId,
-                payment.GrossAmount, payment.PeriodYear!.Value, payment.PeriodMonth!.Value, $"راتب {employee.FullName}", "/employees", cancellationToken);
-        }
-
         var outstanding = payment.Type == EmployeePaymentType.Advance
             ? totals.OutstandingAdvance + payment.GrossAmount
             : totals.OutstandingAdvance - payment.AdvanceDeducted;
 
-        return Result.Success(new RecordEmployeePaymentResponse(
+        return Result.Success((new RecordEmployeePaymentResponse(
             payment.Id, employee.Id, (int)payment.Type, EmployeeTitles.PaymentType(payment.Type), payment.GrossAmount,
-            payment.AdvanceDeducted, payment.NetPaid, outstanding, expenseId, paidBefore, WasReplay: false));
+            payment.AdvanceDeducted, payment.NetPaid, outstanding, expenseId, paidBefore, WasReplay: false), payment));
     }
 }
 

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.IntegrationTests.Common;
 using Xunit;
@@ -588,43 +587,7 @@ public sealed class MonthlyProfitReflectionScenarioTests : IntegrationTestBase
     /// </summary>
     private async Task ShiftBusinessDataOneMonthBackAsync()
     {
-        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Users", "UserSessions", "UserLoginLogs", "UserBranches", "Roles", "Permissions", "RolePermissions",
-            "SystemSettings", "Branches", "BranchDocumentSequences", "PaymentMethods", "UnitsOfMeasure", "__EFMigrationsHistory",
-            "CustomerOtpCodes", "CustomerDeviceTokens"
-        };
-
-        string connectionString;
-        using (var scope = CreateScope())
-        {
-            connectionString = CreateDbContext(scope).Database.GetConnectionString()!;
-        }
-
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        var columns = new List<(string Table, string Column)>();
-        await using (var cmd = new SqlCommand(@"
-            SELECT t.name, c.name FROM sys.columns c
-            JOIN sys.tables t ON t.object_id = c.object_id
-            JOIN sys.types ty ON ty.user_type_id = c.user_type_id
-            WHERE ty.name IN ('datetime2','datetime','date') AND t.temporal_type = 0 AND c.is_computed = 0
-              AND c.generated_always_type = 0 AND t.name NOT LIKE '%History'", connection))
-        await using (var reader = await cmd.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync()) columns.Add((reader.GetString(0), reader.GetString(1)));
-        }
-
-        foreach (var group in columns.Where(c => !excluded.Contains(c.Table)).GroupBy(c => c.Table))
-        {
-            var sets = string.Join(", ", group.Select(c => $"[{c.Column}] = DATEADD(month, -1, [{c.Column}])"));
-            await using var update = new SqlCommand($"UPDATE [{group.Key}] SET {sets}", connection);
-            await update.ExecuteNonQueryAsync();
-        }
-
-        await using var expenses = new SqlCommand(@"
-            UPDATE Expenses SET PeriodYear = YEAR(DATEADD(month, -1, DATEFROMPARTS(PeriodYear, PeriodMonth, 1))),
-                                PeriodMonth = MONTH(DATEADD(month, -1, DATEFROMPARTS(PeriodYear, PeriodMonth, 1)))", connection);
-        await expenses.ExecuteNonQueryAsync();
+        using var scope = CreateScope();
+        await DateShifter.ShiftBackOneMonthAsync(CreateDbContext(scope));
     }
 }

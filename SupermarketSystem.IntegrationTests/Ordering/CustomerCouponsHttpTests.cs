@@ -36,10 +36,10 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
         maxTotalUses = (int?)null
     };
 
-    private Task<HttpResponseMessage> PlaceOrderAsync(HttpClient client, string phone, Guid productId, Guid unitId, decimal quantity, string? couponCode) =>
-        client.PostAsJsonAsync("/api/v1/orders", new
+    private Task<HttpResponseMessage> PlaceOrderAsync(HttpClient customer, Guid productId, Guid unitId, decimal quantity, string? couponCode) =>
+        customer.PostAsJsonAsync("/api/v1/orders", new
         {
-            customerPhone = phone, customerName = (string?)null, branchId = Fixture.TestBranchId, deliveryNote = (string?)null,
+            customerName = (string?)null, branchId = Fixture.TestBranchId, deliveryNote = (string?)null,
             deliveryLatitude = (decimal?)null, deliveryLongitude = (decimal?)null,
             items = new[] { new { productId, productUnitId = unitId, quantity } },
             couponCode
@@ -63,7 +63,8 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
         }
 
         var admin = await CreateAuthenticatedClientAsync();
-        var anonymous = Fixture.Factory.CreateClient();
+        var (clientA, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, PhoneA);
+        var (clientB, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, PhoneB);
 
         // الإنشاء: كود غلط 400، مكرر 409
         Assert.Equal(HttpStatusCode.BadRequest,
@@ -76,28 +77,28 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
             CouponBody("VIP-1", CouponDiscountType.FixedAmount, 0.500m, null, 0m, customerA)), "كوبون مخصص")).GetProperty("couponId").GetGuid();
 
         // كوبونات كل زبون بالتطبيق
-        var couponsA = await OkJsonAsync(await anonymous.GetAsync($"/api/v1/customers/{customerA}/coupons"), "كوبونات أبو سامي");
+        var couponsA = await OkJsonAsync(await clientA.GetAsync($"/api/v1/customers/{customerA}/coupons"), "كوبونات أبو سامي");
         Assert.Equal(2, couponsA.GetArrayLength());
-        var couponsB = await OkJsonAsync(await anonymous.GetAsync($"/api/v1/customers/{customerB}/coupons"), "كوبونات أم علي");
+        var couponsB = await OkJsonAsync(await clientB.GetAsync($"/api/v1/customers/{customerB}/coupons"), "كوبونات أم علي");
         Assert.Equal("EID-2026", Assert.Single(couponsB.EnumerateArray()).GetProperty("code").GetString());
 
         // فحص قبل الطلب
-        var preview = await OkJsonAsync(await anonymous.PostAsJsonAsync($"/api/v1/customers/{customerA}/coupons/preview",
+        var preview = await OkJsonAsync(await clientA.PostAsJsonAsync($"/api/v1/customers/{customerA}/coupons/preview",
             new { code = "EID-2026", estimatedTotal = 4.000m }), "فحص");
         Assert.Equal(0.400m, preview.GetProperty("estimatedDiscount").GetDecimal());
 
         // تحت الحد الأدنى، وكوبون مخصص لغيرك = مرفوض
-        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(anonymous, PhoneB, productId, unitId, 1m, "EID-2026")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(anonymous, PhoneB, productId, unitId, 2m, "VIP-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(clientB, productId, unitId, 1m, "EID-2026")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(clientB, productId, unitId, 2m, "VIP-1")).StatusCode);
 
         // الطلب بالكوبون (بحروف صغيرة)
-        var placed = await OkJsonAsync(await PlaceOrderAsync(anonymous, PhoneA, productId, unitId, 2m, "eid-2026"), "طلب بكوبون");
+        var placed = await OkJsonAsync(await PlaceOrderAsync(clientA, productId, unitId, 2m, "eid-2026"), "طلب بكوبون");
         var orderId = placed.GetProperty("orderId").GetGuid();
         Assert.Equal(4.000m, placed.GetProperty("estimatedTotal").GetDecimal());
         Assert.Equal(0.400m, placed.GetProperty("couponDiscount").GetDecimal());
 
         // نفس الكوبون مرة تانية = مستعمل (محجوز مع طلب مفتوح)
-        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(anonymous, PhoneA, productId, unitId, 2m, "EID-2026")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(clientA, productId, unitId, 2m, "EID-2026")).StatusCode);
 
         // قائمة الطلبات بالإدارة بتبين الكوبون والخصم التقديري
         var pending = await OkJsonAsync(await admin.GetAsync($"/api/v1/orders?branchId={Fixture.TestBranchId}"), "الطلبات");
@@ -110,8 +111,8 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
         {
             await TestDataBuilder.ActAsAdminAsync(scope, Fixture);
             var db = CreateDbContext(scope);
-            await db.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE ProductBranches SET SellingPrice = 2.500 WHERE ProductId = {productId} AND BranchId = {Fixture.TestBranchId}");
+            await db.ProductBranches.Where(pb => pb.ProductId == productId && pb.BranchId == Fixture.TestBranchId)
+                .ExecuteUpdateAsync(set => set.SetProperty(pb => pb.SellingPrice, 2.500m));
         }
 
         await OkJsonAsync(await admin.PostAsync($"/api/v1/orders/{orderId}/accept", null), "قبول");
@@ -134,11 +135,11 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
         }
 
         // رفض الطلب بيرجّع الكوبون: VIP-1 بعد الرفض بينفع مرة تانية
-        var vipOrder = (await OkJsonAsync(await PlaceOrderAsync(anonymous, PhoneA, productId, unitId, 1m, "VIP-1"), "طلب VIP"))
+        var vipOrder = (await OkJsonAsync(await PlaceOrderAsync(clientA, productId, unitId, 1m, "VIP-1"), "طلب VIP"))
             .GetProperty("orderId").GetGuid();
-        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(anonymous, PhoneA, productId, unitId, 1m, "VIP-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(clientA, productId, unitId, 1m, "VIP-1")).StatusCode);
         await OkJsonAsync(await admin.PostAsJsonAsync($"/api/v1/orders/{vipOrder}/reject", new { reason = "الصنف خلص" }), "رفض");
-        await OkJsonAsync(await anonymous.PostAsJsonAsync($"/api/v1/customers/{customerA}/coupons/preview",
+        await OkJsonAsync(await clientA.PostAsJsonAsync($"/api/v1/customers/{customerA}/coupons/preview",
             new { code = "VIP-1", estimatedTotal = 2.500m }), "VIP رجع بعد الرفض");
 
         // الإدارة: الاستعمال والخصم الفعلي
@@ -160,8 +161,8 @@ public sealed class CustomerCouponsHttpTests : IntegrationTestBase
 
         // إيقاف الكوبون: ما عاد يبين ولا ينقبل
         await OkJsonAsync(await admin.PostAsJsonAsync($"/api/v1/coupons/{vip}/active", new { isActive = false }), "إيقاف");
-        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(anonymous, PhoneA, productId, unitId, 1m, "VIP-1")).StatusCode);
-        var afterStop = await OkJsonAsync(await anonymous.GetAsync($"/api/v1/customers/{customerA}/coupons"), "بعد الإيقاف");
+        Assert.Equal(HttpStatusCode.BadRequest, (await PlaceOrderAsync(clientA, productId, unitId, 1m, "VIP-1")).StatusCode);
+        var afterStop = await OkJsonAsync(await clientA.GetAsync($"/api/v1/customers/{customerA}/coupons"), "بعد الإيقاف");
         Assert.DoesNotContain(afterStop.EnumerateArray(), c => c.GetProperty("code").GetString() == "VIP-1");
     }
 }

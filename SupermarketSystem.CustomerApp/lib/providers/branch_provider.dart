@@ -11,13 +11,14 @@ class BranchProvider extends ChangeNotifier {
 
   Future<void> loadSaved() async {
     _branchId = await SecureStorageService.instance.readBranchId();
+    _branchName = await SecureStorageService.instance.readBranchName();
     notifyListeners();
   }
 
   Future<void> select(String branchId, String branchName) async {
     _branchId = branchId;
     _branchName = branchName;
-    await SecureStorageService.instance.saveBranchId(branchId);
+    await SecureStorageService.instance.saveBranch(branchId, branchName);
     notifyListeners();
   }
 }

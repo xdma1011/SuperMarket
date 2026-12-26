@@ -31,54 +31,54 @@ public static class CreateProductValidator
     {
         if (string.IsNullOrWhiteSpace(command.Name))
         {
-            return Error.Validation("Product.NameRequired", "Product name is required.");
+            return Error.Validation("Product.NameRequired", "اكتب اسم الصنف.");
         }
 
         if (command.Name.Length > MaxNameLength)
         {
-            return Error.Validation("Product.NameTooLong", $"Product name cannot exceed {MaxNameLength} characters.");
+            return Error.Validation("Product.NameTooLong", $"اسم الصنف لازم ما يزيد عن {MaxNameLength} حرف.");
         }
 
         if (command.Description is { Length: > MaxDescriptionLength })
         {
-            return Error.Validation("Product.DescriptionTooLong", $"Description cannot exceed {MaxDescriptionLength} characters.");
+            return Error.Validation("Product.DescriptionTooLong", $"الوصف لازم ما يزيد عن {MaxDescriptionLength} حرف.");
         }
 
         if (command.CategoryId == Guid.Empty)
         {
-            return Error.Validation("Product.CategoryRequired", "A category is required.");
+            return Error.Validation("Product.CategoryRequired", "اختار التصنيف.");
         }
 
         if (command.SuggestedRetailPrice is < 0)
         {
-            return Error.Validation("Product.SuggestedRetailPriceNegative", "Suggested retail price cannot be negative.");
+            return Error.Validation("Product.SuggestedRetailPriceNegative", "السعر المقترح ما بيصير يكون بالسالب.");
         }
 
         if (command.Units.Count == 0)
         {
-            return Error.Validation("Product.UnitsRequired", "At least one unit is required.");
+            return Error.Validation("Product.UnitsRequired", "ضيف وحدة وحدة عالأقل للصنف.");
         }
 
         var baseUnitCount = command.Units.Count(u => u.IsBaseUnit);
         if (baseUnitCount != 1)
         {
-            return Error.Validation("Product.ExactlyOneBaseUnit", "Exactly one unit must be marked as the base unit.");
+            return Error.Validation("Product.ExactlyOneBaseUnit", "لازم تحدد وحدة أساسية وحدة بس.");
         }
 
         if (command.Units.Any(u => u.ConversionFactorToBase <= 0))
         {
-            return Error.Validation("Product.InvalidConversionFactor", "Every unit's conversion factor must be positive.");
+            return Error.Validation("Product.InvalidConversionFactor", "معامل التحويل لكل وحدة لازم يكون أكبر من صفر.");
         }
 
         var baseUnit = command.Units.First(u => u.IsBaseUnit);
         if (baseUnit.ConversionFactorToBase != 1m)
         {
-            return Error.Validation("Product.BaseUnitFactorMustBeOne", "The base unit's conversion factor must be exactly 1.");
+            return Error.Validation("Product.BaseUnitFactorMustBeOne", "معامل تحويل الوحدة الأساسية لازم يكون 1.");
         }
 
         if (command.Units.Select(u => u.UnitName.Trim().ToUpperInvariant()).Distinct().Count() != command.Units.Count)
         {
-            return Error.Validation("Product.DuplicateUnitName", "Unit names must be unique within a product.");
+            return Error.Validation("Product.DuplicateUnitName", "في اسم وحدة مكرر بنفس الصنف.");
         }
 
         var unitNames = command.Units.Select(u => u.UnitName.Trim().ToUpperInvariant()).ToHashSet();
@@ -86,20 +86,20 @@ public static class CreateProductValidator
         {
             if (string.IsNullOrWhiteSpace(barcode.BarcodeValue))
             {
-                return Error.Validation("Product.BarcodeValueRequired", "Barcode value cannot be empty.");
+                return Error.Validation("Product.BarcodeValueRequired", "في باركود فاضي. اكتبه أو احذف سطره.");
             }
 
             if (!unitNames.Contains(barcode.UnitName.Trim().ToUpperInvariant()))
             {
                 return Error.Validation(
                     "Product.BarcodeUnitNotFound",
-                    $"Barcode '{barcode.BarcodeValue}' references unit '{barcode.UnitName}', which is not in the Units list.");
+                    $"الباركود '{barcode.BarcodeValue}' مربوط بوحدة '{barcode.UnitName}' وهي مش من وحدات الصنف.");
             }
         }
 
         if (command.Barcodes.Select(b => b.BarcodeValue.Trim()).Distinct().Count() != command.Barcodes.Count)
         {
-            return Error.Validation("Product.DuplicateBarcodeInRequest", "Barcode values must be unique within the request.");
+            return Error.Validation("Product.DuplicateBarcodeInRequest", "في باركود مكرر بنفس الصنف.");
         }
 
         return null;
@@ -143,7 +143,7 @@ public sealed class CreateProductHandler
         if (!categoryExists)
         {
             return Result.Failure<CreateProductResponse>(
-                Error.NotFound("Product.CategoryNotFound", $"Category '{command.CategoryId}' was not found."));
+                Error.NotFound("Product.CategoryNotFound", "التصنيف مش موجود."));
         }
 
         var requestedBarcodeValues = command.Barcodes.Select(b => b.BarcodeValue.Trim()).ToList();
@@ -161,7 +161,7 @@ public sealed class CreateProductHandler
             if (conflictingBarcode is not null)
             {
                 return Result.Failure<CreateProductResponse>(
-                    Error.Conflict("Product.BarcodeAlreadyExists", $"Barcode '{conflictingBarcode}' is already assigned to another product."));
+                    Error.Conflict("Product.BarcodeAlreadyExists", $"الباركود '{conflictingBarcode}' مستعمل لصنف تاني."));
             }
         }
 

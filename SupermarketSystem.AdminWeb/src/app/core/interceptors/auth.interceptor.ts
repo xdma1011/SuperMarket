@@ -1,7 +1,7 @@
 import { HttpInterceptorFn, HttpErrorResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, throwError } from 'rxjs';
+import { catchError, from, switchMap, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 
 /**
@@ -35,12 +35,26 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       const isUnauthorized = error instanceof HttpErrorResponse && error.status === 401;
       const isLoginRequest = req.url.includes('/auth/login');
 
-      if (isUnauthorized && !isLoginRequest) {
-        authService.forceLogoutLocally();
-        router.navigateByUrl('/login?sessionExpired=1');
+      if (!isUnauthorized || isLoginRequest || req.url.includes('/auth/refresh')) {
+        return throwError(() => error);
       }
 
-      return throwError(() => error);
+      const endSession = () => {
+        authService.forceLogoutLocally();
+        router.navigateByUrl('/login?sessionExpired=1');
+        return throwError(() => error);
+      };
+      if (!token) return endSession();
+
+      // 401 = السيرفر رفض قبل ما ينفّذ إشي، فإعادة نفس الطلب بتوكن جديد آمنة حتى للبيع والدفع. توكن اتجدد بطلب تاني؟ منستعمله.
+      const renewed = authService.accessToken();
+      const ready = renewed && renewed !== token ? Promise.resolve(true) : authService.refreshSession();
+      return from(ready).pipe(
+        switchMap(ok => ok
+          ? next(req.clone({ setHeaders: { Authorization: `Bearer ${authService.accessToken()}` } })).pipe(
+              catchError((again: unknown) => again instanceof HttpErrorResponse && again.status === 401 ? endSession() : throwError(() => again)))
+          : endSession())
+      );
     })
   );
 };

@@ -8,12 +8,7 @@ public sealed record GetCustomerQrTokenQuery(Guid CustomerId);
 
 public sealed record GetCustomerQrTokenResponse(string QrToken);
 
-/// <summary>
-/// ⚠️ مؤقت بلا تحقق هوية حقيقي (نفس تحذير OrderingEndpoints) - يفترض إن
-/// customerId المُرسَل صحيح بلا إثبات ملكية. لما تُفعَّل مصادقة الزبون
-/// الحقيقية (ICustomerAuthTokenService)، هاي الـquery المفروض تاخذ
-/// customerId من التوكن نفسه لا من الطلب.
-/// </summary>
+/// <summary>باركود هوية الزبون للكاشير. الـendpoint بيتأكد إن customerId هو صاحب التوكن.</summary>
 public sealed class GetCustomerQrTokenHandler
 {
     private readonly IApplicationDbContext _context;

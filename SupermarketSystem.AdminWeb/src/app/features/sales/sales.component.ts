@@ -4,6 +4,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { roundMoney } from '../../shared/utils/round-money';
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { SalesOperation, ReportsOperation, PaymentMethodsOperation } from '../../core/api/operations';
@@ -25,6 +27,12 @@ interface SaleInvoiceListItemDto {
   cashierName?: string | null;
   /** سحب شريك/صاحب المحل بسعر التكلفة (صفحة التلفون). */
   isAtCostWithdrawal?: boolean;
+  /** بيع لموظف بسعر التكلفة. */
+  employeeName?: string | null;
+  /** ثمنها على راتب الموظف - ما بتنقبض من هون. */
+  isDeductedFromSalary?: boolean;
+  /** الدين الفعلي بعد المرتجع والمسترجَع. */
+  remainingDebt: number;
 }
 
 interface SaleInvoiceDetailDto {
@@ -84,6 +92,7 @@ export class SalesComponent implements OnInit {
   readonly paymentModalOpen = signal(false);
   readonly paymentSubmitting = signal(false);
   readonly paymentError = signal<string | null>(null);
+  private readonly paymentRequestId = new StableRequestId();
   paymentTargetInvoice: SaleInvoiceListItemDto | null = null;
   paymentAmount: number | null = null;
   paymentMethodId = '';
@@ -234,9 +243,7 @@ export class SalesComponent implements OnInit {
   }
 
   remainingDebt(invoice: SaleInvoiceListItemDto): number {
-    // الملغاة (2): دفعاتها معكوسة بس الإجمالي باقي - مش دين حقيقي.
-    if (invoice.statusCode === 2) return 0;
-    return invoice.totalAmount - invoice.totalPaidAmount;
+    return invoice.isDeductedFromSalary ? 0 : invoice.remainingDebt;
   }
 
   openPaymentModal(invoice: SaleInvoiceListItemDto): void {
@@ -276,12 +283,13 @@ export class SalesComponent implements OnInit {
             paymentMethodId: this.paymentMethodId,
             amount: this.paymentAmount,
             externalReference: null,
-            clientRequestId: crypto.randomUUID()
+            clientRequestId: this.paymentRequestId.for([invoice.id, this.paymentMethodId, this.paymentAmount])
           },
           { id: invoice.id }
         )
       );
 
+      this.paymentRequestId.done();
       this.closePaymentModal();
       await this.loadInvoices();
     } catch (err: unknown) {

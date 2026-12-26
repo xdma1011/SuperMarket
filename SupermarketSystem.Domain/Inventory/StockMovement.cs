@@ -126,17 +126,17 @@ public class StockMovement : Entity, IBranchOwned
     {
         if (quantityBase <= 0)
         {
-            throw new DomainException("StockMovement quantity must be positive; direction is expressed by MovementType, not sign.");
+            throw new DomainException("الكمية لازم تكون أكبر من صفر.");
         }
 
         if (movementType == MovementType.WasteOut && wasteReason is null)
         {
-            throw new DomainException("WasteOut requires a WasteReason.");
+            throw new DomainException("اختار سبب التلف.");
         }
 
         if (isReplacedBySupplier && movementType != MovementType.WasteOut)
         {
-            throw new DomainException("Only WasteOut can be marked as replaced by supplier.");
+            throw new DomainException("\"مستبدَل من الشركة\" للتلف بس.");
         }
 
         NeedsReview = needsReview;
@@ -159,7 +159,7 @@ public class StockMovement : Entity, IBranchOwned
     {
         if (ReviewedAtUtc is not null)
         {
-            throw new DomainException("This movement has already been reviewed.");
+            throw new DomainException("الحركة هاي انراجعت من قبل.");
         }
 
         NeedsReview = false;

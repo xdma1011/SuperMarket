@@ -1,0 +1,249 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SupermarketSystem.IntegrationTests.Common;
+using Xunit;
+namespace SupermarketSystem.IntegrationTests.AuditProbe;
+
+/// Audit evidence recorder (scratch copy only): logs expected vs actual, never asserts business behaviour.
+[Collection(DatabaseCollection.Name)]
+public sealed class Probes : IntegrationTestBase
+{
+    public Probes(DatabaseFixture f) : base(f) { }
+    static readonly string Out = Environment.GetEnvironmentVariable("AUDIT_OUT")!;
+    static void Log(string id, string what, object? expected, object? actual) =>
+        File.AppendAllText(Out, $"{id} | {what} | expected={expected} | actual={actual}\n");
+    static decimal D(JsonElement e, string n) => e.GetProperty(n).GetDecimal();
+    Guid B => Fixture.TestBranchId;
+    HttpClient C = null!;
+    public override async Task InitializeAsync()
+    {
+        await base.InitializeAsync();
+        using var s = CreateScope(); await TestDataBuilder.EnsureDocumentSequencesProvisionedAsync(CreateDbContext(s), B);
+        C = await CreateAuthenticatedClientAsync();
+    }
+    async Task<(int Code, JsonElement J, string Raw)> Post(string url, object body, bool must = true)
+    {
+        var r = await C.PostAsJsonAsync("/api/v1" + url, body); var raw = await r.Content.ReadAsStringAsync();
+        if (must) Assert.True(r.IsSuccessStatusCode, $"{url}: {(int)r.StatusCode} {raw}");
+        return ((int)r.StatusCode, raw.StartsWith("{") || raw.StartsWith("[") ? JsonDocument.Parse(raw).RootElement : default, raw);
+    }
+    async Task<JsonElement> Get(string url)
+    {
+        var r = await C.GetAsync("/api/v1" + url); var raw = await r.Content.ReadAsStringAsync();
+        Assert.True(r.IsSuccessStatusCode, $"{url}: {(int)r.StatusCode} {raw}"); return JsonDocument.Parse(raw).RootElement;
+    }
+    async Task<(Guid P, Guid U)> Product(decimal price, decimal minStock = 0m, bool batch = false, Guid? branch = null)
+    {
+        using var s = CreateScope(); var db = CreateDbContext(s);
+        var (p, u) = await TestDataBuilder.CreateActiveProductAsync(db, "صنف " + Guid.NewGuid().ToString("N")[..8], isBatchTracked: batch, isComplimentaryAllowed: true);
+        await C.PostAsJsonAsync($"/api/v1/products/{p.Id}/branches", new { branchId = branch ?? B, sellingPrice = price, minimumStock = minStock, maximumStock = (decimal?)null });
+        return (p.Id, u.Id);
+    }
+    async Task<Guid> Supplier() { using var s = CreateScope(); return (await TestDataBuilder.CreateSupplierAsync(CreateDbContext(s), "مورد " + Guid.NewGuid().ToString("N")[..6])).Id; }
+    async Task<JsonElement> Buy(Guid p, Guid u, decimal q, decimal cost, string? batch = null, DateOnly? exp = null, bool must = true) =>
+        (await Post("/purchase-invoices", new { branchId = B, supplierId = await Supplier(), supplierInvoiceReference = "R" + Guid.NewGuid().ToString("N")[..8],
+            items = new[] { new { productId = p, productUnitId = u, quantity = q, unitCost = cost, existingProductBatchId = (Guid?)null, newBatchNumber = batch, newBatchExpiryDate = exp } } }, must)).J;
+    object Sale(Guid p, Guid u, decimal q, decimal pay, Guid? id = null, DateTime? at = null, Guid? batch = null, decimal lineDisc = 0, decimal invDisc = 0, Guid? customer = null, bool credit = false, Guid? method = null) => new
+    {
+        branchId = B, clientRequestId = id ?? Guid.NewGuid(), customerId = customer, invoiceLevelDiscountAmount = invDisc, allowCreditSale = credit, occurredAtUtc = at,
+        items = new[] { new { productId = p, productUnitId = u, quantity = q, manualDiscountAmount = lineDisc, productBatchId = batch } },
+        payments = pay == 0 ? Array.Empty<object>() : new object[] { new { paymentMethodId = method ?? TestDataBuilder.CashPaymentMethodId, amount = pay, externalReference = (string?)null, clientRequestId = Guid.NewGuid() } }
+    };
+    async Task<decimal> Stock(Guid p, Guid? branch = null) { using var s = CreateScope(); var b = branch ?? B; return await CreateDbContext(s).Stocks.IgnoreQueryFilters().Where(x => x.ProductId == p && x.BranchId == b).SumAsync(x => x.QuantityOnHand); }
+    Task<JsonElement> Pnl() { var n = DateTime.UtcNow.AddHours(3); return Get($"/finance/profit-statement?branchId={B}&year={n.Year}&month={n.Month}"); }
+    async Task<JsonElement> Close(decimal counted) => (await Post("/cash-closings", new { branchId = B, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = counted, countedDetails = Array.Empty<object>() })).J;
+
+    [Fact] public async Task E1()
+    {
+        var (p, u) = await Product(2m); await Buy(p, u, 100, 1m);
+        var emp = (await Post("/employees", new { branchId = B, fullName = "موظف", phone = (string?)null, monthlySalary = 300m, notes = (string?)null })).J;
+        var eid = (emp.TryGetProperty("employeeId", out var x) ? x : emp.GetProperty("id")).GetGuid();
+        var sale = (await Post("/sales/at-cost", new { branchId = B, clientRequestId = Guid.NewGuid(), items = new[] { new { productId = p, productUnitId = u, quantity = 10m } }, deductFromShare = true, paymentMethodId = (Guid?)null, employeeId = eid })).J;
+        var n = DateTime.UtcNow;
+        object Pay(int type, decimal amt, decimal ded) => new { type, amount = amt, advanceDeducted = ded, periodYear = n.Year, periodMonth = n.Month, paidFromDrawer = false, clientRequestId = Guid.NewGuid() };
+        var pay1 = await Post($"/employees/{eid}/payments", Pay(1, 300, 10), false); Log("E1", "salary 300 deduct goods 10", 201, pay1.Code + " " + (pay1.Code >= 400 ? pay1.Raw : ""));
+        Guid inv, line; using (var s = CreateScope()) { var db = CreateDbContext(s); var i = await db.SaleInvoices.IgnoreQueryFilters().Include(a => a.Items).SingleAsync(); inv = i.Id; line = i.Items.First().Id; }
+        await Post("/returns", new { originalSaleInvoiceId = inv, clientRequestId = Guid.NewGuid(), reason = 2, notes = (string?)null, items = new[] { new { saleInvoiceItemId = line, quantity = 10m } }, refunds = Array.Empty<object>() });
+        var list = await Get($"/employees?branchId={B}"); Log("E1", "outstanding after returning goods already deducted", "-10 (owed to employee)", D(list[0], "outstandingAdvance"));
+        var r = await Post($"/employees/{eid}/payments", Pay(1, 300, 0), false); Log("E1", "next salary 300, deduct 0", 201, r.Code + " " + r.Raw);
+        r = await Post($"/employees/{eid}/payments", Pay(2, 50, 0), false); Log("E1", "new advance 50", 201, r.Code + " " + r.Raw);
+    }
+    [Fact] public async Task F1()
+    {
+        var r = await Post("/finance/capital-transactions", new { branchId = B, type = 1, amount = 200m, occurredAtUtc = DateTime.UtcNow, notes = "نقد بالدرج", clientRequestId = Guid.NewGuid() });
+        var c = await Close(200m); Log("F1", "capital 200 cash physically in drawer, counted 200: expectedCash", 200, D(c, "expectedCash")); Log("F1", "variance", 0, D(c, "variance"));
+    }
+    [Fact] public async Task C1_OpeningFloat()
+    {
+        var (p, u) = await Product(10m); await Buy(p, u, 100, 5m);
+        await Post("/sales", Sale(p, u, 2, 20)); var c = await Close(20 + 50); Log("C1", "float 50 kept in drawer + sales 20: variance", 0, D(c, "variance"));
+        await Post("/sales", Sale(p, u, 1, 10)); c = await Close(10 + 50); Log("C1", "next shift same float 50 + sales 10: variance", 0, D(c, "variance"));
+    }
+    [Fact] public async Task S1()
+    {
+        var (p, u) = await Product(5m); await Buy(p, u, 10, 2m);
+        await Task.Delay(300); var sold = DateTime.UtcNow; await Task.Delay(300);
+        var st = (await Post("/stocktakes", new { branchId = B, includeAllProductsAtBranch = false, productIds = new[] { p } })).J; var sid = st.GetProperty("stocktakeId").GetGuid();
+        Guid item; using (var s = CreateScope()) item = (await CreateDbContext(s).Stocktakes.IgnoreQueryFilters().Include(x => x.Items).SingleAsync()).Items.Single().Id;
+        await Post($"/stocktakes/{sid}/items/{item}/count", new { countedQuantity = 7m });
+        await Post($"/stocktakes/{sid}/complete", new { }); await Post($"/stocktakes/{sid}/approve", new { });
+        await Post("/sales", Sale(p, u, 3, 15, at: sold));
+        Log("S1", "physical 7 after offline sale of 3 made before the count: system stock", 7, await Stock(p));
+        var pl = await Pnl(); Log("S1", "shortage value (nothing is missing)", 0, D(pl, "stocktakeShortageValue")); Log("S1", "net profit = 15 - COGS 6", 9, D(pl, "netProfit"));
+    }
+    [Fact] public async Task T1()
+    {
+        var (p, u) = await Product(5m); await Buy(p, u, 10, 2m); Guid d;
+        using (var s = CreateScope()) d = (await TestDataBuilder.CreateBranchAsync(CreateDbContext(s), "فرع تدقيق", "AUD1")).Id;
+        var before = D(await Get("/reports/inventory/capital-value"), "totalCapitalValue");
+        object Body() => new { sourceBranchId = B, destinationBranchId = d, items = new[] { new { productId = p, productUnitId = u, quantity = 4m, sourceProductBatchId = (Guid?)null } } };
+        var t = await Post("/stock-transfers", Body());
+        Log("T1", "company-wide inventory value before dispatch", 20, before); Log("T1", "after dispatch of 4 (still owned, in transit)", 20, D(await Get("/reports/inventory/capital-value"), "totalCapitalValue"));
+        await Post("/stock-transfers", Body(), false); Log("T2", "identical transfer re-sent (no idempotency key): source stock", 6, await Stock(p));
+    }
+    [Fact] public async Task R1()
+    {
+        var (p, u) = await Product(1m); await Buy(p, u, 100, 0.5m); Guid box;
+        using (var s = CreateScope()) { var db = CreateDbContext(s); var pr = await db.Products.Include(x => x.Units).SingleAsync(x => x.Id == p); var un = pr.AddUnit("كرتونة", 12m, false); db.Entry(un).State = EntityState.Added; await db.SaveChangesAsync(); box = un.Id; }
+        foreach (var (unit, pay) in new[] { (u, 1m), (box, 12m) }) await Post("/sales", Sale(p, unit, 1, pay));
+        List<(Guid I, Guid L, decimal A)> inv; using (var s = CreateScope()) inv = (await CreateDbContext(s).SaleInvoices.IgnoreQueryFilters().Include(x => x.Items).ToListAsync()).Select(i => (i.Id, i.Items.First().Id, i.TotalAmount)).ToList();
+        foreach (var i in inv) await Post("/returns", new { originalSaleInvoiceId = i.I, clientRequestId = Guid.NewGuid(), reason = 2, items = new[] { new { saleInvoiceItemId = i.L, quantity = 1m } }, refunds = new[] { new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = i.A, externalReference = (string?)null, clientRequestId = Guid.NewGuid() } } });
+        var n = DateTime.UtcNow; var r = await Get($"/reports/returns/frequency-by-product?branchId={B}&fromUtc={n.AddDays(-1):o}&toUtc={n.AddDays(1):o}");
+        Log("R1", "returned 1 piece + 1 carton of 12: totalQuantityReturned (pieces)", 13, D(r.GetProperty("items")[0], "totalQuantityReturned"));
+    }
+    [Fact] public async Task R2()
+    {
+        var (p, u) = await Product(1m, batch: true); await Buy(p, u, 5, 0.5m, "A", new DateOnly(2030, 1, 1)); await Buy(p, u, 7, 0.5m, "B", new DateOnly(2031, 1, 1));
+        var n = DateTime.UtcNow; var r = await Get($"/reports/products/stagnant?branchId={B}&fromUtc={n.AddDays(-30):o}");
+        Log("R2", "stagnant report rows for one product with two batches", "1 row, stock 12", $"{r.GetProperty("items").GetArrayLength()} rows, " + string.Join("/", r.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("currentStock").ToString())));
+    }
+    [Fact] public async Task R3()
+    {
+        await Product(1m, minStock: 5m); var r = await Get($"/reports/products/reorder-needed?branchId={B}");
+        Log("R3", "never-received product, minimum 5: rows in reorder report", 1, r.GetProperty("items").GetArrayLength());
+    }
+    [Fact] public async Task W1()
+    {
+        var (p, u) = await Product(1m); await Buy(p, u, 100, 0.5m); Guid d;
+        using (var s = CreateScope()) { var db = CreateDbContext(s); d = (await TestDataBuilder.CreateBranchAsync(db, "فرع تدقيق", "AUD1")).Id; await TestDataBuilder.CreateProductBranchAsync(db, p, d, 1m); await TestDataBuilder.SetStockAsync(db, p, d, 100m); }
+        await Post("/inventory/waste-issues", new { productId = p, productUnitId = u, branchId = d, quantity = 9m, reason = 2, clientRequestId = Guid.NewGuid() });
+        var r = await Post("/inventory/waste-issues", new { productId = p, productUnitId = u, branchId = B, quantity = 2m, reason = 2, clientRequestId = Guid.NewGuid() });
+        Log("W1", "waste 2 in branch A (9 in branch B), limit 10: flagged", false, r.J.GetProperty("flaggedForReview"));
+    }
+    [Fact] public async Task A1()
+    {
+        var (p, u) = await Product(2m, batch: true); await Buy(p, u, 5, 1m, "A", new DateOnly(2030, 1, 1)); var id = Guid.NewGuid();
+        object Body() => new { branchId = B, clientRequestId = id, items = new[] { new { productId = p, productUnitId = u, quantity = 5m } }, deductFromShare = false, paymentMethodId = TestDataBuilder.CashPaymentMethodId };
+        await Post("/sales/at-cost", Body()); var r = await Post("/sales/at-cost", Body(), false);
+        Log("A1", "retry of the same at-cost withdrawal after success", "2xx replay", r.Code + " " + r.Raw);
+    }
+    [Fact] public async Task P2()
+    {
+        var (p, u) = await Product(1m); await Buy(p, u, 1.111m, 0.3333m); 
+        using var s = CreateScope(); var i = await CreateDbContext(s).PurchaseInvoices.IgnoreQueryFilters().Include(x => x.Items).SingleAsync();
+        Log("P2", "purchase header total vs sum of lines", i.Items.Sum(x => x.LineTotal), i.TotalAmount); Log("P2", "payable is a payable amount (3 decimals)", Math.Round(i.TotalAmount, 3), i.TotalAmount);
+    }
+    [Fact] public async Task P6_PromoCapAndDiscountStacking()
+    {
+        var (p, u) = await Product(1m); await Buy(p, u, 100, 0.2m); var n = DateTime.UtcNow;
+        var pr = await Post($"/products/{p}/promotions", new { title = "3 ب 2", bundleQuantity = 3, bundlePrice = 2m, maxQuantityPerInvoice = 3m, startAtUtc = n.AddMinutes(-5), endAtUtc = n.AddDays(1), branchIds = new[] { B } }, false);
+        Log("P6", "promotion created", 201, pr.Code + (pr.Code >= 400 ? pr.Raw : ""));
+        object S(params decimal[] q) => new { branchId = B, clientRequestId = Guid.NewGuid(), customerId = (Guid?)null, invoiceLevelDiscountAmount = 0m, allowCreditSale = false, items = q.Select(x => new { productId = p, productUnitId = u, quantity = x, manualDiscountAmount = 0m }), payments = new[] { new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = 0.001m, clientRequestId = Guid.NewGuid() } } };
+        var one = await Post("/sales", S(6), false); var two = await Post("/sales", S(3, 3), false);
+        Log("P6", "6 pieces on one line, offer cap 3 per invoice", "5.000", one.Raw); Log("P6", "same 6 pieces split on two lines", "5.000", two.Raw);
+    }
+    [Fact] public async Task P6b()
+    {
+        var (p, u) = await Product(100m); await Buy(p, u, 100, 50m);
+        using (var s = CreateScope()) { await TestDataBuilder.SetSettingAsync(s, "Pos.AllowManualDiscount", true); await TestDataBuilder.SetSettingAsync(s, "Pos.MaxManualDiscountPercentage", 10m); }
+        var a = await Post("/sales", Sale(p, u, 1, 89, lineDisc: 11), false); var b = await Post("/sales", Sale(p, u, 1, 81, lineDisc: 10, invDisc: 9), false);
+        Log("P6b", "11% line discount with 10% cap", "rejected", a.Code); Log("P6b", "10% line + 10% invoice = 19% total with 10% cap", "rejected", b.Code);
+    }
+    [Fact] public async Task P10_NegativeStockCost()
+    {
+        var (p, u) = await Product(10m); await Buy(p, u, 1, 2m); await Post("/sales", Sale(p, u, 1, 10));
+        var r = await Post("/sales", Sale(p, u, 10, 100), false); await Buy(p, u, 10, 8m); var pl = await Pnl();
+        Log("P10", $"sell 11 (10 of them before stock arrives), bought 1@2 and 10@8: COGS (sale {r.Code})", 82, D(pl, "costOfGoodsSold"));
+        Log("P10", "purchases 82 = COGS + inventory; inventory value", 0, D(await Get($"/reports/inventory/capital-value?branchId={B}"), "totalCapitalValue"));
+    }
+    [Fact] public async Task P12_ExpenseCorrection()
+    {
+        var n = DateTime.UtcNow; var r = await Post("/finance/expenses", new { branchId = B, category = 1, amount = -90m, paymentDateUtc = n, periodYear = n.Year, periodMonth = n.Month }, false);
+        Log("P12", "reverse a mistyped 100 (should be 10) with a -90 expense", "some correction path", r.Code + " " + r.Raw);
+    }
+    [Fact] public async Task O1_ExpiredBatchAtCost()
+    {
+        var (p, u) = await Product(2m, batch: true); var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await Buy(p, u, 5, 1m, "OLD", today.AddDays(-10), false); await Buy(p, u, 5, 1.5m, "NEW", today.AddDays(300));
+        var r = await Post("/sales/at-cost", new { branchId = B, clientRequestId = Guid.NewGuid(), items = new[] { new { productId = p, productUnitId = u, quantity = 1m } }, deductFromShare = false, paymentMethodId = TestDataBuilder.CashPaymentMethodId }, false);
+        using var s = CreateScope(); var db = CreateDbContext(s); var rows = await db.ProductBatches.IgnoreQueryFilters().Select(x => new { x.BatchNumber, Q = db.Stocks.IgnoreQueryFilters().Where(k => k.ProductBatchId == x.Id).Sum(k => k.QuantityOnHand) }).ToListAsync();
+        Log("O1", $"at-cost of 1 unit, expired batch exists (status {r.Code})", "taken from NEW, or flagged", string.Join(",", rows.Select(x => x.BatchNumber + "=" + x.Q)));
+    }
+    [Fact] public async Task Q1_ClosingRace()
+    {
+        var (p, u) = await Product(10m); await Buy(p, u, 100, 5m); await Post("/sales", Sale(p, u, 5, 50));
+        var rs = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Post("/cash-closings", new { branchId = B, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = 50m, countedDetails = Array.Empty<object>(), clientRequestId = Guid.NewGuid() }, false)));
+        Log("Q1", "two cashiers close the same drawer simultaneously: total expected cash over closings", 50, string.Join(" + ", rs.Select(r => r.Code >= 400 ? "rejected " + r.Code : D(r.J, "expectedCash").ToString())));
+    }
+    [Fact] public async Task M1_ReturnInLaterMonth()
+    {
+        var (p, u) = await Product(10m); await Buy(p, u, 100, 5m); await Post("/sales", Sale(p, u, 4, 40)); var at = DateTime.UtcNow.AddMonths(-1);
+        Guid inv, line; using (var s = CreateScope()) { var db = CreateDbContext(s); var i = await db.SaleInvoices.IgnoreQueryFilters().Include(a => a.Items).SingleAsync(); inv = i.Id; line = i.Items.First().Id; await db.SaleInvoices.IgnoreQueryFilters().Where(x => x.Id == inv).ExecuteUpdateAsync(x => x.SetProperty(y => y.CreatedAtUtc, at)); }
+        var pr = at.AddHours(3); string url = $"/finance/profit-statement?branchId={B}&year={pr.Year}&month={pr.Month}"; var before = D(await Get(url), "netProfit");
+        await Post("/returns", new { originalSaleInvoiceId = inv, clientRequestId = Guid.NewGuid(), reason = 2, items = new[] { new { saleInvoiceItemId = line, quantity = 2m } }, refunds = new[] { new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = 20m, clientRequestId = Guid.NewGuid() } } });
+        Log("M1", "last month's profit after a return made today", before, D(await Get(url), "netProfit"));
+    }
+    /// Independent reconciliation: random operations, own ledger kept in this test, then compared to every report.
+    [Theory] [InlineData(11)] [InlineData(22)] [InlineData(33)] [InlineData(44)]
+    public async Task Z_Reconcile(int seed)
+    {
+        var rnd = new Random(seed); decimal R(decimal x) => Math.Round(x, 3, MidpointRounding.AwayFromZero);
+        var ps = new List<(Guid P, Guid U, decimal Price)>(); var qty = new Dictionary<Guid, decimal>(); var avg = new Dictionary<Guid, decimal>();
+        for (var i = 0; i < 4; i++) { var price = rnd.Next(300, 9000) / 1000m; var (p, u) = await Product(price); ps.Add((p, u, price)); qty[p] = 0; avg[p] = 0; }
+        decimal bought = 0, paidSup = 0, cash = 0; async Task BuyIt((Guid P, Guid U, decimal Price) x) { var q = rnd.Next(50, 200); var c = Math.Round(x.Price * rnd.Next(50, 90) / 100m, 3); var j = await Buy(x.P, x.U, q, c); bought += q * c; if (rnd.Next(2) == 0) { var a = R(q * c / 3); await Post($"/purchase-invoices/{j.GetProperty("purchaseInvoiceId").GetGuid()}/payments", new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = a, externalReference = (string?)null, clientRequestId = Guid.NewGuid() }); paidSup += a; cash -= a; } avg[x.P] = Math.Round((qty[x.P] * avg[x.P] + q * c) / (qty[x.P] + q), 6, MidpointRounding.AwayFromZero); qty[x.P] += q; }
+        foreach (var x in ps) await BuyIt(x);
+        Guid cust; using (var s = CreateScope()) cust = (await TestDataBuilder.CreateCustomerAsync(CreateDbContext(s), "زبون", "079" + rnd.Next(1000000, 9999999))).Id;
+        decimal rev = 0, ret = 0, cogs = 0, debt = 0, exp = 0, waste = 0; var sales = new List<(Guid Id, Guid Line, int I, decimal Q, decimal Total, decimal Cost, decimal Paid, decimal Returned, decimal RetQ, bool Void)>();
+        for (var k = 0; k < 60; k++)
+        {
+            var op = rnd.Next(100);
+            if (op < 55)
+            {
+                var i = rnd.Next(4); var x = ps[i]; var q = rnd.Next(1, 4000) / 1000m; if (qty[x.P] < q) { await BuyIt(x); }
+                var total = R(q * x.Price); if (total == 0) continue; var credit = rnd.Next(4) == 0; var paid = credit ? R(total * rnd.Next(0, 90) / 100m) : total;
+                var j = (await Post("/sales", Sale(x.P, x.U, q, paid, customer: credit ? cust : null, credit: credit))).J; if (D(j, "totalAmount") != total) Log("Z" + seed, "sale total", total, D(j, "totalAmount"));
+                Guid line, id = j.GetProperty("saleInvoiceId").GetGuid(); using (var s = CreateScope()) line = (await CreateDbContext(s).SaleInvoices.IgnoreQueryFilters().Include(a => a.Items).SingleAsync(a => a.Id == id)).Items.Single().Id;
+                sales.Add((id, line, i, q, total, avg[x.P], paid, 0, 0, false)); qty[x.P] -= q; rev += total; cogs += q * avg[x.P]; cash += paid; debt += total - paid;
+            }
+            else if (op < 72 && sales.Count > 0)
+            {
+                var n = rnd.Next(sales.Count); var x = sales[n]; if (x.Void || x.RetQ >= x.Q) continue; var q = rnd.Next(2) == 0 ? x.Q - x.RetQ : Math.Min(x.Q - x.RetQ, Math.Max(0.001m, Math.Round((x.Q - x.RetQ) / 3, 3)));
+                decimal V(decimal r) => r >= x.Q ? x.Total : R(x.Total * r / x.Q); var v = V(x.RetQ + q) - V(x.RetQ); var before = x.Total - x.Returned - x.Paid; if (before < 0) before = 0; var refund = Math.Max(0, v - before);
+                var r = await Post("/returns", new { originalSaleInvoiceId = x.Id, clientRequestId = Guid.NewGuid(), reason = 1, items = new[] { new { saleInvoiceItemId = x.Line, quantity = q } }, refunds = refund == 0 ? Array.Empty<object>() : new object[] { new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = refund, clientRequestId = Guid.NewGuid() } } }, false);
+                if (r.Code >= 400) { Log("Z" + seed, $"return v={v} refund={refund}", "2xx", r.Code + r.Raw); continue; }
+                var P = ps[x.I].P; avg[P] = Math.Round((qty[P] * avg[P] + q * x.Cost) / (qty[P] + q), 6, MidpointRounding.AwayFromZero); qty[P] += q; ret += v; cogs -= q * x.Cost; cash -= refund; debt -= v - refund;
+                sales[n] = x with { Returned = x.Returned + v, RetQ = x.RetQ + q, Paid = x.Paid - refund };
+            }
+            else if (op < 80 && sales.Count > 0)
+            {
+                var n = rnd.Next(sales.Count); var x = sales[n]; if (x.Void || x.RetQ > 0) continue;
+                var r = await Post($"/sales/{x.Id}/void", new { reason = 1, notes = (string?)null }, false); if (r.Code >= 400) { Log("Z" + seed, "void", "2xx", r.Code + r.Raw); continue; }
+                var P = ps[x.I].P; avg[P] = Math.Round((qty[P] * avg[P] + x.Q * x.Cost) / (qty[P] + x.Q), 6, MidpointRounding.AwayFromZero); qty[P] += x.Q; rev -= x.Total; cogs -= x.Q * x.Cost; cash -= x.Paid; debt -= x.Total - x.Paid; sales[n] = x with { Void = true };
+            }
+            else if (op < 86 && sales.Any(a => !a.Void && a.Total - a.Returned - a.Paid > 0))
+            {
+                var n = sales.FindIndex(a => !a.Void && a.Total - a.Returned - a.Paid > 0); var x = sales[n]; var due = x.Total - x.Returned - x.Paid; var pay = Math.Max(0.001m, R(due / 2));
+                await Post($"/sales/{x.Id}/payments", new { paymentMethodId = TestDataBuilder.CashPaymentMethodId, amount = pay, externalReference = (string?)null, clientRequestId = Guid.NewGuid() }); cash += pay; debt -= pay; sales[n] = x with { Paid = x.Paid + pay };
+            }
+            else if (op < 93) { var a = rnd.Next(100, 3000) / 1000m; var dr = rnd.Next(2) == 0; var n = DateTime.UtcNow.AddHours(3); await Post("/finance/expenses", new { branchId = B, category = 5, amount = a, paymentDateUtc = DateTime.UtcNow, periodYear = n.Year, periodMonth = n.Month, paidFromDrawer = dr }); exp += a; if (dr) cash -= a; }
+            else { var x = ps[rnd.Next(4)]; await Post("/inventory/waste-issues", new { productId = x.P, productUnitId = x.U, branchId = B, quantity = 1m, reason = 2, clientRequestId = Guid.NewGuid() }); qty[x.P] -= 1; waste += avg[x.P]; }
+        }
+        var pl = await Pnl(); string T(decimal v) => v.ToString("0.000"); void Cmp(string w, decimal e, decimal a) => Log("Z" + seed, w + (Math.Abs(e - a) < 0.0015m ? " OK" : " MISMATCH"), T(e), T(a));
+        Cmp("net revenue", rev - ret, D(pl, "netRevenue")); Cmp("COGS", cogs, D(pl, "costOfGoodsSold")); Cmp("expenses", exp, D(pl, "totalExpenses")); Cmp("waste", waste, D(pl, "wasteLossValue")); Cmp("net profit", rev - ret - cogs - exp - waste, D(pl, "netProfit"));
+        foreach (var x in ps) Cmp("stock qty", qty[x.P], await Stock(x.P)); Cmp("inventory value", ps.Sum(x => qty[x.P] * avg[x.P]), D(await Get($"/reports/inventory/capital-value?branchId={B}"), "totalCapitalValue"));
+        Cmp("customer debts", debt, D(await Get("/sales/customer-debts"), "grandTotalDebt")); Cmp("supplier debts", bought - paidSup, D(await Get("/purchase-invoices/supplier-debts"), "grandTotalDebt"));
+        var c1 = await Close(R(cash)); Cmp("expected cash at closing", cash, D(c1, "expectedCash"));
+    }
+}

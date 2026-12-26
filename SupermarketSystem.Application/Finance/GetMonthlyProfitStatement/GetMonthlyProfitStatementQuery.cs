@@ -61,7 +61,7 @@ public sealed record ExpenseByTypeDto(Guid? ExpenseTypeId, string TypeName, deci
 /// - WasteLossValue: قرار صاحب المشروع (24/9/2026) - التلف/الهلاك
 ///   (`MovementType.WasteOut`) خسارة بشهر حدوثه، **إلا** لو مستبدَل من
 ///   الشركة (`IsReplacedBySupplier` - الشركة عوّضت، فما في خسارة على المحل).
-///   نفس تقييم فروقات الجرد بالضبط (تكلفة دفعة/متوسط مرجّح حتى نهاية الشهر،
+///   نفس تقييم فروقات الجرد بالضبط (تكلفة دفعة/متوسط الرف لحظة الحركة،
 ///   محسوب لحظيًا لا مجمَّد)، و`WasteMovementsExcludedNoCostHistory` نفس
 ///   فلسفة الاستبعاد (بلا تاريخ شراء = مستبعد، لا تكلفة صفر).
 /// - ComplimentaryCostValue: قرار صاحب المشروع (29/9/2026، "اكيد تنحسب وضروري مشان الكشف يكون واضح") -
@@ -85,14 +85,14 @@ public sealed class GetMonthlyProfitStatementHandler
         if (query.Month is < 1 or > 12)
         {
             return Result.Failure<GetMonthlyProfitStatementResponse>(
-                Error.Validation("ProfitStatement.InvalidMonth", "Month must be between 1 and 12."));
+                Error.Validation("ProfitStatement.InvalidMonth", "الشهر لازم يكون بين 1 و12."));
         }
 
         var branchExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == query.BranchId, cancellationToken);
         if (!branchExists)
         {
             return Result.Failure<GetMonthlyProfitStatementResponse>(
-                Error.NotFound("ProfitStatement.BranchNotFound", $"Branch '{query.BranchId}' was not found."));
+                Error.NotFound("ProfitStatement.BranchNotFound", "الفرع مش موجود."));
         }
 
         // الشهر بتوقيت المحل (29/9/2026) - بيعة الساعة 1 الصبح بأول الشهر (محلي) من الشهر الجديد، مش القديم.
@@ -192,7 +192,7 @@ public sealed class GetMonthlyProfitStatementHandler
                             || (m.MovementType == MovementType.WasteOut && !m.IsReplacedBySupplier)
                             || m.MovementType == MovementType.ComplimentaryOut)
                         && m.OccurredAtUtc >= periodStartUtc && m.OccurredAtUtc < periodEndUtc)
-            .Select(m => new { m.MovementType, m.ProductId, m.ProductBatchId, m.QuantityBase })
+            .Select(m => new { m.MovementType, m.ProductId, m.ProductBatchId, m.QuantityBase, m.OccurredAtUtc })
             .ToListAsync(cancellationToken);
 
         if (movements.Count == 0)
@@ -200,9 +200,9 @@ public sealed class GetMonthlyProfitStatementHandler
             return new InventoryValuation(0m, 0m, 0, 0m, 0, 0m, 0);
         }
 
-        // تكلفة الحبة (دفعة أو متوسط مرجّح لحد نهاية الشهر) - نفس مصدر ملخّص الضيافة الشهري.
+        // تكلفة الحبة (دفعة أو متوسط الرف لحظة الحركة) - نفس مصدر ملخّص الضيافة الشهري.
         var costs = await MovementUnitCosts.LoadWithEstimatesAsync(
-            _context, movements.Select(m => (m.ProductId, m.ProductBatchId)).ToList(), periodEndUtc, cancellationToken,
+            _context, movements.Select(m => (m.ProductId, m.ProductBatchId, m.OccurredAtUtc)).ToList(), periodEndUtc, cancellationToken,
             branchId, estimatedMarginPercent);
         var unitCostOf = costs.UnitCostOf;
         var estimatedMovements = 0;
@@ -217,7 +217,7 @@ public sealed class GetMonthlyProfitStatementHandler
 
         foreach (var movement in movements)
         {
-            var unitCost = unitCostOf(movement.ProductId, movement.ProductBatchId);
+            var unitCost = unitCostOf(movement.ProductId, movement.ProductBatchId, movement.OccurredAtUtc);
 
             var isWaste = movement.MovementType == MovementType.WasteOut;
             var isComplimentary = movement.MovementType == MovementType.ComplimentaryOut;

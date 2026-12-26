@@ -32,6 +32,15 @@ public class Customer : AuditableEntity, ISoftDeletable, IHasRowVersion
         Email = email;
     }
 
+    /// <summary>اسم كتبه الزبون بأول طلب - بينحط بس لو ما إله اسم (اسمه لسا رقمه)، اسم سجّله المحل ما بيتغيّر من التطبيق.</summary>
+    public void NameFromApp(string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name) && FullName == Phone)
+        {
+            FullName = name.Trim();
+        }
+    }
+
     public CustomerNote AddNote(string text)
     {
         var note = new CustomerNote(Id, text);

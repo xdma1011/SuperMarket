@@ -48,8 +48,11 @@ public sealed class CompleteDeliveryHandler
                 Error.Forbidden("Order.NotAssignedToDriver", "هذا الطلب غير مسنَد لك."));
         }
 
-        var payment = new CompleteOrderPaymentDto(command.PaymentMethodId, command.AmountCollected, ExternalReference: null);
-        var completeOrderCommand = new CompleteOrderCommand(command.OrderId, new[] { payment }, command.ClientRequestId);
+        // كوبون غطّى الطلب كله = ما في مبلغ يتحصّل، فبلا دفعة (دفعة بصفر بتنرفض).
+        var payments = command.AmountCollected == 0
+            ? Array.Empty<CompleteOrderPaymentDto>()
+            : new[] { new CompleteOrderPaymentDto(command.PaymentMethodId, command.AmountCollected, ExternalReference: null) };
+        var completeOrderCommand = new CompleteOrderCommand(command.OrderId, payments, command.ClientRequestId);
 
         return await _completeOrderHandler.HandleAsync(completeOrderCommand, cancellationToken);
     }

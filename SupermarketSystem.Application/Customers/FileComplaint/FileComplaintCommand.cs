@@ -5,7 +5,7 @@ using SupermarketSystem.Domain.Customers;
 
 namespace SupermarketSystem.Application.Customers.FileComplaint;
 
-/// <summary>⚠️ نفس تحذير PlaceOrderCommand - CustomerId هون لازم يجي من طبقة مصادقة حقيقية لاحقًا، مؤقتًا بلا تحقق.</summary>
+/// <summary>CustomerId = صاحب التوكن (الـendpoint بيحطه)، والطلب المذكور لازم يكون إله.</summary>
 public sealed record FileComplaintCommand(Guid CustomerId, Guid? OrderId, string Text);
 
 public sealed record FileComplaintResponse(Guid ComplaintId);
@@ -34,7 +34,8 @@ public sealed class FileComplaintHandler
 
         if (command.OrderId is { } orderId)
         {
-            var orderExists = await _context.Orders.AsNoTracking().AnyAsync(o => o.Id == orderId, cancellationToken);
+            var orderExists = await _context.Orders.IgnoreQueryFilters().AsNoTracking()
+                .AnyAsync(o => o.Id == orderId && o.CustomerId == command.CustomerId, cancellationToken);
             if (!orderExists)
             {
                 return Result.Failure<FileComplaintResponse>(Error.NotFound("Complaint.OrderNotFound", $"الطلب '{orderId}' غير موجود."));

@@ -1,4 +1,4 @@
-﻿// تكامل حقيقي: خدمات التطبيق نفسها (ApiClient/BranchService/CatalogService/AuthService/OrderService/...) ضد API شغّال
+// تكامل حقيقي: خدمات التطبيق نفسها (ApiClient/BranchService/CatalogService/AuthService/OrderService/...) ضد API شغّال
 // على قاعدة اختبار. ما بتشتغل إلا لما ينبعت --dart-define=RUN_API_TESTS=true (و API_BASE_URL للعنوان)، مثلًا:
 //   flutter test test/integration --dart-define=RUN_API_TESTS=true --dart-define=API_BASE_URL=http://localhost:5000/api/v1
 // التخزين الآمن (Keychain/Keystore) ما إله plugin بالاختبار، فبنستعمل الـmock الرسمي تبع flutter_secure_storage.
@@ -15,6 +15,10 @@ import 'package:supermarket_customer_app/services/coupon_service.dart';
 import 'package:supermarket_customer_app/services/order_service.dart';
 
 const runApiTests = bool.fromEnvironment('RUN_API_TESTS');
+
+/// دخول زبون حقيقي: رقم مربوط بتلغرام والكود اللي وصله. بلاهم الاختبار بيتأكد إن الطلب بلا دخول مرفوض (401) وبيوقف.
+const customerPhone = String.fromEnvironment('TEST_CUSTOMER_PHONE');
+const customerCode = String.fromEnvironment('TEST_CUSTOMER_CODE');
 
 void main() {
   // بلا TestWidgetsFlutterBinding: بيحوّل كل طلب HTTP لـ400 وهمي.
@@ -45,8 +49,15 @@ void main() {
     final cart = [CartItem(product: picked[0], quantity: 2), if (picked.length > 1) CartItem(product: picked[1], quantity: 1)];
     final expectedTotal = cart.fold<double>(0, (s, c) => s + c.estimatedLineTotal);
 
-    final orderId = await OrderService.instance.placeOrder(
-      customerPhone: phone, customerName: 'زبون فلاتر', branchId: branch.id, deliveryNote: 'اختبار تكامل', items: cart);
+    Future<String> place() => OrderService.instance.placeOrder(
+        customerName: 'زبون فلاتر', branchId: branch.id, deliveryNote: 'اختبار تكامل', items: cart);
+
+    await expectLater(place(), throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 401)),
+        reason: 'طلب بلا دخول لازم ينرفض');
+    if (customerPhone.isEmpty || customerCode.isEmpty) return;
+
+    await AuthService.instance.verifyOtp(phone: customerPhone, code: customerCode);
+    final orderId = await place();
     expect(orderId, isNotEmpty);
 
     final detail = await OrderService.instance.getOrderDetail(orderId);

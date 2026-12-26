@@ -45,7 +45,7 @@ public class StockTransfer : AuditableEntity, IHasRowVersion
     {
         if (sourceBranchId == destinationBranchId)
         {
-            throw new DomainException("Source and destination branches must be different.");
+            throw new DomainException("فرع الإرسال وفرع الاستلام لازم يكونوا مختلفين.");
         }
 
         SourceBranchId = sourceBranchId;
@@ -63,9 +63,9 @@ public class StockTransfer : AuditableEntity, IHasRowVersion
     /// </summary>
     public StockTransferItem AddItem(
         Guid productId, Guid productUnitId, decimal quantityBase,
-        Guid? sourceProductBatchId, string? batchNumber, DateOnly? batchExpiryDate)
+        Guid? sourceProductBatchId, string? batchNumber, DateOnly? batchExpiryDate, decimal? baseUnitCost = null)
     {
-        var item = new StockTransferItem(Id, productId, productUnitId, quantityBase, sourceProductBatchId, batchNumber, batchExpiryDate);
+        var item = new StockTransferItem(Id, productId, productUnitId, quantityBase, sourceProductBatchId, batchNumber, batchExpiryDate, baseUnitCost);
         _items.Add(item);
         return item;
     }
@@ -74,7 +74,7 @@ public class StockTransfer : AuditableEntity, IHasRowVersion
     {
         if (Status != StockTransferStatus.Dispatched)
         {
-            throw new DomainException("Only a dispatched transfer can be received.");
+            throw new DomainException("النقل هاد مش بانتظار الاستلام.");
         }
 
         Status = StockTransferStatus.Received;
@@ -94,6 +94,9 @@ public class StockTransferItem : Entity
     public string? BatchNumber { get; private set; }
     public DateOnly? BatchExpiryDate { get; private set; }
 
+    /// <summary>تكلفة الحبة بالفرع المصدر لحظة الإرسال - بتترحّل للوجهة. null = غير معروفة (أو نقل قبل هالإضافة).</summary>
+    public decimal? BaseUnitCost { get; private set; }
+
     /// <summary>يُعبَّى وقت الاستلام فقط - الدفعة المطابقة (موجودة أو جديدة) بالفرع الوجهة.</summary>
     public Guid? DestinationProductBatchId { get; private set; }
 
@@ -101,11 +104,11 @@ public class StockTransferItem : Entity
 
     internal StockTransferItem(
         Guid stockTransferId, Guid productId, Guid productUnitId, decimal quantityBase,
-        Guid? sourceProductBatchId, string? batchNumber, DateOnly? batchExpiryDate)
+        Guid? sourceProductBatchId, string? batchNumber, DateOnly? batchExpiryDate, decimal? baseUnitCost)
     {
         if (quantityBase <= 0)
         {
-            throw new DomainException("Transfer quantity must be positive.");
+            throw new DomainException("كمية النقل لازم تكون أكبر من صفر.");
         }
 
         StockTransferId = stockTransferId;
@@ -115,6 +118,7 @@ public class StockTransferItem : Entity
         SourceProductBatchId = sourceProductBatchId;
         BatchNumber = batchNumber;
         BatchExpiryDate = batchExpiryDate;
+        BaseUnitCost = baseUnitCost;
     }
 
     public void SetDestinationBatch(Guid destinationProductBatchId) => DestinationProductBatchId = destinationProductBatchId;

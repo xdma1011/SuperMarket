@@ -22,7 +22,7 @@ public class Complaint : AuditableEntity
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            throw new DomainException("Complaint text is required.");
+            throw new DomainException("اكتب نص الشكوى.");
         }
 
         CustomerId = customerId;
@@ -34,7 +34,7 @@ public class Complaint : AuditableEntity
     {
         if (IsResolved)
         {
-            throw new DomainException("This complaint has already been resolved.");
+            throw new DomainException("الشكوى هاي انحلّت من قبل.");
         }
 
         IsResolved = true;

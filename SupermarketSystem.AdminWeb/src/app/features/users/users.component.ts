@@ -3,9 +3,11 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { BranchesOperation, UsersOperation } from '../../core/api/operations';
+import { ListSearchComponent, searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 
 interface BranchListItemDto {
@@ -51,7 +53,7 @@ interface CreateUserResponse {
 @Component({
   selector: 'app-users',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ListSearchComponent],
   templateUrl: './users.component.html',
   styleUrl: './users.component.css'
 })
@@ -96,7 +98,8 @@ export class UsersComponent implements OnInit {
       const result = await this.listRequest.run(
         this.apiClient.get<PagedResult<UserItemDto>>(ApiController.Users, UsersOperation.List, undefined, {
           pageNumber: this.pageNumber(),
-          pageSize: this.pageSize()
+          pageSize: this.pageSize(),
+          search: this.search || undefined
         })
       );
       this.users.set(result.items);
@@ -107,6 +110,14 @@ export class UsersComponent implements OnInit {
     } finally {
       this.loading.set(false);
     }
+  }
+
+  search = searchFromRoute();
+
+  onSearch(value: string): void {
+    this.search = value;
+    this.pageNumber.set(1);
+    void this.loadUsers();
   }
 
   onPageChanged(event: { pageNumber: number; pageSize: number }): void {
@@ -132,7 +143,7 @@ export class UsersComponent implements OnInit {
   private async loadBranches(): Promise<void> {
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<{ items: BranchListItemDto[] }>(ApiController.Branches, BranchesOperation.List)
+        allPages<{ items: BranchListItemDto[] }>(this.apiClient, ApiController.Branches, BranchesOperation.List)
       );
       this.branches.set(result.items.filter(b => b.isActive));
       if (result.items.length > 0 && !this.selectedBranchId) {
@@ -197,6 +208,11 @@ export class UsersComponent implements OnInit {
             isActive: this.isActive
           }, { userId: this.editingUserId })
         );
+        if (this.password) {
+          await firstValueFrom(
+            this.apiClient.post(ApiController.Users, UsersOperation.ResetPassword, { newPassword: this.password }, { userId: this.editingUserId })
+          );
+        }
       } else {
         await firstValueFrom(
           this.apiClient.post<CreateUserResponse>(ApiController.Users, UsersOperation.Create, {

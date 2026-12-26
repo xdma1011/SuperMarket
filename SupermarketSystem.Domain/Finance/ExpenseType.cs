@@ -39,7 +39,7 @@ public class ExpenseType : Entity
         var trimmed = name?.Trim() ?? string.Empty;
         if (trimmed.Length == 0 || trimmed.Length > MaxNameLength)
         {
-            throw new DomainException($"Expense type name must be 1-{MaxNameLength} characters.");
+            throw new DomainException($"اسم نوع المصروف لازم يكون بين حرف و{MaxNameLength} حرف.");
         }
 
         Name = trimmed;

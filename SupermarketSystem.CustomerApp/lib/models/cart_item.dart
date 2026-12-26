@@ -1,3 +1,4 @@
+import '../utils/formatting.dart';
 import 'product.dart';
 
 /// عربة التسوّق محليًا فقط بالتطبيق - السعر النهائي دائمًا من السيرفر
@@ -9,5 +10,5 @@ class CartItem {
 
   CartItem({required this.product, this.quantity = 1});
 
-  double get estimatedLineTotal => product.price * quantity;
+  double get estimatedLineTotal => roundMoney(product.price * quantity);
 }

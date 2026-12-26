@@ -128,6 +128,72 @@ public sealed class CustomerOtpFlowTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task ربط_تلغرام_بالصيغة_الدولية_بيشتغل_مع_رقم_مكتوب_محلي_ولنفس_زبون_الكاشير()
+    {
+        using var scope = CreateScope();
+        var db = CreateDbContext(scope);
+        var existing = new Customer("أبو خالد", "962794000010", null);
+        db.Customers.Add(existing);
+        db.TelegramChatLinks.Add(new TelegramChatLink("962794000010", "111", DateTime.UtcNow)); // ربط قديم قبل توحيد الصيغة
+        await db.SaveChangesAsync();
+        await scope.ServiceProvider.GetRequiredService<LinkTelegramContactHandler>()
+            .HandleAsync(new LinkTelegramContactCommand("222", "+962794000010"), CancellationToken.None);
+        Assert.Equal("222", Assert.Single(db.TelegramChatLinks).ChatId);
+
+        var requested = await scope.ServiceProvider.GetRequiredService<RequestCustomerOtpHandler>()
+            .HandleAsync(new RequestCustomerOtpCommand("٠٧٩ ٤٠٠-٠٠١٠"), CancellationToken.None);
+        Assert.True(requested.Value.TelegramLinked);
+
+        db.CustomerOtpCodes.Add(new CustomerOtpCode("0794000010", HashCode("424242"), DateTime.UtcNow.AddSeconds(1), DateTime.UtcNow.AddMinutes(5)));
+        await db.SaveChangesAsync();
+        var login = await scope.ServiceProvider.GetRequiredService<VerifyCustomerOtpHandler>()
+            .HandleAsync(new VerifyCustomerOtpCommand("0794000010", "424242"), CancellationToken.None);
+        Assert.Equal(existing.Id, login.Value.CustomerId);
+
+        // نفس آخر 9 أرقام بس دولة تانية = شخص تاني، ما بيوصله كود غيره.
+        var foreign = await scope.ServiceProvider.GetRequiredService<RequestCustomerOtpHandler>()
+            .HandleAsync(new RequestCustomerOtpCommand("+20794000010"), CancellationToken.None);
+        Assert.False(foreign.Value.TelegramLinked);
+    }
+
+    [Fact]
+    public async Task تخمين_الكود_بيوقف_بعد_خمس_محاولات_حتى_لو_كلها_بنفس_اللحظة()
+    {
+        const string phone = "0794000011";
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            db.CustomerOtpCodes.Add(new CustomerOtpCode(phone, HashCode("777777"), DateTime.UtcNow, DateTime.UtcNow.AddMinutes(5)));
+            await db.SaveChangesAsync();
+        }
+
+        async Task<bool> TryAsync(string code)
+        {
+            using var own = CreateScope();
+            return (await own.ServiceProvider.GetRequiredService<VerifyCustomerOtpHandler>()
+                .HandleAsync(new VerifyCustomerOtpCommand(phone, code), CancellationToken.None)).IsSuccess;
+        }
+
+        Assert.DoesNotContain(true, await Task.WhenAll(Enumerable.Range(0, 12).Select(i => TryAsync($"10000{i:00}"[..6]))));
+        using var check = CreateScope();
+        Assert.Equal(CustomerOtpCode.MaxAttempts, CreateDbContext(check).CustomerOtpCodes.Single().Attempts);
+        Assert.False(await TryAsync("777777")); // حتى الصح ما عاد ينفع - لازم كود جديد
+    }
+
+    [Fact]
+    public async Task أكواد_كتيرة_لنفس_الرقم_بتوقف()
+    {
+        using var scope = CreateScope();
+        var db = CreateDbContext(scope);
+        db.TelegramChatLinks.Add(new TelegramChatLink("0794000012", "333", DateTime.UtcNow));
+        await db.SaveChangesAsync();
+        var handler = scope.ServiceProvider.GetRequiredService<RequestCustomerOtpHandler>();
+        for (var i = 0; i < 5; i++)
+            Assert.True((await handler.HandleAsync(new RequestCustomerOtpCommand("0794000012"), CancellationToken.None)).IsSuccess);
+        Assert.Equal("CustomerOtp.TooManyCodes", (await handler.HandleAsync(new RequestCustomerOtpCommand("0794000012"), CancellationToken.None)).Error?.Code);
+    }
+
+    [Fact]
     public async Task تحقق_بكود_منتهي_الصلاحية_يفشل()
     {
         const string phone = "0794000006";

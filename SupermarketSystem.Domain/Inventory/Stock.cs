@@ -45,7 +45,7 @@ public class Stock : Entity, IBranchOwned, IHasRowVersion
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Increase quantity must be positive.");
+            throw new DomainException("الكمية لازم تكون أكبر من صفر.");
         }
 
         QuantityOnHand += quantity;
@@ -61,12 +61,12 @@ public class Stock : Entity, IBranchOwned, IHasRowVersion
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Decrease quantity must be positive.");
+            throw new DomainException("الكمية لازم تكون أكبر من صفر.");
         }
 
         if (QuantityOnHand - quantity < 0)
         {
-            throw new DomainException("This operation would result in negative stock, which is disallowed by default policy.");
+            throw new DomainException("الكمية بالمخزون ما بتكفي.");
         }
 
         QuantityOnHand -= quantity;

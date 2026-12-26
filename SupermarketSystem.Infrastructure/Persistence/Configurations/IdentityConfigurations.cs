@@ -852,6 +852,24 @@ public class UserSessionConfiguration : IEntityTypeConfiguration<UserSession>
     }
 }
 
+public class UserPasskeyConfiguration : IEntityTypeConfiguration<UserPasskey>
+{
+    public void Configure(EntityTypeBuilder<UserPasskey> builder)
+    {
+        builder.ToTable("UserPasskeys");
+        builder.HasKey(p => p.Id);
+        builder.Property(p => p.CredentialId).IsRequired().HasMaxLength(UserPasskey.MaxCredentialIdLength);
+        builder.Property(p => p.PublicKey).IsRequired().HasMaxLength(UserPasskey.MaxPublicKeyLength);
+        builder.Property(p => p.RpId).IsRequired().HasMaxLength(253);
+        builder.Property(p => p.DeviceName).HasMaxLength(100);
+        builder.Property(p => p.CreatedAtUtc).HasColumnType("datetime2").IsRequired();
+        builder.Property(p => p.LastUsedAtUtc).HasColumnType("datetime2");
+        builder.HasIndex(p => p.CredentialId).IsUnique();
+        builder.HasIndex(p => p.UserId);
+        builder.HasOne<User>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 public class UserDeviceConfiguration : IEntityTypeConfiguration<UserDevice>
 {
     public void Configure(EntityTypeBuilder<UserDevice> builder)

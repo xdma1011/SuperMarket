@@ -46,6 +46,7 @@ public interface IApplicationDbContext
     DbSet<UserLoginLog> UserLoginLogs { get; }
     DbSet<UserDevice> UserDevices { get; }
     DbSet<UserSession> UserSessions { get; }
+    DbSet<UserPasskey> UserPasskeys { get; }
 
     // Branches
     DbSet<Branch> Branches { get; }
@@ -63,6 +64,7 @@ public interface IApplicationDbContext
     DbSet<ProductBatch> ProductBatches { get; }
     DbSet<StockMovement> StockMovements { get; }
     DbSet<Stock> Stocks { get; }
+    DbSet<ShelfCostEntry> ShelfCostEntries { get; }
     DbSet<Stocktake> Stocktakes { get; }
     DbSet<StocktakeItem> StocktakeItems { get; }
     DbSet<StockTransfer> StockTransfers { get; }

@@ -35,9 +35,14 @@ public sealed class GetUsersHandler
     {
         var paging = query.Paging.Normalized();
 
-        var usersQuery = _context.Users.AsNoTracking().IgnoreQueryFilters()
-            .Where(u => !u.IsDeleted)
-            .OrderBy(u => u.FullName);
+        var users = _context.Users.AsNoTracking().IgnoreQueryFilters().Where(u => !u.IsDeleted);
+        if (!string.IsNullOrWhiteSpace(paging.Search))
+        {
+            var pattern = $"%{paging.Search.Trim()}%";
+            users = users.Where(u => EF.Functions.Like(u.FullName, pattern) || EF.Functions.Like(u.Username, pattern));
+        }
+
+        var usersQuery = users.OrderBy(u => u.FullName);
 
         var totalCount = await usersQuery.CountAsync(cancellationToken);
 

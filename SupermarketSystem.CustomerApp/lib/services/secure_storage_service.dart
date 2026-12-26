@@ -13,6 +13,7 @@ class SecureStorageService {
   static const _customerIdKey = 'customer_id';
   static const _phoneKey = 'customer_phone';
   static const _branchIdKey = 'selected_branch_id';
+  static const _branchNameKey = 'selected_branch_name';
 
   Future<void> saveSession({required String accessToken, required String customerId, required String phone}) async {
     await _storage.write(key: _accessTokenKey, value: accessToken);
@@ -30,6 +31,11 @@ class SecureStorageService {
     await _storage.delete(key: _phoneKey);
   }
 
-  Future<void> saveBranchId(String branchId) => _storage.write(key: _branchIdKey, value: branchId);
+  Future<void> saveBranch(String id, String name) async {
+    await _storage.write(key: _branchIdKey, value: id);
+    await _storage.write(key: _branchNameKey, value: name);
+  }
+
+  Future<String?> readBranchName() => _storage.read(key: _branchNameKey);
   Future<String?> readBranchId() => _storage.read(key: _branchIdKey);
 }

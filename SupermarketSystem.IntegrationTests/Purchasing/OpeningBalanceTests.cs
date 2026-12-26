@@ -56,7 +56,7 @@ public sealed class OpeningBalanceTests : IntegrationTestBase
 
         // التكلفة معروفة هلق (متوسط 2.500) - بيعة لاحقة بتاخد UnitCostSnapshot مش null.
         var averages = await PurchaseCostBasis.AverageBaseUnitCostsAsync(
-            db, new[] { product.Id }, DateTime.UtcNow.AddMinutes(1), inclusive: true, CancellationToken.None);
+            db, Fixture.TestBranchId, new[] { product.Id }, DateTime.UtcNow.AddMinutes(1), inclusive: true, CancellationToken.None);
         Assert.Equal(2.500m, averages[product.Id]);
 
         // بتظهر بقائمة الفواتير كرصيد افتتاحي (مش مختفية)، وبلا دين على أي مورد.

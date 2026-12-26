@@ -57,6 +57,8 @@
     <Compile Include="..\SupermarketSystem.CashierApp\Services\CatalogSyncService.cs" Link="CashierCode\CatalogSyncService.cs" />
     <Compile Include="..\SupermarketSystem.CashierApp\Services\TrustedClock.cs" Link="CashierCode\TrustedClock.cs" />
     <Compile Include="..\SupermarketSystem.CashierApp\Services\PromotionPricing.cs" Link="CashierCode\PromotionPricing.cs" />
+    <Compile Include="..\SupermarketSystem.CashierApp\Services\MoneyInput.cs" Link="CashierCode\MoneyInput.cs" />
+    <Compile Include="..\SupermarketSystem.CashierApp\Services\RefundSplitter.cs" Link="CashierCode\RefundSplitter.cs" />
     <Compile Include="..\SupermarketSystem.CashierApp\Views\CartLine.cs" Link="CashierCode\CartLine.cs" />
     <Compile Include="..\SupermarketSystem.CashierApp\Local\**\*.cs" Link="CashierCode\Local\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>

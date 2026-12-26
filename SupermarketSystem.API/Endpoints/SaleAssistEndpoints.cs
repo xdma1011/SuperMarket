@@ -88,6 +88,17 @@ public static class SaleAssistEndpoints
         .Produces<AtCostQuoteDto>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest);
 
+        app.MapGet("/api/v1/sales/at-cost/employees", async (
+            Guid branchId,
+            GetAtCostEmployeesHandler handler,
+            CancellationToken cancellationToken) =>
+            Results.Ok(await handler.HandleAsync(branchId, cancellationToken)))
+        .WithName("GetAtCostEmployees")
+        .WithTags("Sales")
+        .RequirePermission(PermissionCodes.SalesAtCostWithdrawal)
+        .WithSummary("أسماء موظفين الفرع الفعّالين، للبيع لموظف بسعر التكلفة.")
+        .Produces<IReadOnlyList<AtCostEmployeeDto>>(StatusCodes.Status200OK);
+
         app.MapPost("/api/v1/sales/at-cost", async (
             CompleteAtCostWithdrawalCommand command,
             CompleteAtCostWithdrawalHandler handler,
@@ -102,7 +113,7 @@ public static class SaleAssistEndpoints
         .WithName("CompleteAtCostWithdrawal")
         .WithTags("Sales")
         .RequirePermission(PermissionCodes.SalesAtCostWithdrawal)
-        .WithSummary("سحب بضاعة لصاحب المحل/شريك بسعر التكلفة: دفع حقها (للصندوق) أو اخصمها مني (مسجّلة عليه).")
+        .WithSummary("سحب بضاعة لصاحب المحل/شريك بسعر التكلفة: دفع حقها (للصندوق) أو اخصمها مني (مسجّلة عليه). مع employeeId = بيع لموظف: يدفع أو من راتبه.")
         .Produces<CompleteAtCostWithdrawalResponse>(StatusCodes.Status201Created)
         .Produces<CompleteAtCostWithdrawalResponse>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status400BadRequest)

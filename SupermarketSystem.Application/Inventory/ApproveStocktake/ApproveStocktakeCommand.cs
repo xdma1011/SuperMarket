@@ -24,8 +24,7 @@ public sealed record ApproveStocktakeResponse(
 /// بمعاملة قاعدة بيانات واحدة، كل التصحيحات تلتزم سوا أو ولا وحدة.
 ///
 /// الاتجاهان مختلفان تقنيًا وليس بالصدفة:
-///  - زيادة (الجرد لقى أكتر من المتوقع): Stock.Increase() العادي —
-///    بلا خطر "بيع مضاعف"، نفس منطق استلام الشراء بـD6.
+///  - زيادة (الجرد لقى أكتر من المتوقع): IStockOperations.IncreaseAsync.
 ///  - نقصان (الجرد لقى أقل من المتوقع): IStockOperations.TryDecreaseAsync
 ///    الذري — **نفس آلية خصم البيع بالضبط**، لأنه فعليًا نفس المخاطرة:
 ///    اعتماد الجرد ممكن يتزامن مع بيعة حقيقية شغّالة على نفس المنتج بنفس
@@ -38,6 +37,8 @@ public sealed record ApproveStocktakeResponse(
 /// الأساسية دائمًا (Stock.QuantityOnHand نفسها بالوحدة الأساسية أصلًا، لا
 /// خيار وحدة وقت العدّ)، فوحدات كل المنتجات المعنية تُجلَب دفعة وحدة قبل
 /// الحلقة (لا استعلام لكل صنف داخلها).
+///
+/// ترتيب القفل صنف ← دفعة، نفس البيع - غير هيك بيعة متزامنة بتعلق معه (deadlock).
 /// </summary>
 public sealed class ApproveStocktakeHandler
 {
@@ -86,7 +87,10 @@ public sealed class ApproveStocktakeHandler
                 Error.BusinessRule("Stocktake.NotCompleted", $"لا يمكن اعتماد جرد بحالة {stocktake.Status}؛ يجب إكماله أولًا."));
         }
 
-        var variantItems = stocktake.Items.Where(i => i.VarianceQuantity is not 0 and not null).ToList();
+        await AbsorbLaterCorrectionsAsync(stocktake, cancellationToken);
+
+        var variantItems = stocktake.Items.Where(i => i.VarianceQuantity is not 0 and not null)
+            .OrderBy(i => i.ProductId).ThenBy(i => i.ProductBatchId).ToList();
 
         if (variantItems.Count == 0)
         {
@@ -124,8 +128,7 @@ public sealed class ApproveStocktakeHandler
 
                 if (variance > 0)
                 {
-                    var stock = await GetOrCreateTrackedStockAsync(stocktake.BranchId, item.ProductId, item.ProductBatchId, ct);
-                    stock.Increase(variance);
+                    await _stockOperations.IncreaseAsync(item.ProductId, stocktake.BranchId, item.ProductBatchId, variance, ct);
 
                     movements.Add(new StockMovement(
                         item.ProductId, stocktake.BranchId, unitId, item.ProductBatchId,
@@ -210,15 +213,16 @@ public sealed class ApproveStocktakeHandler
         CancellationToken cancellationToken)
     {
         var margin = await EstimatedCost.LoadMarginPercentAsync(_settingsProvider, cancellationToken);
+        var now = _dateTimeProvider.UtcNow;
         var costs = await MovementUnitCosts.LoadWithEstimatesAsync(
-            _context, surpluses.Select(s => (s.ProductId, (Guid?)null)).ToList(), _dateTimeProvider.UtcNow, cancellationToken, branchId, margin);
+            _context, surpluses.Select(s => (s.ProductId, (Guid?)null, now)).ToList(), now, cancellationToken, branchId, margin);
 
         var total = 0m;
         var lines = new List<string>();
         foreach (var surplus in surpluses)
         {
             var productName = await AlertText.ProductNameAsync(_context, surplus.ProductId, cancellationToken);
-            var unitCost = costs.UnitCostOf(surplus.ProductId, null);
+            var unitCost = costs.UnitCostOf(surplus.ProductId, null, now);
             var value = unitCost is { } cost ? surplus.Variance * cost : (decimal?)null;
             total += value ?? 0m;
             lines.Add($"- {productName}: زايد {surplus.Variance:0.###}" + (value is { } v ? $" (≈ {v:0.000} د.أ)" : " (تكلفة غير معروفة)"));
@@ -299,19 +303,32 @@ public sealed class ApproveStocktakeHandler
             link: linkSaleNumber is null ? $"/stocktakes/{stocktake.Id}" : $"/returns?search={Uri.EscapeDataString(linkSaleNumber)}");
     }
 
-    private async Task<Stock> GetOrCreateTrackedStockAsync(Guid branchId, Guid productId, Guid? productBatchId, CancellationToken cancellationToken)
+    /// <summary>جردين مفتوحين لنفس الصنف: التاني ما بيطبّق فرق صحّحه الأول بعد ما انعدّ الصنف هون (راجع StocktakeItem.AbsorbLaterCorrections).</summary>
+    private async Task AbsorbLaterCorrectionsAsync(Stocktake stocktake, CancellationToken cancellationToken)
     {
-        var existing = await _context.Stocks.FirstOrDefaultAsync(
-            s => s.ProductId == productId && s.BranchId == branchId && s.ProductBatchId == productBatchId,
-            cancellationToken);
-
-        if (existing is not null)
+        var counted = stocktake.Items.Where(i => i.CountedAtUtc is not null).ToList();
+        if (counted.Count == 0)
         {
-            return existing;
+            return;
         }
 
-        var created = new Stock(productId, branchId, productBatchId);
-        _context.Stocks.Add(created);
-        return created;
+        var productIds = counted.Select(i => i.ProductId).Distinct().ToList();
+        var firstCountAtUtc = counted.Min(i => i.CountedAtUtc!.Value);
+        var corrections = await _context.StockMovements.AsNoTracking()
+            .Where(m => m.BranchId == stocktake.BranchId && productIds.Contains(m.ProductId) && m.OccurredAtUtc > firstCountAtUtc
+                && (m.MovementType == MovementType.StocktakeCorrectionIncrease || m.MovementType == MovementType.StocktakeCorrectionDecrease))
+            .Select(m => new { m.ProductId, m.ProductBatchId, m.MovementType, m.QuantityBase, m.OccurredAtUtc })
+            .ToListAsync(cancellationToken);
+
+        foreach (var item in counted)
+        {
+            var net = corrections
+                .Where(c => c.ProductId == item.ProductId && c.ProductBatchId == item.ProductBatchId && c.OccurredAtUtc > item.CountedAtUtc)
+                .Sum(c => c.MovementType == MovementType.StocktakeCorrectionIncrease ? c.QuantityBase : -c.QuantityBase);
+            if (net != 0)
+            {
+                item.AbsorbLaterCorrections(net);
+            }
+        }
     }
 }

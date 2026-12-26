@@ -37,6 +37,10 @@ public sealed class DatabaseFixture : IAsyncLifetime
     // (ما بنخاطر بقاعدة المحل الحقيقية بسبب غلطة بمتغيّر بيئة).
     private static readonly string ConnectionString = ResolveConnectionString();
 
+    /// <summary>INTEGRATION_TEST_PROVIDER=PostgreSql بيشغّل نفس الاختبارات على PostgreSQL (الافتراضي SQL Server).</summary>
+    internal static readonly DatabaseProvider Provider =
+        DatabaseProviders.Parse(Environment.GetEnvironmentVariable("INTEGRATION_TEST_PROVIDER"));
+
     private static string ResolveConnectionString()
     {
         var connectionString = Environment.GetEnvironmentVariable("INTEGRATION_TEST_CONNECTION_STRING");
@@ -46,7 +50,10 @@ public sealed class DatabaseFixture : IAsyncLifetime
                 $"Server=127.0.0.1,14330;Database={Environment.GetEnvironmentVariable("INTEGRATION_TEST_DB_NAME") ?? "sprmrkt_integration_tests"};User Id=sa;Password=Test_Only_P@ss123;TrustServerCertificate=True;";
         }
 
-        var database = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString).InitialCatalog;
+        // Provider مش متهيّأ لسا هون (ترتيب تهيئة الـstatic)، فبنقرأ المتغيّر مباشرة.
+        var database = DatabaseProviders.Parse(Environment.GetEnvironmentVariable("INTEGRATION_TEST_PROVIDER")) == DatabaseProvider.PostgreSql
+            ? new Npgsql.NpgsqlConnectionStringBuilder(connectionString).Database
+            : new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString).InitialCatalog;
         if (string.IsNullOrWhiteSpace(database) || !database.Contains("test", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
@@ -77,14 +84,19 @@ public sealed class DatabaseFixture : IAsyncLifetime
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await db.Database.MigrateAsync();
-            await EnsureSimpleRecoveryAsync(db);
-            await ArchivePreviousRunAsync(db);
+            // أرشفة التشغيلة السابقة ووضع الاسترجاع أوامر SQL Server بس.
+            if (Provider == DatabaseProvider.SqlServer)
+            {
+                await EnsureSimpleRecoveryAsync(db);
+                await ArchivePreviousRunAsync(db);
+            }
             await SeedFixedDataAsync(scope.ServiceProvider);
         }
 
-        _respawner = await Respawner.CreateAsync(ConnectionString, new RespawnerOptions
+        await using var connection = await OpenConnectionAsync();
+        _respawner = await Respawner.CreateAsync(connection, new RespawnerOptions
         {
-            DbAdapter = DbAdapter.SqlServer,
+            DbAdapter = Provider == DatabaseProvider.PostgreSql ? DbAdapter.Postgres : DbAdapter.SqlServer,
             TablesToIgnore =
             [
                 "__EFMigrationsHistory",
@@ -203,7 +215,20 @@ public sealed class DatabaseFixture : IAsyncLifetime
     }
 
     /// <summary>يصفّر كل البيانات التجارية بين الاختبارات (راجع TablesToIgnore).</summary>
-    public Task ResetDatabaseAsync() => _respawner.ResetAsync(ConnectionString);
+    public async Task ResetDatabaseAsync()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await _respawner.ResetAsync(connection);
+    }
+
+    private static async Task<System.Data.Common.DbConnection> OpenConnectionAsync()
+    {
+        System.Data.Common.DbConnection connection = Provider == DatabaseProvider.PostgreSql
+            ? new Npgsql.NpgsqlConnection(ConnectionString)
+            : new Microsoft.Data.SqlClient.SqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
 
     /// <summary>
     /// HttpClient حقيقي مسجَّل دخول فعليًا (عبر /api/v1/auth/login الحقيقي،

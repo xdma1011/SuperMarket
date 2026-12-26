@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { newRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { EmployeesOperation } from '../../core/api/operations';
 import { AuthService, PublicBranchDto } from '../../core/services/auth.service';
@@ -16,7 +17,9 @@ export interface EmployeeDto {
   monthlySalary: number;
   isActive: boolean;
   notes: string | null;
+  /** سلف + بضاعة على حسابه - اللي انخصم. سالب = إله بقية (رجّع بضاعة بعد ما انخصمت). */
   outstandingAdvance: number;
+  goodsOnAccount?: number;
   totalSalariesPaid: number;
   totalAdvancesGiven: number;
   lastSalaryYear: number | null;
@@ -230,7 +233,7 @@ export class EmployeesComponent implements OnInit {
     this.payMonth = EmployeesComponent.currentMonthValue();
     this.payFromDrawer = true;
     this.payNotes = '';
-    this.payRequestId = crypto.randomUUID();
+    this.payRequestId = newRequestId();
   }
 
   closePayForm(): void {

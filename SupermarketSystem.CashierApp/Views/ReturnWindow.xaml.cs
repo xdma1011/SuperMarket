@@ -44,7 +44,13 @@ public partial class ReturnWindow : Window
     private readonly AuthSession _authSession;
 
     private readonly List<ReturnItemRowState> _itemRows = new();
+
+    /// <summary>آخر إرجاع انبعت وما تأكد نجاحه - راجع SubmitReturnButton_Click.</summary>
+    private sealed record ReturnAttempt(string Signature, Guid ClientRequestId, Guid RefundRequestId);
+    private ReturnAttempt? _returnAttempt;
     private Guid? _loadedInvoiceId;
+    private IReadOnlyList<RefundableMethodDto>? _refundableByMethod;
+    private decimal _remainingDebt;
 
     public ReturnWindow(ApiClient apiClient, AuthSession authSession)
     {
@@ -119,7 +125,7 @@ public partial class ReturnWindow : Window
             InvoiceNumber = i.InvoiceNumber,
             StatusTitle = i.StatusTitle,
             TotalAmount = i.TotalAmount,
-            CreatedAtUtc = i.CreatedAtUtc,
+            CreatedAtLocal = i.CreatedAtLocal,
             CustomerDisplay = BuildCustomerDisplay(i.CustomerName, i.CustomerPhone)
         }).ToList();
 
@@ -166,6 +172,8 @@ public partial class ReturnWindow : Window
         }
 
         _loadedInvoiceId = result.Response.Id;
+        _refundableByMethod = result.Response.RefundableByMethod;
+        _remainingDebt = result.Response.RemainingDebt;
         RenderInvoiceItems(result.Response);
     }
 
@@ -268,13 +276,16 @@ public partial class ReturnWindow : Window
 
         foreach (var row in _itemRows)
         {
-            if (decimal.TryParse(row.QuantityBox.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var qty) && qty > 0)
+            if (MoneyInput.TryParse(row.QuantityBox.Text, out var qty) && qty > 0)
             {
                 total += row.RefundFor(qty);
             }
         }
 
-        TotalRefundText.Text = $"إجمالي الاسترجاع: {total:0.000}";
+        var offDebt = _loadedInvoiceId is null ? 0m : Math.Min(total, _remainingDebt);
+        TotalRefundText.Text = offDebt > 0
+            ? $"بيرجع للزبون: {total - offDebt:0.000} (وبينقص من دينه {offDebt:0.000})"
+            : $"إجمالي الاسترجاع: {total:0.000}";
     }
 
     private async void SubmitReturnButton_Click(object sender, RoutedEventArgs e)
@@ -310,7 +321,7 @@ public partial class ReturnWindow : Window
                 continue;
             }
 
-            if (!decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var qty))
+            if (!MoneyInput.TryParse(text, out var qty))
             {
                 ShowError("إحدى كميات الإرجاع غير صالحة - أدخل رقمًا فقط.");
                 return;
@@ -337,18 +348,39 @@ public partial class ReturnWindow : Window
             return;
         }
 
+        // فاتورة بالدين: المرتجع بينقّص الدين أول، والزبون بياخد بس اللي زاد عنه.
+        var refunds = RefundSplitter.Split(Math.Max(0m, total - _remainingDebt), selectedMethod.Id, _refundableByMethod);
+        if (refunds.Count > 1)
+        {
+            var parts = string.Join("\n", refunds.Select(r =>
+                $"- {_refundableByMethod!.First(m => m.PaymentMethodId == r.MethodId).PaymentMethodName}: {r.Amount:0.000}"));
+            if (MessageBox.Show(
+                    $"الفاتورة مدفوعة بأكتر من طريقة، فالمبلغ بيرجع هيك:\n{parts}\n\nنكمّل؟",
+                    "توزيع المبلغ", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+        }
+
         SubmitReturnButton.IsEnabled = false;
+
+        // نفس الإرجاع بعد فشل (ممكن السيرفر سجّله والرد ضاع) = نفس المفاتيح، فالسيرفر بيرجّع الأصلي بدل ما يسجّله مرتين.
+        // بلا طريقة الدفع: تغييرها بعد ما ضاع الرد كان يسجّل إرجاع تاني. المرجَّع قبل جزء من المفتاح، فبعد إعادة التحميل بيصير إرجاع جديد.
+        var returnedBefore = _itemRows.ToDictionary(r => r.SaleInvoiceItemId, r => r.QuantityReturned);
+        var signature = $"{invoiceId}|{string.Join(";", items.Select(i => $"{i.SaleInvoiceItemId}:{i.Quantity}:{returnedBefore[i.SaleInvoiceItemId]}"))}";
+        if (_returnAttempt?.Signature != signature)
+        {
+            _returnAttempt = new ReturnAttempt(signature, Guid.NewGuid(), Guid.NewGuid());
+        }
 
         var request = new ProcessReturnRequestDto(
             invoiceId,
-            Guid.NewGuid(),
+            _returnAttempt.ClientRequestId,
             selectedReason.Value,
             string.IsNullOrWhiteSpace(NotesBox.Text) ? null : NotesBox.Text.Trim(),
             items,
-            new List<ProcessReturnRefundRequestDto>
-            {
-                new(selectedMethod.Id, total, null, Guid.NewGuid())
-            });
+            refunds.Select((r, i) => new ProcessReturnRefundRequestDto(
+                r.MethodId, r.Amount, null, i == 0 ? _returnAttempt.RefundRequestId : Guid.NewGuid())).ToList());
 
         var result = await _apiClient.ProcessReturnAsync(request, CancellationToken.None);
 
@@ -360,6 +392,7 @@ public partial class ReturnWindow : Window
             return;
         }
 
+        _returnAttempt = null;
         var response = result.Response;
         var replaySuffix = response.WasReplay ? "\n(طلب مكرَّر - لم يُسجَّل إرجاع إضافي، هذه نتيجة المحاولة الأصلية)" : "";
         var reviewSuffix = response.ReviewFlags.Count > 0
@@ -428,7 +461,7 @@ public partial class ReturnWindow : Window
         public string InvoiceNumber { get; init; } = string.Empty;
         public string StatusTitle { get; init; } = string.Empty;
         public decimal TotalAmount { get; init; }
-        public DateTime CreatedAtUtc { get; init; }
+        public DateTime CreatedAtLocal { get; init; }
         public string CustomerDisplay { get; init; } = string.Empty;
     }
 

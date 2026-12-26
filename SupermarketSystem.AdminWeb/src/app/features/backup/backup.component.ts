@@ -90,7 +90,7 @@ export class BackupComponent implements OnInit {
       this.actionMessage.set('تم إنشاء نسخة احتياطية جديدة بنجاح.');
       await this.loadBackups();
     } catch {
-      this.errorMessage.set('فشل إنشاء النسخة الاحتياطية — تأكد إعدادات السيرفر (BACKUP DATABASE).');
+      this.errorMessage.set('فشل إنشاء النسخة الاحتياطية — تأكد من إعدادات النسخ الاحتياطي بالسيرفر.');
     } finally {
       this.triggering.set(false);
     }

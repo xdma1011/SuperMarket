@@ -1,7 +1,8 @@
 <div class="page-head">
-  <div>
+  <div class="head-text">
+    <span class="crumb">المالية / الشركاء</span>
     <h1>الشركاء</h1>
-    <p class="hint">أنصبة الشركاء من ربح كل شهر، وسحوباتهم، والمستحق لصاحب المحل. رأس مال الشريك بينسجّل من صفحة المالية.</p>
+    <span class="subtitle">أنصبة الشركاء من ربح كل شهر، وسحوباتهم، والمستحق لصاحب المحل. رأس مال الشريك بينسجّل من صفحة المالية.</span>
   </div>
   @if (branches().length > 1) {
     <select class="branch-select" [(ngModel)]="branchId" (change)="onBranchChange()" aria-label="الفرع">

@@ -35,7 +35,7 @@ public class ProductBranch : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (sellingPrice < 0)
         {
-            throw new DomainException("Selling price cannot be negative.");
+            throw new DomainException("سعر البيع ما بصير يكون سالب.");
         }
 
         ProductId = productId;
@@ -48,7 +48,7 @@ public class ProductBranch : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (newPrice < 0)
         {
-            throw new DomainException("Selling price cannot be negative.");
+            throw new DomainException("سعر البيع ما بصير يكون سالب.");
         }
 
         SellingPrice = newPrice;
@@ -58,7 +58,7 @@ public class ProductBranch : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (minimumStock is not null && maximumStock is not null && minimumStock > maximumStock)
         {
-            throw new DomainException("Minimum stock cannot exceed maximum stock.");
+            throw new DomainException("الحد الأدنى للمخزون ما بصير يكون أكبر من الحد الأعلى.");
         }
 
         MinimumStock = minimumStock;

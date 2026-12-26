@@ -69,51 +69,45 @@ public sealed class GetCurrentCapitalValueHandler
             stockQuery = stockQuery.Where(s => s.BranchId == branchId);
         }
 
-        // متوسط التكلفة المرجّح لكل (منتج، فرع) — من فواتير الشراء
-        // المكتملة (Received) فقط؛ فواتير Draft لسه مش قرار شراء نهائي.
-        var costAverages = PurchaseCostBasis.ReceivedLines(_context)
-            .GroupBy(x => new { x.ProductId, x.BranchId })
-            .Select(g => new
+        // صنف عادي: متوسط تكلفة فرعه (PurchaseCostBasis - نفس تكلفة البيع والتلف، وشامل اللي وصل بالنقل). صنف بدفعات: كل صف رصيد
+        // بتكلفة دفعته هو (ProductBatch.UnitCost). الحساب بالذاكرة: صف لكل (صنف، فرع، دفعة) فيها رصيد، وتقرير نادر.
+        var stockRows = await stockQuery
+            .GroupJoin(_context.ProductBatches.AsNoTracking(), s => s.ProductBatchId, b => (Guid?)b.Id, (s, batches) => new { s, batches })
+            .SelectMany(x => x.batches.DefaultIfEmpty(), (x, b) => new
             {
-                g.Key.ProductId,
-                g.Key.BranchId,
-                // بالوحدة الأساسية (كرتونة = 10 حبات) - كانت كمية الكرتونة تنعدّ حبة. راجع PurchaseCostBasis.
-                TotalQuantity = g.Sum(x => x.BaseQuantity),
-                TotalCost = g.Sum(x => x.TotalCost)
+                x.s.ProductId, x.s.BranchId, x.s.ProductBatchId, x.s.QuantityOnHand, BatchCost = b == null ? (decimal?)null : b.UnitCost
             })
-            .Where(x => x.TotalQuantity > 0);
+            .ToListAsync(cancellationToken);
+        var averages = await PurchaseCostBasis.LoadAveragesAsync(_context, productIds: null, DateTime.MaxValue, inclusive: true, cancellationToken);
 
-        // صنف عادي: متوسط مرجّح. صنف بدفعات: كل صف رصيد بتكلفة دفعته هو (ProductBatch.UnitCost) - نفس تكلفة البيع
-        // (UnitCostSnapshot) والتلف/الجرد بكشف الربح. (4/10/2026، انمسك بالمحاكاة العشوائية: كانت الدفعات تنقيّم بمتوسط كل
-        // الدفعات اللي انشرت عبر التاريخ - حتى اللي خلصت - فقيمة الرصيد الباقي كانت غلط لما الدفعات تكلفتها مختلفة.)
-        var nonBatchValued = stockQuery.Where(s => s.ProductBatchId == null)
-            .Join(costAverages,
-                s => new { s.ProductId, s.BranchId },
-                c => new { c.ProductId, c.BranchId },
-                (s, c) => new { s.ProductId, s.BranchId, s.QuantityOnHand, AverageCost = c.TotalCost / c.TotalQuantity });
-        var batchValued = stockQuery.Where(s => s.ProductBatchId != null)
-            .Join(_context.ProductBatches.IgnoreQueryFilters().AsNoTracking(),
-                s => s.ProductBatchId,
-                b => (Guid?)b.Id,
-                (s, b) => new { s.ProductId, s.BranchId, s.QuantityOnHand, AverageCost = b.UnitCost });
-        var valued = nonBatchValued.Concat(batchValued);
+        var valued = stockRows
+            .Select(s => new
+            {
+                s.ProductId, s.BranchId, s.QuantityOnHand,
+                AverageCost = s.ProductBatchId is null ? averages.UnitCostOf(s.ProductId, s.BranchId) : s.BatchCost
+            })
+            .Where(s => s.AverageCost is not null)
+            .Select(s => new { s.ProductId, s.BranchId, s.QuantityOnHand, AverageCost = s.AverageCost!.Value, Value = s.QuantityOnHand * s.AverageCost!.Value })
+            .ToList();
 
         // الإجمالي والعدد المُستبعَد يُحسبان على المجموعة الكاملة، لا الصفحة.
-        var totalCapitalValue = await valued.SumAsync(x => x.QuantityOnHand * x.AverageCost, cancellationToken);
+        var totalCapitalValue = valued.Sum(x => x.Value);
+        var valuedCount = valued.Count;
+        var excludedCount = stockRows.Count - valuedCount;
 
-        var stockCount = await stockQuery.CountAsync(cancellationToken);
-        var valuedCount = await valued.CountAsync(cancellationToken);
-        var excludedCount = stockCount - valuedCount;
-
-        var page = await valued
-            .OrderByDescending(x => x.QuantityOnHand * x.AverageCost)
+        var pageRows = valued
+            .OrderByDescending(x => x.Value).ThenBy(x => x.ProductId).ThenBy(x => x.BranchId)
             .Skip(paging.Skip)
             .Take(paging.PageSize)
-            .Join(_context.Products.AsNoTracking(),
-                x => x.ProductId, p => p.Id,
-                (x, p) => new CapitalValueItemDto(
-                    p.Id, p.Name, x.BranchId, x.QuantityOnHand, x.AverageCost, x.QuantityOnHand * x.AverageCost))
-            .ToListAsync(cancellationToken);
+            .ToList();
+        var pageProductIds = pageRows.Select(x => x.ProductId).Distinct().ToList();
+        var productNames = await _context.Products.IgnoreQueryFilters().AsNoTracking()
+            .Where(p => pageProductIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
+        var page = pageRows
+            .Select(x => new CapitalValueItemDto(
+                x.ProductId, productNames.GetValueOrDefault(x.ProductId, "—"), x.BranchId, x.QuantityOnHand, x.AverageCost, x.Value))
+            .ToList();
 
         var pagedItems = new PagedResult<CapitalValueItemDto>(page, valuedCount, paging.PageNumber, paging.PageSize);
 

@@ -102,6 +102,7 @@ public partial class UploadInvoiceWindow : Window
     private void SetSelectedImage(byte[] bytes, string fileName, string contentType)
     {
         _selectedImageBytes = bytes;
+        _clientRequestId = Guid.NewGuid();
         _selectedFileName = fileName;
         _selectedContentType = contentType;
 
@@ -128,6 +129,9 @@ public partial class UploadInvoiceWindow : Window
         _ => "image/jpeg"
     };
 
+    // نفس المفتاح لحد ما ينجح الرفع: القراءة الآلية بطيئة، ومحاولة تانية بعد انقطاع كانت تسحب المبلغ من الصندوق مرتين.
+    private Guid _clientRequestId = Guid.NewGuid();
+
     private async void UploadButton_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedImageBytes is null || _branchId is null)
@@ -140,7 +144,7 @@ public partial class UploadInvoiceWindow : Window
 
         if (PaidNowCheckBox.IsChecked == true)
         {
-            if (!decimal.TryParse(PaidNowAmountText.Text, out var amount) || amount <= 0)
+            if (!MoneyInput.TryParse(PaidNowAmountText.Text, out var amount) || amount <= 0)
             {
                 StatusText.Text = "أدخل مبلغًا موجبًا صحيحًا لخانة \"دفعت الآن\".";
                 return;
@@ -163,13 +167,14 @@ public partial class UploadInvoiceWindow : Window
 
         var result = await _apiClient.UploadPurchaseInvoiceDraftAsync(
             _branchId.Value, _selectedImageBytes, _selectedFileName, _selectedContentType,
-            paidNowAmount, paidNowPaymentMethodId, CancellationToken.None);
+            paidNowAmount, paidNowPaymentMethodId, CancellationToken.None, _clientRequestId);
 
         if (result.Success)
         {
             StatusText.Text = paidNowAmount is not null
                 ? "تم رفع الفاتورة وقراءتها، وسُجّل المبلغ المدفوع بدرج الكاش فورًا - بانتظار مراجعة الإدارة."
                 : "تم رفع الفاتورة وقراءتها - بانتظار مراجعة الإدارة قبل اعتمادها.";
+            _clientRequestId = Guid.NewGuid();
             _selectedImageBytes = null;
             PaidNowCheckBox.IsChecked = false;
             PaidNowAmountText.Text = string.Empty;

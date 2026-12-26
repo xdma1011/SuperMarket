@@ -23,7 +23,11 @@ public sealed record RecordComplimentaryIssueCommand(
     Guid ProductUnitId,
     Guid BranchId,
     decimal Quantity,
-    string? Reason);
+    string? Reason,
+    // صنف متتبَّع دفعات: null = أقرب صلاحية أولًا (OutgoingBatchAllocation).
+    Guid? ProductBatchId = null,
+    // مفتاح المحاولة (§3.2): بينحفظ بـStockMovement.ReferenceId، فإعادة الإرسال بعد انقطاع ما بتخصم المخزون مرتين.
+    Guid? ClientRequestId = null);
 
 public sealed record RecordComplimentaryIssueResponse(Guid StockMovementId, decimal QuantityBase, bool FlaggedForReview);
 
@@ -73,6 +77,11 @@ public sealed class RecordComplimentaryIssueHandler
                 Error.Validation("Complimentary.QuantityMustBePositive", "الكمية يجب أن تكون موجبة."));
         }
 
+        if (await FindReplayAsync(command, cancellationToken) is { } earlier)
+        {
+            return Result.Success(earlier);
+        }
+
         var productUnit = await _context.ProductUnits
             .FirstOrDefaultAsync(u => u.Id == command.ProductUnitId && u.ProductId == command.ProductId, cancellationToken);
 
@@ -93,6 +102,13 @@ public sealed class RecordComplimentaryIssueHandler
                 Error.BusinessRule("Complimentary.NotAllowedForProduct", "هذا المنتج غير مُفعَّل للضيافة — فعّله من دليل الأصناف أولًا."));
         }
 
+        if (command.ProductBatchId is { } requestedBatchId
+            && !await OutgoingBatchAllocation.BatchBelongsAsync(_context, requestedBatchId, command.ProductId, command.BranchId, cancellationToken))
+        {
+            return Result.Failure<RecordComplimentaryIssueResponse>(
+                Error.Validation("Complimentary.BatchMismatch", "الدفعة المختارة مش لهالصنف بهالفرع."));
+        }
+
         var userId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن تسجيل ضيافة بلا هوية مستخدم مصادَق عليها.");
 
@@ -103,45 +119,72 @@ public sealed class RecordComplimentaryIssueHandler
             ComplimentarySettingsKeys.DailyReviewThresholdQuantity, defaultValue: 10m, cancellationToken);
 
         var since = occurredAtUtc.AddHours(-24);
-        var recentQuantity = await _context.StockMovements.AsNoTracking()
-            .Where(m => m.ProductId == command.ProductId
-                && m.MovementType == MovementType.ComplimentaryOut
-                && m.OccurredAtUtc >= since)
-            .SumAsync(m => m.QuantityBase, cancellationToken);
-
-        var needsReview = (recentQuantity + quantityBase) > threshold;
+        var alreadyRecorded = false;
 
         var result = await _transactionalExecutor.ExecuteAsync<RecordComplimentaryIssueResponse>(async ct =>
         {
-            var outcome = await _stockOperations.TryDecreaseAsync(
-                command.ProductId, command.BranchId, productBatchId: null, quantityBase,
-                allowNegative: true, ct);
+            var allocation = await OutgoingBatchAllocation.AllocateAsync(
+                _context, command.ProductId, command.BranchId, command.ProductBatchId, quantityBase, ct);
+            var referenceId = command.ClientRequestId ?? Guid.NewGuid();
+            var batches = new List<(Guid? BatchId, decimal Quantity)>();
 
-            if (outcome == StockDecrementOutcome.Failed)
+            foreach (var (batchId, batchQuantity) in allocation)
             {
-                return Result.Failure<RecordComplimentaryIssueResponse>(
-                    Error.BusinessRule("Complimentary.InsufficientStock", "المخزون غير كافٍ لهذا المنتج بهذا الفرع."));
+                var outcome = await _stockOperations.TryDecreaseAsync(
+                    command.ProductId, command.BranchId, batchId, batchQuantity, allowNegative: true, ct);
+
+                if (outcome == StockDecrementOutcome.Failed)
+                {
+                    return Result.Failure<RecordComplimentaryIssueResponse>(
+                        Error.BusinessRule("Complimentary.InsufficientStock", "المخزون غير كافٍ لهذا المنتج بهذا الفرع."));
+                }
+
+                batches.Add((batchId, batchQuantity));
             }
 
-            var movement = new StockMovement(
-                command.ProductId,
-                command.BranchId,
-                command.ProductUnitId,
-                productBatchId: null,
-                quantityBase,
-                MovementType.ComplimentaryOut,
-                reason: command.Reason,
-                occurredAtUtc,
-                userId,
-                StockMovementReferenceType.ManualAdjustment,
-                referenceId: Guid.NewGuid(),
-                needsReview: needsReview);
+            // بعد الخصم عمدًا: صف المخزون مقفول هلق، فالعمليات المتزامنة على نفس الصنف بتستنى بعض وكل وحدة بتشوف اللي قبلها
+            // (كانت بتنحسب قبل المعاملة، فـ6 عمليات سوا بيتجاوزوا الحد بلا ولا علامة - انمسك 23/12/2026).
+            if (await FindReplayAsync(command, ct) is not null)
+            {
+                alreadyRecorded = true;
+                return Result.Failure<RecordComplimentaryIssueResponse>(Error.Conflict("Complimentary.AlreadyRecorded", "هاي العملية انسجّلت قبل."));
+            }
 
-            _context.StockMovements.Add(movement);
+            var recentQuantity = await _context.StockMovements.AsNoTracking()
+                .Where(m => m.ProductId == command.ProductId
+                    && m.MovementType == MovementType.ComplimentaryOut
+                    && m.OccurredAtUtc >= since)
+                .SumAsync(m => m.QuantityBase, ct);
+            var needsReview = (recentQuantity + quantityBase) > threshold;
+
+            var movements = new List<StockMovement>();
+            foreach (var (batchId, batchQuantity) in batches)
+            {
+                movements.Add(new StockMovement(
+                    command.ProductId,
+                    command.BranchId,
+                    command.ProductUnitId,
+                    batchId,
+                    batchQuantity,
+                    MovementType.ComplimentaryOut,
+                    reason: command.Reason,
+                    occurredAtUtc,
+                    userId,
+                    StockMovementReferenceType.ManualAdjustment,
+                    referenceId,
+                    needsReview: needsReview));
+            }
+
+            _context.StockMovements.AddRange(movements);
             await _context.SaveChangesAsync(ct);
 
-            return Result.Success(new RecordComplimentaryIssueResponse(movement.Id, quantityBase, needsReview));
+            return Result.Success(new RecordComplimentaryIssueResponse(movements[0].Id, quantityBase, needsReview));
         }, cancellationToken);
+
+        if (alreadyRecorded && await FindReplayAsync(command, cancellationToken) is { } replay)
+        {
+            return Result.Success(replay);
+        }
 
         // فوق الحد اليومي = بينبّه فورًا (مش بس بقائمة المراجعات)، "سماح مع مراجعة" §1.6 - العملية
         // نجحت، بس خروج بضاعة بلا بيع بكمية كبيرة هو باب سرقة لازم صاحب المحل يشوفه.
@@ -160,5 +203,23 @@ public sealed class RecordComplimentaryIssueHandler
         }
 
         return result;
+    }
+
+    /// <summary>نفس المفتاح انسجّل قبل = نفس النتيجة الأصلية، بلا خصم تاني.</summary>
+    private async Task<RecordComplimentaryIssueResponse?> FindReplayAsync(RecordComplimentaryIssueCommand command, CancellationToken cancellationToken)
+    {
+        if (command.ClientRequestId is not { } requestId)
+        {
+            return null;
+        }
+
+        var movements = await _context.StockMovements.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.ReferenceType == StockMovementReferenceType.ManualAdjustment && m.ReferenceId == requestId
+                && m.MovementType == MovementType.ComplimentaryOut && m.ProductId == command.ProductId && m.BranchId == command.BranchId)
+            .Select(m => new { m.Id, m.QuantityBase, m.NeedsReview })
+            .ToListAsync(cancellationToken);
+        return movements.Count == 0
+            ? null
+            : new RecordComplimentaryIssueResponse(movements[0].Id, movements.Sum(m => m.QuantityBase), movements.Any(m => m.NeedsReview));
     }
 }

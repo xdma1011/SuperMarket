@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Migrations تبع PostgreSQL بس - لكل قاعدة مجموعتها (SQL Server بضلها بمشروع Infrastructure). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);NU1902;NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SupermarketSystem.Infrastructure\SupermarketSystem.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

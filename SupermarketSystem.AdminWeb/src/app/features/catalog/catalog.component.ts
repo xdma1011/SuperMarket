@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import {
@@ -12,6 +13,8 @@ import {
   UnitsOfMeasureOperation,
   PromotionsOperation
 } from '../../core/api/operations';
+import { ActivatedRoute } from '@angular/router';
+import { searchFromRoute } from '../../shared/components/list-search/list-search.component';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
 import { BarcodeScannerComponent } from './barcode-scanner/barcode-scanner.component';
 import { AuthService } from '../../core/services/auth.service';
@@ -115,6 +118,7 @@ export class CatalogComponent implements OnInit {
   private readonly branchesRequest = latestRequest();
   private readonly unitsRequest = latestRequest();
   private readonly auth = inject(AuthService);
+  private readonly route = inject(ActivatedRoute, { optional: true });
   private readonly businessTime = inject(BusinessTimeService);
 
   readonly activeTab = signal<Tab>('products');
@@ -172,7 +176,7 @@ export class CatalogComponent implements OnInit {
   newBranchId = '';
 
   /** قائمة المنتجات: بحث بالاسم/الباركود، والفرع اللي بينعرض سعره ورصيده. */
-  productSearch = '';
+  productSearch = searchFromRoute();
   listBranchId = '';
   private productSearchHandle: ReturnType<typeof setTimeout> | null = null;
   newBranchPrice: number | null = null;
@@ -197,6 +201,7 @@ export class CatalogComponent implements OnInit {
   constructor(private readonly apiClient: ApiClient) {}
 
   ngOnInit(): void {
+    if (this.route?.snapshot?.queryParamMap?.get('tab') === 'categories') this.activeTab.set('categories');
     this.loadAll();
   }
 
@@ -262,7 +267,7 @@ export class CatalogComponent implements OnInit {
     try {
       const [categoriesResult, branchesResult, unitsOfMeasureResult] = await this.lookupsRequest.run(forkJoin([
         this.apiClient.get<PagedResult<CategoryDto>>(ApiController.ProductCategories, ProductCategoriesOperation.List),
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 }),
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List),
         this.apiClient.get<UnitOfMeasureDto[]>(ApiController.UnitsOfMeasure, UnitsOfMeasureOperation.List, undefined, { activeOnly: true })
       ]));
 

@@ -6,14 +6,15 @@ namespace SupermarketSystem.Application.Sales.Common;
 
 /// <summary>
 /// تكلفة الوحدة الأساسية وقت البيع - نفس منطق UnitCostSnapshot بالضبط (راجع PROFIT ASSUMPTION
-/// بـCompleteSaleHandler): منتج بدفعات = ProductBatch.UnitCost، غير هيك = متوسط مرجّح من فواتير
-/// الشراء المستلمة لحد هاللحظة. منتج بلا تاريخ شراء = غايب من القاموس (مش صفر).
+/// بـCompleteSaleHandler): منتج بدفعات = ProductBatch.UnitCost، غير هيك = متوسط مرجّح من مشتريات
+/// هالفرع لحد هاللحظة (نفس الرقم لأي مستخدم). منتج بلا تاريخ شراء = غايب من القاموس (مش صفر).
 /// مشترك بين البيع العادي وعرض سعر السحب بسعر التكلفة، عشان الرقمين ما يختلفوا أبدًا.
 /// </summary>
 public static class SaleUnitCosts
 {
     public static async Task<(Dictionary<Guid, decimal> BatchCosts, Dictionary<Guid, decimal> AverageCosts)> LoadAsync(
         IApplicationDbContext context,
+        Guid branchId,
         IReadOnlyCollection<(Guid ProductId, Guid? ProductBatchId)> lines,
         DateTime nowUtc,
         CancellationToken cancellationToken)
@@ -31,12 +32,30 @@ public static class SaleUnitCosts
             .Select(l => l.ProductId).Distinct().ToList();
         // بالوحدة الأساسية (كرتونة = 10 حبات) - راجع PurchaseCostBasis.
         var averageCosts = await PurchaseCostBasis.AverageBaseUnitCostsAsync(
-            context, nonBatchProductIds, nowUtc, inclusive: true, cancellationToken);
+            context, branchId, nonBatchProductIds, nowUtc, inclusive: true, cancellationToken);
 
         return (batchCosts, averageCosts);
     }
 
+    /// <summary>بضاعة راجعة للرف من سطور بيع (إرجاع/إلغاء) بتكلفتها وقت البيع. بلا دفعات بس، وسطر بلا تكلفة أو بتكلفة تقديرية ما بيغيّر المتوسط.</summary>
+    public static List<(Guid ProductId, decimal Quantity, decimal UnitCost)> ReturnedToShelf(
+        IEnumerable<Domain.Sales.SaleInvoiceItem> saleItems, IEnumerable<(Guid SaleItemId, Guid? BatchId, decimal Quantity, decimal QuantityBase)> returned)
+    {
+        var items = saleItems.ToDictionary(i => i.Id);
+        var result = new List<(Guid, decimal, decimal)>();
+        foreach (var line in returned.Where(r => r.BatchId is null))
+        {
+            var item = items[line.SaleItemId];
+            if (item.UnitCostSnapshot is { } unitCost && !item.IsCostEstimated)
+            {
+                result.Add((item.ProductId, line.QuantityBase, unitCost * line.Quantity / line.QuantityBase));
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>سعر السحب بسعر التكلفة لوحدة البيع - مقرّب لأقرب فلس (3 خانات) عشان المبلغ اللي بيندفع يطابق الفاتورة بالضبط.</summary>
-    public static decimal AtCostUnitPrice(decimal baseUnitCost, decimal conversionFactorToBase) =>
-        Math.Round(baseUnitCost * conversionFactorToBase, 3, MidpointRounding.AwayFromZero);
+    public static decimal AtCostUnitPrice(decimal baseUnitCost, decimal conversionFactorToBase, decimal markupPercent = 0m) =>
+        Math.Round(baseUnitCost * conversionFactorToBase * (1 + markupPercent / 100m), 3, MidpointRounding.AwayFromZero);
 }

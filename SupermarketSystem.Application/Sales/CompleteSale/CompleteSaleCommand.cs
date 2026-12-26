@@ -73,7 +73,10 @@ public sealed record CompleteSaleCommand(
     // وقت البيع الفعلي عند الكاشير (بند 22): الكاشير بيختم كل بيعة بساعة موثوقة (ساعة السيرفر المحفوظة محليًا) عشان
     // بيعة أوفلاين توصل متأخرة تنحسب بوقتها مش بوقت وصولها. السيرفر بيقبله بحدود وبيعلّم المشبوه - راجع SaleTimeRules.
     // null (لوحة الإدارة، الطلبات، كاشير قديم) = وقت الوصول زي قبل.
-    DateTime? OccurredAtUtc = null);
+    DateTime? OccurredAtUtc = null,
+    // مين باع فعليًا: بيعة من طابور الأوفلاين ممكن يبعتها كاشير الوردية الجاية، وكانت تنحسب عليه. السيرفر بيقبله بس لو المستخدم
+    // مربوط بنفس الفرع، وإلا بينتجاهل (البيعة ما بتوقف). null = صاحب التوكن زي قبل.
+    Guid? SoldByUserId = null);
 
 public sealed record CompleteSaleResponse(
     Guid SaleInvoiceId,
@@ -89,39 +92,39 @@ public static class CompleteSaleValidator
     {
         if (command.BranchId == Guid.Empty)
         {
-            return Error.Validation("Sale.BranchRequired", "A branch is required.");
+            return Error.Validation("Sale.BranchRequired", "اختار الفرع.");
         }
 
         if (command.ClientRequestId == Guid.Empty)
         {
-            return Error.Validation("Sale.ClientRequestIdRequired", "A client request id is required as the sale's idempotency key.");
+            return Error.Validation("Sale.ClientRequestIdRequired", "رقم طلب البيع ناقص. جرّب مرة تانية.");
         }
 
         if (command.Items.Count == 0)
         {
-            return Error.Validation("Sale.ItemsRequired", "A sale must contain at least one item.");
+            return Error.Validation("Sale.ItemsRequired", "ضيف صنف واحد عالأقل للفاتورة.");
         }
 
         if (command.InvoiceLevelDiscountAmount < 0)
         {
-            return Error.Validation("Sale.InvoiceDiscountNegative", "Invoice discount cannot be negative.");
+            return Error.Validation("Sale.InvoiceDiscountNegative", "خصم الفاتورة ما بيصير يكون بالسالب.");
         }
 
         foreach (var item in command.Items)
         {
             if (item.ProductId == Guid.Empty || item.ProductUnitId == Guid.Empty)
             {
-                return Error.Validation("Sale.ItemProductRequired", "Every item requires a product and unit.");
+                return Error.Validation("Sale.ItemProductRequired", "كل سطر لازم يكون فيه صنف ووحدة.");
             }
 
             if (item.Quantity <= 0)
             {
-                return Error.Validation("Sale.ItemQuantityInvalid", "Every item's quantity must be positive.");
+                return Error.Validation("Sale.ItemQuantityInvalid", "الكمية بكل سطر لازم تكون أكبر من صفر.");
             }
 
             if (item.ManualDiscountAmount < 0)
             {
-                return Error.Validation("Sale.ItemDiscountNegative", "Item discount cannot be negative.");
+                return Error.Validation("Sale.ItemDiscountNegative", "خصم الصنف ما بيصير يكون بالسالب.");
             }
         }
 
@@ -129,23 +132,23 @@ public static class CompleteSaleValidator
         {
             if (payment.PaymentMethodId == Guid.Empty)
             {
-                return Error.Validation("Sale.PaymentMethodRequired", "Every payment requires a payment method.");
+                return Error.Validation("Sale.PaymentMethodRequired", "اختار طريقة الدفع.");
             }
 
             if (payment.Amount <= 0)
             {
-                return Error.Validation("Sale.PaymentAmountInvalid", "Every payment amount must be positive.");
+                return Error.Validation("Sale.PaymentAmountInvalid", "مبلغ كل دفعة لازم يكون أكبر من صفر.");
             }
 
             if (payment.ClientRequestId == Guid.Empty)
             {
-                return Error.Validation("Sale.PaymentClientRequestIdRequired", "Every payment requires a client request id.");
+                return Error.Validation("Sale.PaymentClientRequestIdRequired", "رقم طلب الدفعة ناقص. جرّب مرة تانية.");
             }
         }
 
         if (command.Payments.Select(p => p.ClientRequestId).Distinct().Count() != command.Payments.Count)
         {
-            return Error.Validation("Sale.DuplicatePaymentRequestId", "Payment client request ids must be unique within a sale.");
+            return Error.Validation("Sale.DuplicatePaymentRequestId", "في دفعة مكررة بنفس البيعة.");
         }
 
         return null;
@@ -254,6 +257,15 @@ public sealed class CompleteSaleHandler
         HandleCoreAsync(command, atCost: null, coupon, cancellationToken);
 
     /// <summary>
+    /// بيع طلب زبون: afterSaved بيشتغل جوّا نفس معاملة البيعة بعد حفظها (بيسكّر الطلب)، فشله بيرجّع البيعة كلها. قبل هيك الطلب كان
+    /// يتسكّر بمعاملة تانية، فبيعة منجزة ممكن طلبها ينرفض وكوبونها يرجع.
+    /// </summary>
+    public Task<Result<CompleteSaleResponse>> HandleOrderAsync(
+        CompleteSaleCommand command, CouponSaleDiscount? coupon,
+        Func<CompleteSaleResponse, CancellationToken, Task<Result>> afterSaved, CancellationToken cancellationToken) =>
+        HandleCoreAsync(command, atCost: null, coupon, cancellationToken, afterSaved);
+
+    /// <summary>
     /// سحب بضاعة لصاحب المحل/شريك بسعر التكلفة (28/9/2026) - نفس مسار البيع بالكامل (مخزون ذري، رقم
     /// فاتورة، حركات، صندوق)، بس سعر كل سطر = تكلفته، بلا عروض ولا خصومات. منتج بلا تكلفة معروفة
     /// مرفوض (قرار صاحب المشروع). مش جزء من CompleteSaleCommand عمدًا - ما في طريقة لكاشير يبعت علم
@@ -262,16 +274,18 @@ public sealed class CompleteSaleHandler
     public Task<Result<CompleteSaleResponse>> HandleAtCostWithdrawalAsync(
         CompleteSaleCommand command,
         bool deductFromShare,
+        Guid? employeeId,
         CancellationToken cancellationToken) =>
-        HandleCoreAsync(command, new AtCostMode(deductFromShare), coupon: null, cancellationToken);
+        HandleCoreAsync(command, new AtCostMode(deductFromShare, employeeId), coupon: null, cancellationToken);
 
-    private sealed record AtCostMode(bool DeductFromShare);
+    private sealed record AtCostMode(bool DeductFromShare, Guid? EmployeeId);
 
     private async Task<Result<CompleteSaleResponse>> HandleCoreAsync(
         CompleteSaleCommand command,
         AtCostMode? atCost,
         CouponSaleDiscount? coupon,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CompleteSaleResponse, CancellationToken, Task<Result>>? afterSaved = null)
     {
         var validationError = CompleteSaleValidator.Validate(command);
         if (validationError is not null)
@@ -316,7 +330,7 @@ public sealed class CompleteSaleHandler
         if (!branchExists)
         {
             return Result.Failure<CompleteSaleResponse>(
-                Error.NotFound("Sale.BranchNotFound", $"Branch '{command.BranchId}' was not found."));
+                Error.NotFound("Sale.BranchNotFound", "الفرع مش موجود."));
         }
 
         // --- 2. Resolve customer snapshot (historical truth, §11) ---
@@ -333,7 +347,7 @@ public sealed class CompleteSaleHandler
             if (customer is null)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.NotFound("Sale.CustomerNotFound", $"Customer '{customerId}' was not found."));
+                    Error.NotFound("Sale.CustomerNotFound", "الزبون مش موجود."));
             }
 
             // Snapshotted so a later change to the customer record cannot
@@ -410,11 +424,16 @@ public sealed class CompleteSaleHandler
         // --- تكلفة الوحدة وقت البيع (UnitCostSnapshot) - راجع تعليق PROFIT ASSUMPTION فوق ---
         var (batchUnitCosts, weightedAverageCosts) = await SaleUnitCosts.LoadAsync(
             _context,
+            command.BranchId,
             command.Items.Select(i => (i.ProductId, i.ProductBatchId)).ToList(),
             nowUtc,
             cancellationToken);
         // هامش التكلفة التقديرية للصنف بلا تكلفة معروفة (0 = معطّل) - يتجمّد بسطر البيع مع علامة IsCostEstimated.
         var estimatedMarginPercent = await EstimatedCost.LoadMarginPercentAsync(_settingsProvider, cancellationToken);
+
+        var atCostMarkup = atCost?.EmployeeId is null
+            ? 0m
+            : await AtCostWithdrawal.EmployeeSaleSettingsKeys.LoadMarkupAsync(_settingsProvider, cancellationToken);
 
         var activePromotionsByProduct = await _context.Promotions.AsNoTracking()
             .Where(p => productIds.Contains(p.ProductId) && p.StartAtUtc <= nowUtc && p.EndAtUtc >= nowUtc)
@@ -462,25 +481,25 @@ public sealed class CompleteSaleHandler
             if (!products.TryGetValue(item.ProductId, out var product))
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.NotFound("Sale.ProductNotFound", $"Product '{item.ProductId}' was not found."));
+                    Error.NotFound("Sale.ProductNotFound", "في صنف بالفاتورة مش موجود."));
             }
 
             if (product.Status != Domain.Catalog.ProductStatus.Active)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.BusinessRule("Sale.ProductNotActive", $"Product '{product.Name}' is not active and cannot be sold."));
+                    Error.BusinessRule("Sale.ProductNotActive", $"الصنف '{product.Name}' موقوف وما بينباع."));
             }
 
             if (!units.TryGetValue(item.ProductUnitId, out var unit))
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.NotFound("Sale.UnitNotFound", $"Unit '{item.ProductUnitId}' was not found."));
+                    Error.NotFound("Sale.UnitNotFound", "في وحدة بالفاتورة مش موجودة."));
             }
 
             if (unit.ProductId != item.ProductId)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.Validation("Sale.UnitProductMismatch", $"Unit '{item.ProductUnitId}' does not belong to product '{product.Name}'."));
+                    Error.Validation("Sale.UnitProductMismatch", $"الوحدة المختارة مش تابعة للصنف '{product.Name}'."));
             }
 
             if (!productBranches.TryGetValue(item.ProductId, out var productBranch))
@@ -488,25 +507,25 @@ public sealed class CompleteSaleHandler
                 return Result.Failure<CompleteSaleResponse>(
                     Error.BusinessRule(
                         "Sale.ProductNotPricedAtBranch",
-                        $"Product '{product.Name}' has no price at this branch. It must be onboarded before it can be sold."));
+                        $"الصنف '{product.Name}' ما إله سعر بهالفرع. اربطه بالفرع وحدد سعره من دليل الأصناف."));
             }
 
             if (!productBranch.IsAvailableForSale)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.BusinessRule("Sale.ProductNotAvailableAtBranch", $"Product '{product.Name}' is not available for sale at this branch."));
+                    Error.BusinessRule("Sale.ProductNotAvailableAtBranch", $"الصنف '{product.Name}' مش متاح للبيع بهالفرع."));
             }
 
             if (product.IsBatchTracked && item.ProductBatchId is null)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.Validation("Sale.BatchRequired", $"Product '{product.Name}' is batch-tracked; a batch must be specified."));
+                    Error.Validation("Sale.BatchRequired", $"الصنف '{product.Name}' متتبَّع بالدفعات: لازم تحدد الدفعة."));
             }
 
             if (!product.IsBatchTracked && item.ProductBatchId is not null)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.Validation("Sale.BatchNotApplicable", $"Product '{product.Name}' is not batch-tracked; no batch may be specified."));
+                    Error.Validation("Sale.BatchNotApplicable", $"الصنف '{product.Name}' مش متتبَّع بالدفعات، فما بينحدد إله دفعة."));
             }
 
             // Price derived server-side. See the PRICING ASSUMPTION and OFFLINE PRICE notes.
@@ -546,7 +565,7 @@ public sealed class CompleteSaleHandler
 
             if (atCost is not null)
             {
-                // السعر = التكلفة، والتكلفة المسجّلة = نفس الرقم بالضبط - ربح هالسطر صفر بالكشف.
+                // السعر = التكلفة، والتكلفة المسجّلة = نفس الرقم بالضبط - ربح هالسطر صفر بالكشف (لموظف: ربحه بس النسبة المزادة).
                 if (unitCostSnapshotBaseUnit is not { } atCostBase)
                 {
                     return Result.Failure<CompleteSaleResponse>(
@@ -555,8 +574,8 @@ public sealed class CompleteSaleHandler
                             $"المنتج '{product.Name}' ما إله تكلفة معروفة (ما في فاتورة شراء مستلمة إله) - ما بينفع ينسحب بسعر التكلفة."));
                 }
 
-                unitPrice = SaleUnitCosts.AtCostUnitPrice(atCostBase, unit.ConversionFactorToBase);
-                unitCostSnapshot = unitPrice;
+                unitPrice = SaleUnitCosts.AtCostUnitPrice(atCostBase, unit.ConversionFactorToBase, atCostMarkup);
+                unitCostSnapshot = SaleUnitCosts.AtCostUnitPrice(atCostBase, unit.ConversionFactorToBase);
             }
 
             var grossLineTotal = unitPrice * item.Quantity;
@@ -616,7 +635,7 @@ public sealed class CompleteSaleHandler
                 if (item.ManualDiscountAmount > netLineTotalAfterPromotion)
                 {
                     return Result.Failure<CompleteSaleResponse>(
-                        Error.BusinessRule("Sale.DiscountExceedsLineTotal", $"Discount on '{product.Name}' exceeds the line total."));
+                        Error.BusinessRule("Sale.DiscountExceedsLineTotal", $"الخصم على '{product.Name}' أكبر من مجموع السطر."));
                 }
 
                 // POLICY GATE — the first place IPosPolicyService actually
@@ -654,6 +673,7 @@ public sealed class CompleteSaleHandler
         }
 
         // --- 4. Totals, then the payment-completeness rule ---
+        command = command with { InvoiceLevelDiscountAmount = MoneyInputPolicy.Round(command.InvoiceLevelDiscountAmount) };
         var itemsTotal = resolvedLines.Sum(l => l.LineTotal);
         // الكوبون على الباقي بعد أي خصم فاتورة يدوي (ما بيتجاوزه أبدًا)؛ صفر لأي بيع عادي.
         var couponAmount = coupon is null ? 0m : coupon.DiscountFor(Math.Max(0m, itemsTotal - command.InvoiceLevelDiscountAmount));
@@ -684,10 +704,14 @@ public sealed class CompleteSaleHandler
         if (invoiceTotal < 0)
         {
             return Result.Failure<CompleteSaleResponse>(
-                Error.BusinessRule("Sale.NegativeTotal", "Discounts cannot reduce the invoice total below zero."));
+                Error.BusinessRule("Sale.NegativeTotal", "الخصومات أكبر من مجموع الفاتورة."));
         }
 
-        var paymentsTotal = command.Payments.Sum(p => p.Amount);
+        // كاشير بنسخة أقدم (أو بيعة أوفلاين بالطابور) بيبعت المجموع بلا تقريب الأسطر - نفس البيعة بالضبط، فبتتسكّر على مجموع
+        // الفاتورة المقرّب بدل ما تعلق. أي فرق تاني بيضل ينرفض تحت.
+        var unroundedTotal = resolvedLines.Sum(l => l.UnroundedLineTotal) - command.InvoiceLevelDiscountAmount - couponAmount;
+        var payments = SettlePayments(command.Payments, unroundedTotal, invoiceTotal);
+        var paymentsTotal = payments.Sum(p => p.Amount);
 
         // Overpayment is never allowed — Change given to the customer is a
         // till concern, not an invoice one (the invoice records what the
@@ -698,7 +722,7 @@ public sealed class CompleteSaleHandler
             return Result.Failure<CompleteSaleResponse>(
                 Error.BusinessRule(
                     "Sale.PaymentsExceedTotal",
-                    $"Payments total {paymentsTotal} exceeds the invoice total {invoiceTotal}."));
+                    $"المدفوع {paymentsTotal:0.000} أكبر من مجموع الفاتورة {invoiceTotal:0.000}."));
         }
 
         // "بيع بالدين" (طلب صاحب المشروع الصريح 22/9/2026): تسوية ناقصة
@@ -730,23 +754,23 @@ public sealed class CompleteSaleHandler
                 return Result.Failure<CompleteSaleResponse>(
                     Error.BusinessRule(
                         "Sale.PaymentsDoNotSettleTotal",
-                        $"Payments total {paymentsTotal} does not settle the invoice total {invoiceTotal}."));
+                        $"المدفوع {paymentsTotal:0.000} ما بيساوي مجموع الفاتورة {invoiceTotal:0.000}."));
             }
         }
 
         // --- 5. Payment methods must exist and be active ---
-        var paymentMethodIds = command.Payments.Select(p => p.PaymentMethodId).Distinct().ToList();
+        var paymentMethodIds = payments.Select(p => p.PaymentMethodId).Distinct().ToList();
         var paymentMethods = await _context.PaymentMethods.AsNoTracking()
             .Where(pm => paymentMethodIds.Contains(pm.Id))
             .Select(pm => new { pm.Id, pm.Name, pm.IsActive, pm.AffectsCashDrawer, pm.RequiresExternalReference })
             .ToDictionaryAsync(pm => pm.Id, cancellationToken);
 
-        foreach (var payment in command.Payments)
+        foreach (var payment in payments)
         {
             if (!paymentMethods.TryGetValue(payment.PaymentMethodId, out var method))
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.NotFound("Sale.PaymentMethodNotFound", $"Payment method '{payment.PaymentMethodId}' was not found."));
+                    Error.NotFound("Sale.PaymentMethodNotFound", "طريقة الدفع مش موجودة."));
             }
 
             // Deactivated methods disappear from the cashier's choices but
@@ -755,24 +779,29 @@ public sealed class CompleteSaleHandler
             if (!method.IsActive)
             {
                 return Result.Failure<CompleteSaleResponse>(
-                    Error.BusinessRule("Sale.PaymentMethodInactive", $"Payment method '{method.Name}' is no longer active."));
+                    Error.BusinessRule("Sale.PaymentMethodInactive", $"طريقة الدفع '{method.Name}' موقوفة."));
             }
 
-            if (method.RequiresExternalReference && string.IsNullOrWhiteSpace(payment.ExternalReference))
-            {
-                return Result.Failure<CompleteSaleResponse>(
-                    Error.Validation(
-                        "Sale.ExternalReferenceRequired",
-                        $"Payment method '{method.Name}' requires an external reference (terminal/transfer id)."));
-            }
         }
+
+        // فيزا/كليك بلا رقم مرجع: البيعة صارت والزبون دفع (شاشة الكاشير ما فيها خانة للرقم أصلًا، فكل بيعة فيزا كانت تنرفض وتعلق بالطابور).
+        // بتنقبل، والمرجع بينكتب "غير مسجّل" عشان يبين بالمطابقة.
+        payments = payments
+            .Select(p => paymentMethods[p.PaymentMethodId].RequiresExternalReference && string.IsNullOrWhiteSpace(p.ExternalReference)
+                ? p with { ExternalReference = MissingExternalReference }
+                : p)
+            .ToList();
 
         // --- 6. حجز رقم الفاتورة (يلتزم بشكل مستقل عن باقي المعاملة، §4) ---
         var invoiceNumber = await _documentNumberGenerator.GetNextNumberAsync(
             command.BranchId, DocumentType.SaleInvoice, cancellationToken);
 
         var actorUserId = _currentUser.UserId ?? User.SystemUserId;
-        var occurredAtUtc = _dateTimeProvider.UtcNow;
+        if (command.SoldByUserId is { } seller && seller != actorUserId
+            && await _context.UserBranches.AsNoTracking().AnyAsync(ub => ub.UserId == seller && ub.BranchId == command.BranchId, cancellationToken))
+        {
+            actorUserId = seller;
+        }
 
         // قراءة إعداد "السماح بالمخزون السالب" مرة وحدة قبل بداية المعاملة.
         // القرار: البيع ما يتوقف أبدًا بسبب نقص المخزون بالنظام (البضاعة
@@ -822,15 +851,22 @@ public sealed class CompleteSaleHandler
                 }
             }
 
+            // وقت الحركات بعد أقفال المخزون: بيعة استنّت قفل أكتر من مهلة التقفيل كانت بتنختم بوقت قديم وما بتنحسب بأي وردية.
+            var occurredAtUtc = _dateTimeProvider.UtcNow;
+
             var invoice = new SaleInvoice(
                 command.BranchId, invoiceNumber, command.ClientRequestId,
                 linkedCustomerId, customerName, customerPhone);
 
             invoice.SetSaleTime(saleTime.SaleTimeUtc, occurredAtUtc);
+            if (actorUserId != (_currentUser.UserId ?? User.SystemUserId))
+            {
+                invoice.SetSoldBy(actorUserId);
+            }
 
             if (atCost is not null)
             {
-                invoice.MarkAsAtCostWithdrawal(atCost.DeductFromShare);
+                invoice.MarkAsAtCostWithdrawal(atCost.DeductFromShare, atCost.EmployeeId);
             }
 
             var movements = new List<StockMovement>();
@@ -867,7 +903,7 @@ public sealed class CompleteSaleHandler
 
             var cashMovements = new List<CashDrawerLog>();
 
-            foreach (var paymentDto in command.Payments)
+            foreach (var paymentDto in payments)
             {
                 // AddPayment enforces the over-payment invariant in-memory
                 // (TotalPaidAmount + amount <= TotalAmount). For a sale built
@@ -916,9 +952,15 @@ public sealed class CompleteSaleHandler
 
             await _context.SaveChangesAsync(ct);
 
-            return Result.Success(new CompleteSaleResponse(
+            var response = new CompleteSaleResponse(
                 invoice.Id, invoice.InvoiceNumber, invoice.TotalAmount, invoice.TotalPaidAmount,
-                WasReplay: false, reviewFlags));
+                WasReplay: false, reviewFlags);
+            if (afterSaved is not null && await afterSaved(response, ct) is { IsFailure: true } rejected)
+            {
+                return Result.Failure<CompleteSaleResponse>(rejected.Error!);
+            }
+
+            return Result.Success(response);
         }, cancellationToken);
 
         // === إرسال تنبيه بعد التزام المعاملة فعليًا، لا أثناءها ===
@@ -947,6 +989,22 @@ public sealed class CompleteSaleHandler
         }
 
         return result;
+    }
+
+    public const string MissingExternalReference = "غير مسجّل";
+
+    private static IReadOnlyList<CompleteSalePaymentDto> SettlePayments(
+        IReadOnlyList<CompleteSalePaymentDto> payments, decimal unroundedTotal, decimal invoiceTotal)
+    {
+        var sent = payments.Sum(p => p.Amount);
+        var rounded = payments.Select(p => p with { Amount = MoneyInputPolicy.Round(p.Amount) }).ToList();
+        if (rounded.Count > 0 && (sent == unroundedTotal || sent == MoneyInputPolicy.Round(unroundedTotal)))
+        {
+            var largest = rounded.IndexOf(rounded.MaxBy(p => p.Amount)!);
+            rounded[largest] = rounded[largest] with { Amount = rounded[largest].Amount + invoiceTotal - rounded.Sum(p => p.Amount) };
+        }
+
+        return rounded.Where(p => p.Amount > 0).ToList();
     }
 
     private sealed record AppliedPriceChange(Guid ProductBranchId, long Version, decimal PreviousPrice, decimal RequestedPrice);
@@ -985,7 +1043,8 @@ public sealed class CompleteSaleHandler
         decimal? UnitCostSnapshot,
         bool IsCostEstimated = false)
     {
-        public decimal LineTotal => (UnitPrice * Quantity) - ManualDiscountAmount - PromotionAmount;
+        public decimal LineTotal => SaleInvoiceItem.LineTotalOf(Quantity, UnitPrice, ManualDiscountAmount, PromotionAmount);
+        public decimal UnroundedLineTotal => (UnitPrice * Quantity) - ManualDiscountAmount - PromotionAmount;
     }
 }
 

@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { ApiClient } from './api-client.service';
+import { ApiClient, markUtcDates } from './api-client.service';
 import { ApiController } from './api-controller.enum';
 import { environment } from '../../../environments/environment';
 
@@ -125,6 +125,15 @@ describe('ApiClient', () => {
       const req = httpMock.expectOne(`${environment.apiBaseUrl}/${ApiController.Branches}/b1`);
       expect(req.request.method).toBe('DELETE');
       req.flush({});
+    });
+  });
+
+  it('أوقات السيرفر بلا Z بتنحسب UTC مش توقيت الجهاز، والتواريخ العادية ما بتنلمس', () => {
+    const page = markUtcDates({
+      items: [{ createdAtUtc: '2026-12-23T14:55:26.289529', paidAtUtc: '2026-12-23T14:55:26Z', closedAtUtc: null, dueDate: '2026-12-23', localNow: '2026-12-23T17:55:26' }]
+    });
+    expect(page.items[0]).toEqual({
+      createdAtUtc: '2026-12-23T14:55:26.289529Z', paidAtUtc: '2026-12-23T14:55:26Z', closedAtUtc: null, dueDate: '2026-12-23', localNow: '2026-12-23T17:55:26'
     });
   });
 });

@@ -12,6 +12,9 @@ namespace SupermarketSystem.Infrastructure.Services;
 /// </summary>
 public sealed class SqlServerBackupService : IBackupService
 {
+    /// <summary>"BACKUP DATABASE WITH COMPRESSION is not supported on ..." (Express وما شابه).</summary>
+    private const int CompressionNotSupportedError = 1844;
+
     private readonly AppDbContext _context;
     private readonly ISettingsProvider _settingsProvider;
 
@@ -27,7 +30,7 @@ public sealed class SqlServerBackupService : IBackupService
         var configuredDirectory = await _settingsProvider.GetStringAsync(
             BackupSettingsKeys.StorageDirectory, defaultValue: string.Empty, cancellationToken);
 
-        var fileName = $"{databaseName}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.bak";
+        var fileName = $"{databaseName}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.bak";
         // Path.Combine هون بيصير مسار من منظور نظام ملفات API، بس التنفيذ
         // الفعلي (BACKUP DATABASE) بيكتب من منظور نظام ملفات SQL Server —
         // نفس التنبيه الموثَّق فوق. لو الاثنان نفس الجهاز (شائع بمنشآت
@@ -49,21 +52,30 @@ public sealed class SqlServerBackupService : IBackupService
 
         var filePath = Path.Combine(storageDirectory, fileName);
 
-        var sql = $"""
+        string BackupSql(string compression) => $"""
             BACKUP DATABASE [{databaseName}]
             TO DISK = @filePath
-            WITH COMPRESSION, INIT, NAME = @backupName;
+            WITH {compression}INIT, NAME = @backupName;
             """;
 
         await using var command = connection.CreateCommand();
-        command.CommandText = sql;
+        command.CommandText = BackupSql("COMPRESSION, ");
         // مهلة أطول من الافتراضي — نسخ قواعد بيانات كبيرة ممكن ياخد وقت
         // أطول من الـ30 ثانية الافتراضية لـSqlCommand.
         command.CommandTimeout = 600;
         command.Parameters.Add(new SqlParameter("@filePath", filePath));
         command.Parameters.Add(new SqlParameter("@backupName", $"{databaseName}-Full-{DateTime.UtcNow:yyyy-MM-dd}"));
 
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException ex) when (ex.Errors.Cast<SqlError>().Any(e => e.Number == CompressionNotSupportedError))
+        {
+            // SQL Server Express ما بيدعم الضغط - كل نسخة كانت تفشل عليه (24/12/2026). نفس النسخة بلا ضغط.
+            command.CommandText = BackupSql(string.Empty);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
 
         // الحجم الحقيقي بعد الضغط — من نظام الملفات لو الملف ظاهر لحساب الـAPI، وإلا من سجل SQL Server نفسه (msdb).
         // انمسك بالتست (8/10/2026): مجلد النسخ الافتراضي لـSQL Server (Program Files\...\Backup) ممنوع على حساب المستخدم
@@ -98,20 +110,8 @@ public sealed class SqlServerBackupService : IBackupService
         }
     }
 
-    public Task CopyToSecondaryAsync(string sourceFilePath, string secondaryDirectory, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (!File.Exists(sourceFilePath))
-        {
-            throw new FileNotFoundException(
-                "ملف النسخة الأصلية مش ظاهر لحساب تشغيل الـAPI (ممكن SQL Server على جهاز تاني) فما قدرنا ننسخه للمكان الثاني.", sourceFilePath);
-        }
-
-        Directory.CreateDirectory(secondaryDirectory);
-        File.Copy(sourceFilePath, Path.Combine(secondaryDirectory, Path.GetFileName(sourceFilePath)), overwrite: true);
-        return Task.CompletedTask;
-    }
+    public Task CopyToSecondaryAsync(string sourceFilePath, string secondaryDirectory, CancellationToken cancellationToken) =>
+        BackupFiles.CopyToSecondaryAsync(sourceFilePath, secondaryDirectory, cancellationToken);
 
     private static async Task<string?> GetInstanceDefaultBackupDirectoryAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
@@ -121,7 +121,38 @@ public sealed class SqlServerBackupService : IBackupService
         return result is string path && !string.IsNullOrWhiteSpace(path) ? path : null;
     }
 
-    public Task<IReadOnlyList<string>> DeleteBackupFilesAsync(IReadOnlyList<string> filePaths, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> DeleteBackupFilesAsync(IReadOnlyList<string> filePaths, CancellationToken cancellationToken) =>
+        BackupFiles.DeleteAsync(filePaths);
+
+    private string GetDatabaseName()
+    {
+        var connectionString = _context.Database.GetConnectionString()
+            ?? throw new InvalidOperationException("لا يوجد connection string مُعدّ.");
+
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        return builder.InitialCatalog;
+    }
+}
+
+/// <summary>عمليات ملفات النسخ المشتركة بين SQL Server وPostgreSQL.</summary>
+internal static class BackupFiles
+{
+    public static Task CopyToSecondaryAsync(string sourceFilePath, string secondaryDirectory, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!File.Exists(sourceFilePath))
+        {
+            throw new FileNotFoundException(
+                "ملف النسخة الأصلية مش ظاهر لحساب تشغيل الـAPI (ممكن قاعدة البيانات على جهاز تاني) فما قدرنا ننسخه للمكان الثاني.", sourceFilePath);
+        }
+
+        Directory.CreateDirectory(secondaryDirectory);
+        File.Copy(sourceFilePath, Path.Combine(secondaryDirectory, Path.GetFileName(sourceFilePath)), overwrite: true);
+        return Task.CompletedTask;
+    }
+
+    public static Task<IReadOnlyList<string>> DeleteAsync(IReadOnlyList<string> filePaths)
     {
         var deleted = new List<string>();
 
@@ -143,14 +174,5 @@ public sealed class SqlServerBackupService : IBackupService
         }
 
         return Task.FromResult<IReadOnlyList<string>>(deleted);
-    }
-
-    private string GetDatabaseName()
-    {
-        var connectionString = _context.Database.GetConnectionString()
-            ?? throw new InvalidOperationException("لا يوجد connection string مُعدّ.");
-
-        var builder = new SqlConnectionStringBuilder(connectionString);
-        return builder.InitialCatalog;
     }
 }

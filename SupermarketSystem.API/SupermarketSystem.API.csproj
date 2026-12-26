@@ -15,6 +15,12 @@
   <ItemGroup>
     <ProjectReference Include="..\SupermarketSystem.Application\SupermarketSystem.Application.csproj" />
     <ProjectReference Include="..\SupermarketSystem.Infrastructure\SupermarketSystem.Infrastructure.csproj" />
+    <ProjectReference Include="..\SupermarketSystem.Infrastructure.PostgreSql\SupermarketSystem.Infrastructure.PostgreSql.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- إعدادات تركيب هالجهاز ما بتنشر أبدًا مع المشروع لمحل تاني. -->
+    <Content Update="appsettings.Local.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
   <ItemGroup>

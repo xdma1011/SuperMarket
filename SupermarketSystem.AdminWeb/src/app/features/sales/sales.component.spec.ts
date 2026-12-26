@@ -28,7 +28,7 @@ describe('SalesComponent', () => {
   describe('loadInvoices', () => {
     it('يحمّل الفواتير ويحدّث totalCount', async () => {
       apiClientSpy.get.and.returnValue(
-        of({ items: [{ id: 's1', invoiceNumber: 'INV-1', statusCode: 1, statusTitle: 'مكتملة', totalAmount: 10, totalPaidAmount: 10, totalReturnedAmount: 0, createdAtUtc: '', customerName: null, customerPhone: null }], totalCount: 1 })
+        of({ items: [{ id: 's1', invoiceNumber: 'INV-1', statusCode: 1, statusTitle: 'مكتملة', totalAmount: 10, totalPaidAmount: 10, totalReturnedAmount: 0, remainingDebt: 0, createdAtUtc: '', customerName: null, customerPhone: null }], totalCount: 1 })
       );
 
       await component.loadInvoices();
@@ -87,22 +87,31 @@ describe('SalesComponent', () => {
   describe('remainingDebt وتسديد الدفعة', () => {
     const sampleInvoice = {
       id: 's1', invoiceNumber: 'INV-1', statusCode: 1, statusTitle: 'مكتملة',
-      totalAmount: 100, totalPaidAmount: 40, totalReturnedAmount: 0,
+      totalAmount: 100, totalPaidAmount: 40, totalReturnedAmount: 0, remainingDebt: 60,
       createdAtUtc: '', customerName: 'زبون', customerPhone: '0790000000'
     };
 
-    it('remainingDebt يحسب الفرق بين الإجمالي والمدفوع', () => {
+    it('remainingDebt من السيرفر زي ما هو (بيحسب المرتجع والمسترجَع والملغاة)', () => {
       expect(component.remainingDebt(sampleInvoice)).toBe(60);
     });
 
-    it('remainingDebt صفر لفاتورة ملغاة (دفعاتها معكوسة، مش دين حقيقي)', () => {
-      expect(component.remainingDebt({ ...sampleInvoice, statusCode: 2, totalPaidAmount: 0 })).toBe(0);
+    it('بيع لموظف من راتبه: اسمه بيبين، وما في تسديد دفعة من هون', () => {
+      apiClientSpy.get.and.returnValue(of({ items: [], totalCount: 0 }));
+      fixture.detectChanges();
+      component.invoices.set([{ ...sampleInvoice, customerName: null, employeeName: 'موظف تجربة', isDeductedFromSalary: true }]);
+      fixture.detectChanges();
+
+      const row = (fixture.nativeElement as HTMLElement).querySelector('tbody tr')!;
+      expect(component.remainingDebt(component.invoices()[0])).toBe(0);
+      expect(row.textContent).toContain('موظف تجربة');
+      expect(row.textContent).toContain('من راتبه');
+      expect(row.textContent).not.toContain('تسديد دفعة');
     });
 
     it('الفاتورة الملغاة ما بتنكتب عليها "مسدَّدة" بعمود الدين', () => {
       apiClientSpy.get.and.returnValue(of({ items: [], totalCount: 0 }));
       fixture.detectChanges();
-      component.invoices.set([{ ...sampleInvoice, statusCode: 2, statusTitle: 'ملغاة', totalPaidAmount: 0 }]);
+      component.invoices.set([{ ...sampleInvoice, statusCode: 2, statusTitle: 'ملغاة', totalPaidAmount: 0, remainingDebt: 0 }]);
       fixture.detectChanges();
 
       const debtCell = (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr td')[4]; // بعد عمود الكاشير
@@ -113,7 +122,7 @@ describe('SalesComponent', () => {
     it('فاتورة مسدَّدة ما بتنكتب عليها "مسدَّدة" بكل صف (تشويش) - شرطة بس', () => {
       apiClientSpy.get.and.returnValue(of({ items: [], totalCount: 0 }));
       fixture.detectChanges();
-      component.invoices.set([{ ...sampleInvoice, totalPaidAmount: sampleInvoice.totalAmount }]);
+      component.invoices.set([{ ...sampleInvoice, totalPaidAmount: sampleInvoice.totalAmount, remainingDebt: 0 }]);
       fixture.detectChanges();
 
       const debtCell = (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr td')[4];
@@ -223,7 +232,7 @@ describe('SalesComponent', () => {
 
     it('كبسة على فاتورة بتعرض أصنافها، وكبسة تانية بتسكّرها', async () => {
       apiClientSpy.get.and.returnValue(of({ items: [{ saleInvoiceItemId: 'i1', productName: 'حليب', quantity: 2, quantityReturned: 0, unitPriceSnapshot: 1.25, lineTotal: 2.5 }] }));
-      const row = { id: 's1', invoiceNumber: 'SI-1', statusCode: 1, statusTitle: 'مكتملة', totalAmount: 2.5, totalPaidAmount: 2.5, totalReturnedAmount: 0, createdAtUtc: '', customerName: null, customerPhone: null };
+      const row = { id: 's1', invoiceNumber: 'SI-1', statusCode: 1, statusTitle: 'مكتملة', totalAmount: 2.5, totalPaidAmount: 2.5, totalReturnedAmount: 0, remainingDebt: 0, createdAtUtc: '', customerName: null, customerPhone: null };
 
       await component.toggleDetails(row);
       expect(component.expandedId()).toBe('s1');

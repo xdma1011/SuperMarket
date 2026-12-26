@@ -64,11 +64,9 @@ export class AuthService {
    * تختار أول فرع بالقائمة - صاحب محل بفرعين كان يشوف تقارير الفرع التاني أو صفحة فاضية.
    */
   defaultBranchId(branches: { id: string }[]): string {
-    const current = this.currentBranchId();
-    if (current && branches.some(b => b.id.toLowerCase() === current.toLowerCase())) {
-      return branches.find(b => b.id.toLowerCase() === current.toLowerCase())!.id;
-    }
-    return branches[0]?.id ?? '';
+    const find = (id: string | null) => branches.find(b => b.id.toLowerCase() === id?.toLowerCase())?.id;
+    // "?branch=" من البحث العام: موظف/شريك بفرع تاني - الصفحة لازم تفتح على فرعه.
+    return find(new URLSearchParams(location.search).get('branch')) ?? find(this.currentBranchId()) ?? branches[0]?.id ?? '';
   }
 
   constructor(private readonly apiClient: ApiClient) {}
@@ -91,7 +89,7 @@ export class AuthService {
         this.apiClient.post<LoginResponse>(ApiController.Auth, AuthOperation.Login, body)
       );
 
-      this.applySession(response.accessToken, response.refreshToken, response.fullName);
+      this.startSession(response);
 
       return { success: true };
     } catch (err: unknown) {
@@ -107,6 +105,11 @@ export class AuthService {
           : null;
       return { success: false, message: detail ?? 'اسم المستخدم أو كلمة السر غير صحيحة.' };
     }
+  }
+
+  /** جلسة جديدة من السيرفر - كلمة سر أو بصمة. */
+  startSession(response: LoginResponse): void {
+    this.applySession(response.accessToken, response.refreshToken, response.fullName);
   }
 
   /**
@@ -154,6 +157,31 @@ export class AuthService {
       this.applySession(response.accessToken, response.refreshToken, username ?? '');
     } catch {
       this.clearSession();
+    }
+  }
+
+  /**
+   * التوكن عمره 15 دقيقة - بلا هالتجديد كان المدير يطلع لصفحة الدخول بنص شغله. طلب واحد للكل: توكن التجديد بيتغيّر كل مرة،
+   * وطلبين سوا كانوا يلغوا بعض. false = الجلسة فعلًا خلصت أو انوقفت.
+   */
+  refreshSession(): Promise<boolean> {
+    this.refreshing ??= this.tryRefresh().finally(() => (this.refreshing = null));
+    return this.refreshing;
+  }
+
+  private refreshing: Promise<boolean> | null = null;
+
+  private async tryRefresh(): Promise<boolean> {
+    const refreshToken = sessionStorage.getItem(this.refreshTokenStorageKey);
+    if (!refreshToken) return false;
+    try {
+      const response = await firstValueFrom(
+        this.apiClient.post<RefreshTokenResponse>(ApiController.Auth, AuthOperation.Refresh, { refreshToken })
+      );
+      this.applySession(response.accessToken, response.refreshToken, this.currentUserFullName() ?? '');
+      return true;
+    } catch {
+      return false;
     }
   }
 

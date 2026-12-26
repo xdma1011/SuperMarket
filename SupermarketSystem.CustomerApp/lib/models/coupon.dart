@@ -1,3 +1,5 @@
+import 'utc_date.dart';
+
 /// كوبون خصم ظاهر للزبون (29/9/2026) - يطابق CustomerCouponDto بالباك إند (CouponHandlers.cs).
 class CustomerCoupon {
   final String code;
@@ -24,7 +26,7 @@ class CustomerCoupon {
       title: json['title'] as String,
       discountDescription: json['discountDescription'] as String,
       minOrderAmount: (json['minOrderAmount'] as num).toDouble(),
-      endAtUtc: DateTime.parse(json['endAtUtc'] as String),
+      endAtUtc: parseUtc(json['endAtUtc'] as String),
       remainingUses: json['remainingUses'] as int,
       isPersonal: json['isPersonal'] as bool,
     );

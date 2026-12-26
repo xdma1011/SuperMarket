@@ -48,13 +48,13 @@ public static class EscPosReceiptBuilder
         foreach (var line in data.Lines)
         {
             WriteLine(bytes, $"{line.ProductName} ({line.UnitName})");
-            WriteLine(bytes, $"{line.Quantity} x {line.UnitPrice:0.00} = {line.LineTotal:0.00}");
+            WriteLine(bytes, $"{line.Quantity} x {line.UnitPrice:0.000} = {line.LineTotal:0.000}");
         }
 
         WriteLine(bytes, new string('-', 32));
 
         SetBold(bytes, true);
-        WriteLine(bytes, $"الإجمالي: {data.Total:0.00}");
+        WriteLine(bytes, $"الإجمالي: {data.Total:0.000}");
         SetBold(bytes, false);
 
         WriteLine(bytes, $"طريقة الدفع: {data.PaymentMethodName}");

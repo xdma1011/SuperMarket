@@ -24,11 +24,11 @@
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="صوّر الفاتورة أو اختر ملفًا، بعدين ارفعها - تُقرأ آليًا وتُحفظ كمسودة بانتظار مراجعة الإدارة."
-                   TextWrapping="Wrap" FontSize="13" Foreground="#555" />
+                   TextWrapping="Wrap" FontSize="13" Foreground="#6B6355" />
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="BrowseButton" Content="اختيار ملف" Width="140" Height="38" Margin="0,0,10,0" Click="BrowseButton_Click" />
-            <Button x:Name="ScanButton" Content="مسح ضوئي (سكانر)" Width="160" Height="38" Click="ScanButton_Click" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Left">
+            <Button x:Name="BrowseButton" Content="اختيار ملف" Width="140" Height="38" Margin="0,0,10,0" Style="{StaticResource SecondaryButton}" Click="BrowseButton_Click" />
+            <Button x:Name="ScanButton" Content="مسح ضوئي (سكانر)" Width="160" Height="38" Style="{StaticResource SecondaryButton}" Click="ScanButton_Click" />
         </StackPanel>
 
         <CheckBox x:Name="PaidNowCheckBox" Grid.Row="4" Content="دفعت للمورد كاش الآن (وقت الاستلام)"
@@ -42,29 +42,29 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0">
-                <TextBlock Text="المبلغ المدفوع" FontSize="12" Foreground="#555" Margin="0,0,0,4" />
-                <TextBox x:Name="PaidNowAmountText" Height="32" />
+                <TextBlock Text="المبلغ المدفوع" FontSize="12" Foreground="#6B6355" Margin="0,0,0,4" />
+                <TextBox x:Name="PaidNowAmountText" Height="38" />
             </StackPanel>
 
             <StackPanel Grid.Column="2">
-                <TextBlock Text="طريقة الدفع" FontSize="12" Foreground="#555" Margin="0,0,0,4" />
-                <ComboBox x:Name="PaymentMethodComboBox" Height="32" DisplayMemberPath="Name" />
+                <TextBlock Text="طريقة الدفع" FontSize="12" Foreground="#6B6355" Margin="0,0,0,4" />
+                <ComboBox x:Name="PaymentMethodComboBox" Height="38" DisplayMemberPath="Name" />
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="8" BorderBrush="#DDD" BorderThickness="1" Background="#FAFAFA">
+        <Border Grid.Row="8" BorderBrush="{StaticResource BorderBrush2}" BorderThickness="1" Background="White" CornerRadius="10">
             <Grid>
-                <TextBlock x:Name="NoImageText" Text="لا توجد صورة محدَّدة" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#999" />
+                <TextBlock x:Name="NoImageText" Text="لا توجد صورة محدَّدة" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#6B6355" />
                 <Image x:Name="PreviewImage" Stretch="Uniform" Margin="6" Visibility="Collapsed" />
             </Grid>
         </Border>
 
         <TextBlock x:Name="StatusText" Grid.Row="10" TextWrapping="Wrap" FontSize="13" />
 
-        <StackPanel Grid.Row="12" Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Grid.Row="12" Orientation="Horizontal" HorizontalAlignment="Left">
             <Button x:Name="UploadButton" Content="رفع وقراءة الفاتورة" Width="180" Height="42" Margin="0,0,10,0"
                     IsEnabled="False" Click="UploadButton_Click" />
-            <Button x:Name="CloseButton" Content="إغلاق" Width="100" Height="42" Click="CloseButton_Click" />
+            <Button x:Name="CloseButton" Content="إغلاق" Width="100" Height="42" Style="{StaticResource SecondaryButton}" Click="CloseButton_Click" />
         </StackPanel>
     </Grid>
 </Window>

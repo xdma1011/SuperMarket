@@ -1,0 +1,137 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:spkt_core/spkt_core.dart';
+import 'package:supermarket_cashier_mobile/main.dart';
+
+import 'fake_server.dart';
+
+void main() {
+  late FakeServer server;
+  setUpAll(() async {
+    for (final f in ['Regular', 'Bold']) {
+      final loader = FontLoader('packages/spkt_core/NotoSansArabic')..addFont(rootBundle.load('packages/spkt_core/assets/fonts/NotoSansArabic-$f.ttf'));
+      await loader.load();
+    }
+  });
+  setUp(() {
+    freshDevice();
+    server = FakeServer()
+      ..products = [
+        product('1', 'لبن اسمه طويل كتير كتير لازم ما يخرب الشاشة على تلفون صغير', 1234.255, promotions: [promotion('x', 3, 2000)]),
+        product('2', 'جبنة', 2.4),
+      ];
+  });
+
+  Future<void> open(WidgetTester t, {Size size = const Size(360, 740), double text = 1}) async {
+    t.view
+      ..physicalSize = size
+      ..devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = text;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(CashierMobileApp(api: ApiClient(appType: 'Cashier', clientName: 'CashierMobile', httpClient: server.client)));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> scan(WidgetTester t, String code) async {
+    await t.enterText(find.byKey(const Key('search')), code);
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pump();
+  }
+
+  Future<void> close(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 30));
+  }
+
+  for (final (size, text) in const [(Size(360, 740), 1.0), (Size(360, 740), 1.3), (Size(800, 1280), 1.0), (Size(1366, 768), 1.0)]) {
+    testWidgets('بيع كامل ${size.width.toInt()} خط $text', (t) async {
+      await open(t, size: size, text: text);
+      await scan(t, '3*1001');
+      expect(find.text('2,000.000 د.أ'), findsOneWidget);
+      await scan(t, '1002');
+      expect(find.text('2,002.400 د.أ'), findsOneWidget);
+      await t.enterText(find.byKey(const Key('received')), '2010');
+      await t.pump();
+      expect(find.text('7.600'), findsOneWidget);
+      await t.tap(find.byKey(const Key('complete')));
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(server.sales.values.single['payments'][0]['amount'], 2002.4);
+      expect(find.text('السلة فاضية'), findsOneWidget);
+      for (final tab in ['إرجاع', 'المعلّقة', 'التقفيل']) {
+        await t.tap(find.text(tab));
+        await t.pump(const Duration(milliseconds: 400));
+      }
+      expect(t.takeException(), isNull);
+      await close(t);
+    });
+  }
+
+  testWidgets('كبستين سريعات على إتمام البيع = بيعة وحدة', (t) async {
+    await open(t);
+    await scan(t, '1002');
+    await t.tap(find.byKey(const Key('complete')));
+    await t.tap(find.byKey(const Key('complete')), warnIfMissed: false);
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(server.sales, hasLength(1));
+    await close(t);
+  });
+
+  testWidgets('إرجاع: الدين بينقص أول والباقي بيرجع', (t) async {
+    server.extra['/sales/inv'] = (_) => reply({
+          'id': 'inv', 'invoiceNumber': 'SI-1', 'totalAmount': 10, 'remainingDebt': 4, //
+          'items': [{'saleInvoiceItemId': 'i1', 'productId': '1', 'productName': 'لبن', 'quantity': 3, 'quantityReturned': 0, 'netLineTotal': 10}],
+          'refundableByMethod': [{'paymentMethodId': 'cash', 'paymentMethodName': 'Cash', 'amount': 6}],
+        });
+    server.extra['/sales'] = (r) => reply({'items': [{'id': 'inv', 'invoiceNumber': 'SI-1', 'statusTitle': 'مكتملة', 'createdAtUtc': '2026-12-25T08:00:00', 'totalAmount': 10}]});
+    server.extra['/returns'] = (_) => reply({'invoiceNumber': 'RI-1', 'totalRefundedAmount': 2.667}, 201);
+    await open(t);
+    await t.tap(find.text('إرجاع').last);
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.byKey(const Key('invoiceSearch')), 'SI-1');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(find.textContaining('SI-1 —'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.enterText(find.byKey(const Key('qty-1')), '2');
+    await t.pump();
+    expect(find.text('6.667'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('submitReturn')));
+    await t.tap(find.byKey(const Key('submitReturn')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.byKey(const Key('confirmReturn')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    final body = server.bodies['/returns']!.single;
+    expect(body['refunds'].single['amount'], 2.667);
+    expect(find.textContaining('RI-1'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('تقفيل: نفس المفتاح لو انعاد بعد فشل', (t) async {
+    var fail = true;
+    server.extra['/cash-closings'] = (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'expectedCash': 100, 'countedCash': 99.5, 'variance': -0.5});
+    await open(t);
+    await t.tap(find.text('التقفيل'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.byKey(const Key('countedCash')), '99,5');
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byKey(const Key('close')));
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 100));
+      fail = false;
+    }
+    final sent = server.bodies['/cash-closings']!;
+    expect(sent, hasLength(2));
+    expect(sent[0]['clientRequestId'], sent[1]['clientRequestId']);
+    expect(sent[1]['countedCash'], 99.5);
+    expect(find.text('عجز'), findsOneWidget);
+    expect(find.text('-0.500'), findsOneWidget);
+    await close(t);
+  });
+}

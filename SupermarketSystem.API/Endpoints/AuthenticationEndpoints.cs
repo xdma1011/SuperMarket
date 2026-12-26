@@ -9,6 +9,7 @@ using SupermarketSystem.Application.Branches.GetPublicBranches;
 using SupermarketSystem.Application.Payments.GetPaymentMethods;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Application.Users.ChangePassword;
 using SupermarketSystem.Domain.Identity;
 
 namespace SupermarketSystem.API.Endpoints;
@@ -141,6 +142,21 @@ public static class AuthenticationEndpoints
         .WithTags("Authentication")
         .WithSummary("صلاحيات المستخدم الحالي — أساس إخفاء عناصر الواجهة، لا الحماية الفعلية (الحماية دائمًا بالباك إند).")
         .Produces<MyPermissionsResponse>(StatusCodes.Status200OK);
+
+        app.MapPost("/api/v1/auth/change-password", async (
+            ChangeOwnPasswordCommand command,
+            ChangePasswordHandler handler,
+            HttpContext httpContext,
+            CancellationToken cancellationToken) =>
+        {
+            var sessionId = Guid.TryParse(httpContext.User.FindFirst(SupermarketSystem.Infrastructure.Services.JwtTokenService.SessionIdClaim)?.Value, out var id) ? id : (Guid?)null;
+            return (await handler.HandleAsync(command, sessionId, cancellationToken)).ToHttpResult();
+        })
+        .WithName("ChangeOwnPassword")
+        .WithTags("Authentication")
+        .WithSummary("المستخدم الحالي بيغيّر كلمة سره - بيلغي باقي جلساته.")
+        .Produces(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest);
 
         app.MapGet("/api/v1/currencies", () => Results.Ok(CurrencyCatalog.All))
             .WithName("GetCurrencies")

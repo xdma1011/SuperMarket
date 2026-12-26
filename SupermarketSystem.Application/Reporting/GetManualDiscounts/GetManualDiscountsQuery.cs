@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Domain.Sales;
 
 namespace SupermarketSystem.Application.Reporting.GetManualDiscounts;
 
@@ -45,7 +46,8 @@ public sealed class GetManualDiscountsHandler
     {
         var paging = query.Paging.Normalized();
 
-        var invoices = _context.SaleInvoices.AsNoTracking().AsQueryable();
+        // بلا الملغاة (خصمها رجع معها)، وخصم الكوبون مش خصم يدوي من الموظف (بيتخزّن بنفس خانة خصم الفاتورة).
+        var invoices = _context.SaleInvoices.AsNoTracking().Where(s => s.Status != SaleInvoiceStatus.Voided);
 
         if (query.BranchId is { } branchId)
         {
@@ -86,7 +88,8 @@ public sealed class GetManualDiscountsHandler
             });
 
         var invoiceLevel = invoices
-            .Where(s => s.DiscountId == null && s.DiscountAmountSnapshot > 0)
+            .Where(s => s.DiscountId == null && s.DiscountAmountSnapshot > 0
+                        && !_context.CouponRedemptions.Any(r => r.SaleInvoiceId == s.Id))
             .Select(s => new
             {
                 Level = "Invoice",

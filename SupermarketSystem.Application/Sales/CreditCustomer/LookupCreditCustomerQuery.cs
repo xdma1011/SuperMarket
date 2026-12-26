@@ -51,10 +51,11 @@ public sealed class LookupCreditCustomerHandler
         }
 
         var customer = matches[0];
-        // نفس تعريف GetCustomerDebts بالزبط: فواتير مش ملغاة، المتبقي = الإجمالي − المدفوع.
+        // نفس تعريف GetCustomerDebts بالزبط: فواتير مش ملغاة، المتبقي = صافي الفاتورة بعد المرتجع − صافي المدفوع (SaleInvoice.RemainingDebt).
         var invoices = await _context.SaleInvoices.AsNoTracking()
-            .Where(s => s.CustomerId == customer.Id && s.Status != SaleInvoiceStatus.Voided && s.TotalAmount > s.TotalPaidAmount)
-            .Select(s => s.TotalAmount - s.TotalPaidAmount)
+            .Where(s => s.CustomerId == customer.Id && s.Status != SaleInvoiceStatus.Voided 
+                        && s.TotalAmount - s.TotalReturnedAmount > s.TotalPaidAmount - s.TotalRefundedAmount)
+            .Select(s => s.TotalAmount - s.TotalReturnedAmount - s.TotalPaidAmount + s.TotalRefundedAmount)
             .ToListAsync(cancellationToken);
 
         return Result.Success(new CreditCustomerDto(customer.Id, customer.FullName, customer.Phone, invoices.Sum(), invoices.Count));

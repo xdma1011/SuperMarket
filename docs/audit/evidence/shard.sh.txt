@@ -1,0 +1,11 @@
+#!/bin/bash
+# usage: shard.sh name filter bindir
+S="/c/Users/User/AppData/Local/Temp/claude/s/466977762080/scratchpad"
+"/c/Program Files/PostgreSQL/18/bin/psql.exe" -q -h 127.0.0.1 -p 55432 -U audit -d postgres -c "create database sprmrkt_test_$1" 2>/dev/null
+export INTEGRATION_TEST_PROVIDER=PostgreSql
+export INTEGRATION_TEST_CONNECTION_STRING="Host=127.0.0.1;Port=55432;Database=sprmrkt_test_$1;Username=audit;Password=x;Maximum Pool Size=50"
+export PATH="/c/Program Files/PostgreSQL/18/bin:$PATH"
+export TMP='C:\Users\User\AppData\Local\Temp\claude\s\466977762080\scratchpad\tmp' TEMP='C:\Users\User\AppData\Local\Temp\claude\s\466977762080\scratchpad\tmp'
+cd "$S/$3"
+dotnet test SupermarketSystem.IntegrationTests.dll --nologo --filter "$2" --logger "trx;LogFileName=$1.trx" --results-directory "$S/trx" > "$S/log_$1.txt" 2>&1
+echo "$1: $(grep -E 'Passed!|Failed!|Total' $S/log_$1.txt | tail -1)"

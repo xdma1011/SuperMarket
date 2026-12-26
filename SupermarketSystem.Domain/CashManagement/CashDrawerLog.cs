@@ -102,7 +102,7 @@ public class CashDrawerLog : Entity, IBranchOwned
     {
         if (amount <= 0)
         {
-            throw new DomainException("CashDrawerLog amount must be positive; direction is expressed by MovementType, not sign.");
+            throw new DomainException("مبلغ حركة الصندوق لازم يكون أكبر من صفر.");
         }
 
         BranchId = branchId;

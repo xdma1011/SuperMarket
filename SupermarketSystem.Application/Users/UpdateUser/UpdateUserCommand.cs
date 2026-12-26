@@ -114,6 +114,17 @@ public sealed class UpdateUserHandler
         }
         _context.UserBranches.Add(new UserBranch(command.UserId, command.BranchId, isDefault: true));
 
+        // نقله من فرع لفرع: جلسته على الفرع القديم بتنلغى فورًا (الفرع مكتوب جوّا التوكن).
+        var movedAtUtc = _dateTimeProvider.UtcNow;
+        var oldBranchSessions = await _context.UserSessions
+            .Where(s => s.UserId == command.UserId && s.RevokedAtUtc == null && s.ExpiresAtUtc > movedAtUtc
+                && s.BranchId != null && s.BranchId != command.BranchId)
+            .ToListAsync(cancellationToken);
+        foreach (var session in oldBranchSessions.Where(s => s.IsActive(movedAtUtc)))
+        {
+            session.Revoke(SessionRevocationReason.RevokedByAdministrator, movedAtUtc);
+        }
+
         await _context.SaveChangesAsync(cancellationToken);
 
         // إبطال فوري لكاش صلاحيات هذا المستخدم — نفس مفتاح

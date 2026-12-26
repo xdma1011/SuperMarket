@@ -268,6 +268,13 @@ public partial class SaleWindow : Window
         var inQuantityBox = e.OriginalSource is TextBox box && !ReferenceEquals(box, BarcodeBox)
                             && !ReferenceEquals(box, TenderedAmountBox) && !ReferenceEquals(box, CustomerPhoneBox);
 
+        // السلة عم تنحفظ أو عم يتأكد زبون الدين: ولا اختصار بيلمسها (الشاشة نفسها مطفية - راجع SetCartLocked).
+        if (_cartLocked)
+        {
+            e.Handled = true;
+            return;
+        }
+
         switch (e.Key)
         {
             case Key.F2:
@@ -643,7 +650,7 @@ public partial class SaleWindow : Window
         var total = _cart.Sum(l => l.LineTotal);
         var tenderedText = TenderedAmountBox.Text.Trim();
 
-        if (tenderedText.Length == 0 || !decimal.TryParse(tenderedText, out var tendered))
+        if (tenderedText.Length == 0 || !MoneyInput.TryParse(tenderedText, out var tendered))
         {
             ChangeAmountText.Text = "0.000";
             ChangeAmountText.Foreground = System.Windows.Media.Brushes.Gray;
@@ -695,7 +702,7 @@ public partial class SaleWindow : Window
         var paidNow = 0m;
         var tenderedText = TenderedAmountBox.Text.Trim();
         if (tenderedText.Length > 0
-            && (!decimal.TryParse(tenderedText, NumberStyles.Number, CultureInfo.InvariantCulture, out paidNow) || paidNow < 0))
+            && (!MoneyInput.TryParse(tenderedText, out paidNow) || paidNow < 0))
         {
             ShowError("المبلغ المستلم مش رقم صحيح - فضّيه لو الزبون ما دفع إشي.");
             TenderedAmountBox.Focus();
@@ -716,9 +723,18 @@ public partial class SaleWindow : Window
         }
 
         HideError();
-        CreditSaleButton.IsEnabled = false;
-        var (customer, lookupError) = await _apiClient.LookupCreditCustomerAsync(phone, CancellationToken.None);
-        CreditSaleButton.IsEnabled = true;
+        SetCartLocked(true);
+        CreditCustomerDto? customer;
+        string? lookupError;
+        try
+        {
+            (customer, lookupError) = await _apiClient.LookupCreditCustomerAsync(phone, CancellationToken.None);
+        }
+        finally
+        {
+            SetCartLocked(false);
+        }
+
         if (customer is null)
         {
             ShowError($"{lookupError} (البيع بالدين بدّه نت وزبون مسجّل بهالرقم - غير هيك بيع عادي.)");
@@ -747,6 +763,18 @@ public partial class SaleWindow : Window
     {
         var digits = phone.Count(char.IsAsciiDigit);
         return digits is >= 7 and <= 15 && phone.All(ch => char.IsAsciiDigit(ch) || ch is ' ' or '-' or '+');
+    }
+
+    private bool _cartLocked;
+
+    /// <summary>بيقفل الشاشة كلها (أزرار، باركود، اختصارات) لحظة ما السلة لازم ما تتغيّر.</summary>
+    private void SetCartLocked(bool locked)
+    {
+        _cartLocked = locked;
+        if (Content is UIElement root)
+        {
+            root.IsEnabled = !locked;
+        }
     }
 
     private async Task CompleteSaleAsync(CreditCustomerDto? creditCustomer, decimal creditPaidNow)
@@ -802,6 +830,8 @@ public partial class SaleWindow : Window
             branchId = _authSession.BranchId.Value,
             clientRequestId,
             occurredAtUtc = saleTimeUtc,
+            // مين باع: لو البيعة علقت بالطابور وبعتها كاشير الوردية الجاية، بتضل باسم اللي باعها.
+            soldByUserId = _authSession.UserId,
             // بالدين: زبون صريح + allowCreditSale (السيرفر بيرفض أي دفع ناقص بدونهم).
             customerId = creditCustomer?.CustomerId,
             allowCreditSale = creditCustomer is not null,
@@ -846,13 +876,38 @@ public partial class SaleWindow : Window
 
         // يُحفظ محليًا فورًا *قبل* أي محاولة إرسال - هذا الضمان الحقيقي
         // ضد ضياع البيع.
-        using (var db = new LocalDbContext(_dbPath))
+        var receiptLines = _cart.Select(l => new Services.Printing.ReceiptLine(
+            l.PromotionAmount > 0 ? $"{l.ProductName} (عرض: {l.PromotionTitle})" : l.ProductName,
+            l.UnitName, l.Quantity, l.UnitPrice, l.LineTotal)).ToList();
+        var receiptTime = TrustedClock.Instance.LocalNow();
+        var cashierName = _authSession.FullName ?? "";
+
+        SetCartLocked(true);
+        try
         {
+            using var db = new LocalDbContext(_dbPath);
             db.PendingSales.Add(pendingSale);
             // حارس الساعة الموثوقة (HighWater) بنفس معاملة حفظ البيعة.
             TrustedClock.Instance.Stamp(db);
             await db.SaveChangesAsync();
+
+            // البيعة صارت محفوظة، فالسلة بتفضى هون - قبل الإرسال والطباعة. كانت تضل معبّاية لآخرهم: صنف بينمسح بهالوقت
+            // كان يطلع عالإيصال وينمسح بلا حساب، وتعليق السلة (F8 أو انتهاء الجلسة) كان يخلّيها تنباع مرتين.
+            ClearCurrentCart();
         }
+        catch (Exception ex)
+        {
+            CompleteSaleButton.IsEnabled = true;
+            CreditSaleButton.IsEnabled = true;
+            ShowError($"ما انحفظت البيعة على الجهاز، والسلة لسا موجودة - جرّب مرة تانية. ({ex.Message})");
+            return;
+        }
+        finally
+        {
+            SetCartLocked(false);
+        }
+
+        BarcodeBox.Focus();
 
         // محاولة إرسال فورية (Online-first) - البيع بالكاشير ما يتوقف أبدًا
         // لأي سبب، مهما كان (لا انقطاع نت، ولا حتى رفض فعلي من السيرفر
@@ -865,7 +920,7 @@ public partial class SaleWindow : Window
         // لاحقًا (مثلًا فعّلت المنتج من جديد)، الفاتورة العالقة بتترسل
         // تلقائيًا بنفس دورة المزامنة الجاية - ذاتية الإصلاح بلا أي تدخّل
         // إضافي.
-        var sendResult = await _apiClient.SendPendingSaleAsync(pendingSale, CancellationToken.None);
+        var sendResult = await _apiClient.SendSaleNowAsync(pendingSale);
 
         using (var db = new LocalDbContext(_dbPath))
         {
@@ -897,11 +952,9 @@ public partial class SaleWindow : Window
         // المحلي (مرجع مؤقت، لحد ما يتأكد بالسيرفر لاحقًا).
         var receiptData = new Services.Printing.ReceiptData(
             InvoiceNumber: clientRequestId.ToString("N")[..8].ToUpperInvariant(),
-            CreatedAtLocal: TrustedClock.Instance.LocalNow(),
-            CashierName: _authSession.FullName ?? "",
-            Lines: _cart.Select(l => new Services.Printing.ReceiptLine(
-                l.PromotionAmount > 0 ? $"{l.ProductName} (عرض: {l.PromotionTitle})" : l.ProductName,
-                l.UnitName, l.Quantity, l.UnitPrice, l.LineTotal)).ToList(),
+            CreatedAtLocal: receiptTime,
+            CashierName: cashierName,
+            Lines: receiptLines,
             Total: total,
             PaymentMethodName: creditCustomer is null
                 ? selectedMethod!.Name
@@ -910,15 +963,8 @@ public partial class SaleWindow : Window
 
         var printResult = await _receiptPrinter.PrintAsync(receiptData, CancellationToken.None);
 
-        _cart.Clear();
-        _preparedOrderId = null;
-        _preparedTicketNumber = null;
-        TenderedAmountBox.Clear();
-        CustomerPhoneBox.Clear();
-        UpdateTotal();
         CompleteSaleButton.IsEnabled = true;
         CreditSaleButton.IsEnabled = true;
-        BarcodeBox.Focus();
 
         // سطر حالة بالشاشة بدل رسالة منبثقة بعد كل بيعة (طلب صاحب المشروع 28/9/2026: "مستفزة").
         // الإرسال والطباعة منفصلين: فشل الطباعة أبدًا ما يعني فشل البيع.
@@ -1210,7 +1256,7 @@ public partial class SaleWindow : Window
     private void RefreshHeldCount()
     {
         var count = HeldCartStore.Count(LocalDirectory);
-        HeldSalesButton.Content = $"📋 المعلّقة ({count})";
+        HeldSalesButton.Content = $"المعلّقة ({count})";
         HeldSalesButton.FontWeight = count > 0 ? FontWeights.Bold : FontWeights.Normal;
     }
 

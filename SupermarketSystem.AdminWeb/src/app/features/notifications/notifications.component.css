@@ -48,14 +48,14 @@
   height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--surface); color: var(--ink-2); font-size: 12.5px; font-family: inherit;
 }
-.severity-filter button.active { background: var(--accent); border-color: var(--accent); color: oklch(0.99 0.01 85); }
+.severity-filter button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .severity-filter button.critical.active { background: var(--red); border-color: var(--red); }
 
 .severity-chip {
   display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
   margin-inline-end: 6px; vertical-align: middle;
 }
-.severity-chip.critical { background: var(--red); color: #fff; }
+.severity-chip.critical { background: var(--red); color: var(--on-accent); }
 .severity-chip.warning { background: var(--accent-soft); color: var(--accent); }
 .severity-chip.info { background: var(--surface-2); color: var(--ink-2); }
 
@@ -83,5 +83,5 @@
 
 .notif-read-by {
   font-size: 0.8rem;
-  color: var(--text-muted, #6b7280);
+  color: var(--ink-2);
 }

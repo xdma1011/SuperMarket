@@ -66,9 +66,12 @@ public sealed class RecordVarianceNoteHandler
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
-    public RecordVarianceNoteHandler(IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider)
+    public RecordVarianceNoteHandler(
+        IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider, ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _currentUser = currentUser;
         _dateTimeProvider = dateTimeProvider;
@@ -107,20 +110,32 @@ public sealed class RecordVarianceNoteHandler
             return Result.Failure<VarianceNotesResponse>(Error.BusinessRule("VarianceNote.NoVariance", "هذا التقفيل ما فيه فرق عشان نفسّره."));
         }
 
-        var alreadyExplained = await _context.CashClosingVarianceNotes.AsNoTracking()
-            .Where(n => n.CashClosingId == closing.Id)
-            .SumAsync(n => (decimal?)n.ExplainedAmount, cancellationToken) ?? 0m;
-        if (alreadyExplained + command.ExplainedAmount > Math.Abs(closing.Variance) + 0.0005m)
+        // المفسَّر محسوب: قفل صف التقفيل لآخر المعاملة (تحديث بلا تغيير، §5.5) عشان تفسيرين سوا ما يتجاوزوا الفرق.
+        var saved = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
         {
-            return Result.Failure<VarianceNotesResponse>(Error.BusinessRule(
-                "VarianceNote.ExceedsVariance",
-                $"المبلغ المفسَّر ({alreadyExplained + command.ExplainedAmount:0.000}) أكبر من الفرق ({Math.Abs(closing.Variance):0.000})."));
-        }
+            await _context.CashClosings.Where(c => c.Id == closing.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.ShiftNumber, c => c.ShiftNumber), ct);
 
-        _context.CashClosingVarianceNotes.Add(new CashClosingVarianceNote(
-            closing.Id, closing.BranchId, command.Reason, Math.Round(command.ExplainedAmount, 3, MidpointRounding.AwayFromZero),
-            command.Note, command.RelatedExpenseId, _currentUser.UserId ?? User.SystemUserId, _dateTimeProvider.UtcNow));
-        await _context.SaveChangesAsync(cancellationToken);
+            var alreadyExplained = await _context.CashClosingVarianceNotes.AsNoTracking()
+                .Where(n => n.CashClosingId == closing.Id)
+                .SumAsync(n => (decimal?)n.ExplainedAmount, ct) ?? 0m;
+            if (alreadyExplained + command.ExplainedAmount > Math.Abs(closing.Variance) + 0.0005m)
+            {
+                return Result.Failure<bool>(Error.BusinessRule(
+                    "VarianceNote.ExceedsVariance",
+                    $"المبلغ المفسَّر ({alreadyExplained + command.ExplainedAmount:0.000}) أكبر من الفرق ({Math.Abs(closing.Variance):0.000})."));
+            }
+
+            _context.CashClosingVarianceNotes.Add(new CashClosingVarianceNote(
+                closing.Id, closing.BranchId, command.Reason, Math.Round(command.ExplainedAmount, 3, MidpointRounding.AwayFromZero),
+                command.Note, command.RelatedExpenseId, _currentUser.UserId ?? User.SystemUserId, _dateTimeProvider.UtcNow));
+            await _context.SaveChangesAsync(ct);
+            return Result.Success(true);
+        }, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return Result.Failure<VarianceNotesResponse>(saved.Error!);
+        }
 
         return await new GetVarianceNotesHandler(_context).HandleAsync(closing.Id, cancellationToken);
     }

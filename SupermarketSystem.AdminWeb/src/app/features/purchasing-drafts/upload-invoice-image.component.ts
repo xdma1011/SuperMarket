@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PurchaseInvoiceDraftsOperation, BranchesOperation, PaymentMethodsOperation } from '../../core/api/operations';
 import { AuthService } from '../../core/services/auth.service';
@@ -66,7 +67,7 @@ export class UploadInvoiceImageComponent implements OnInit {
   private async loadBranches(): Promise<void> {
     try {
       const result = await firstValueFrom(
-        this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 })
+        allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List)
       );
       this.branches.set(result.items);
       if (result.items.length > 0) this.selectedBranchId = this.auth.defaultBranchId(result.items);

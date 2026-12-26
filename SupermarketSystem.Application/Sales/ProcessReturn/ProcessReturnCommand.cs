@@ -1,10 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Costing;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
+using SupermarketSystem.Application.Sales.Common;
+using SupermarketSystem.Application.Sales.CompleteSale;
 using SupermarketSystem.Domain.CashManagement;
 using SupermarketSystem.Domain.Common;
 using SupermarketSystem.Domain.Identity;
@@ -233,26 +236,21 @@ public sealed class ProcessReturnHandler
                 $"مجموع الاسترجاع ({refundsTotal}) يتجاوز قيمة الإرجاع ({returnTotal})."));
         }
 
-        // بيع بالدين غير مسدَّد بالكامل: ما بنرجّع للزبون مصاري أكتر من اللي
-        // دفعها فعليًا على هالفاتورة (ناقص استرجاعات سابقة) - وإلا بياخد
-        // بضاعة بالدين ويرجّعها مقابل كاش ما دفعه أصلًا. الفواتير المسدَّدة
-        // بالكامل (كل البيع العادي) ما بتمر هون إطلاقًا - سلوكها بلا تغيير.
-        if (originalInvoice.TotalPaidAmount < originalInvoice.TotalAmount)
+        // بيع بالدين: قيمة المرتجع بتنقّص الدين أول (قرار صاحب المشروع 23/12/2026)، والزبون بيسترجع بس اللي زاد عن دينه.
+        var debtBefore = originalInvoice.RemainingDebt;
+        var maxRefund = Math.Max(0m, returnTotal - debtBefore);
+        if (refundsTotal > maxRefund)
         {
-            var previouslyRefunded = await _context.ReturnInvoices.AsNoTracking()
-                .Where(r => r.OriginalSaleInvoiceId == originalInvoice.Id)
-                .SumAsync(r => (decimal?)r.TotalRefundedAmount, cancellationToken) ?? 0m;
-
-            var refundableCash = originalInvoice.TotalPaidAmount - previouslyRefunded;
-            if (refundsTotal > refundableCash)
-            {
-                return Result.Failure<ProcessReturnResponse>(Error.BusinessRule(
-                    "Return.RefundExceedsAmountPaid",
-                    $"الفاتورة بالدين وغير مسدَّدة بالكامل - أقصى استرجاع ممكن هو المدفوع فعليًا ({Math.Max(refundableCash, 0m)})."));
-            }
+            return Result.Failure<ProcessReturnResponse>(Error.BusinessRule(
+                "Return.RefundExceedsAmountPaid",
+                $"على الفاتورة دين {debtBefore:0.000} د.أ، والمرتجع بينقّص الدين أول - أقصى مبلغ بيرجع للزبون {maxRefund:0.000}."));
         }
 
         var reviewFlags = new List<string>();
+        if (MoneyInputPolicy.Round(maxRefund - refundsTotal) > 0)
+        {
+            reviewFlags.Add($"الزبون استرجع {refundsTotal:0.000} بس من أصل {maxRefund:0.000} بتطلعله - الفرق {maxRefund - refundsTotal:0.000} ما انصرف.");
+        }
 
         // === 4. فحوصات السياسة — كلها فورية، بلا انتظار ===
         var returnDecision = await _posPolicyService.EvaluateAsync(
@@ -272,14 +270,11 @@ public sealed class ProcessReturnHandler
         // الاسترجاع بطريقة غير طريقة الدفع الأصلية — الحالة الوحيدة اللي
         // بتخلق فجوة حقيقية بين الدرج والبنك (§16.10). مسموحة أو ممنوعة
         // حسب الإعداد، وبكل الأحوال تُعلَّم لو انسمحت.
-        var originalMethodIds = originalInvoice.Payments
-            .Where(p => p.Status == PaymentStatus.Completed)
-            .Select(p => p.PaymentMethodId)
-            .Distinct()
-            .ToHashSet();
-
+        // المقارنة بالمبلغ لكل طريقة (المدفوع فيها ناقص اللي ترجّع فيها قبل)، مش بوجودها بس: فاتورة 1 كاش + 99 فيزا كانت ترجّع 100 كاش من الدرج.
+        var refundableByMethod = await SaleRefundability.LoadAsync(_context, originalInvoice, cancellationToken);
         var refundMethodIds = command.Refunds.Select(r => r.PaymentMethodId).Distinct().ToList();
-        var hasCrossMethodRefund = refundMethodIds.Any(id => !originalMethodIds.Contains(id));
+        var hasCrossMethodRefund = command.Refunds.GroupBy(r => r.PaymentMethodId)
+            .Any(g => g.Sum(r => r.Amount) > MoneyInputPolicy.Round(refundableByMethod.GetValueOrDefault(g.Key)));
 
         if (hasCrossMethodRefund)
         {
@@ -317,11 +312,6 @@ public sealed class ProcessReturnHandler
                     Error.BusinessRule("Return.PaymentMethodInactive", $"طريقة الدفع '{method.Name}' لم تعد فعّالة."));
             }
 
-            if (method.RequiresExternalReference && string.IsNullOrWhiteSpace(refund.ExternalReference))
-            {
-                return Result.Failure<ProcessReturnResponse>(Error.Validation(
-                    "Return.ExternalReferenceRequired", $"طريقة الدفع '{method.Name}' تتطلب مرجعًا خارجيًا."));
-            }
         }
 
         // === 6. الوحدات (لتحويل الكمية للوحدة الأساسية عند إرجاع المخزون) ===
@@ -395,13 +385,25 @@ public sealed class ProcessReturnHandler
                     occurredAtUtc, actorUserId, StockMovementReferenceType.SaleInvoiceItem, saleItem.Id));
             }
 
+            // بتكلفتها وقت البيع - نفس التكلفة اللي بتنشال من تكلفة المبيعات بالكشف.
+            await ShelfCostRecorder.ApplyAsync(
+                _context, originalInvoice.BranchId,
+                SaleUnitCosts.ReturnedToShelf(originalInvoice.Items, command.Items.Select(i => (
+                    i.SaleInvoiceItemId, batchBySaleItem.GetValueOrDefault(i.SaleInvoiceItemId), i.Quantity,
+                    i.Quantity * unitFactors[saleItemsById[i.SaleInvoiceItemId].ProductUnitId]))),
+                occurredAtUtc, ct);
+
             var cashMovements = new List<CashDrawerLog>();
 
             foreach (var refund in command.Refunds)
             {
                 var refundPayment = returnInvoice.AddPayment(
                     refund.PaymentMethodId, refund.Amount, actorUserId,
-                    originalInvoice.BranchId, refund.ExternalReference, refund.ClientRequestId);
+                    originalInvoice.BranchId,
+                    refundMethods[refund.PaymentMethodId].RequiresExternalReference && string.IsNullOrWhiteSpace(refund.ExternalReference)
+                        ? CompleteSaleHandler.MissingExternalReference
+                        : refund.ExternalReference,
+                    refund.ClientRequestId);
 
                 if (refundMethods[refund.PaymentMethodId].AffectsCashDrawer)
                 {
@@ -427,7 +429,7 @@ public sealed class ProcessReturnHandler
 
             var allFullyReturned = freshQuantities.All(i => i.QuantityReturned >= i.Quantity);
 
-            originalInvoice.RegisterReturn(returnInvoice.TotalAmount, allFullyReturned);
+            originalInvoice.RegisterReturn(returnInvoice.TotalAmount, returnInvoice.TotalRefundedAmount, allFullyReturned);
 
             _context.ReturnInvoices.Add(returnInvoice);
             _context.StockMovements.AddRange(movements);
@@ -453,7 +455,7 @@ public sealed class ProcessReturnHandler
             await _notificationDispatcher.NotifyAsync(
                 $"إرجاع — {result.Value.InvoiceNumber}",
                 $"الفرع: {branchName}\nالكاشير: {cashier}\nالفاتورة الأصلية: {originalInvoice.InvoiceNumber}\n" +
-                $"قيمة الإرجاع: {result.Value.TotalAmount:0.000} - المسترجع للزبون: {result.Value.TotalRefundedAmount:0.000}\n" +
+                $"قيمة الإرجاع: {result.Value.TotalAmount:0.000} - المسترجع للزبون: {result.Value.TotalRefundedAmount:0.000}{(debtBefore > 0 ? $" - نقص من الدين: {Math.Min(debtBefore, returnTotal):0.000}" : "")}\n" +
                 $"السبب: {AlertText.ReturnReason(command.Reason)}{(string.IsNullOrWhiteSpace(command.Notes) ? "" : $" - {command.Notes}")}" +
                 flags,
                 cancellationToken,

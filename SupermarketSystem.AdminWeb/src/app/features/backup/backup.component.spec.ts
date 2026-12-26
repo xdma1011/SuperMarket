@@ -90,7 +90,7 @@ describe('BackupComponent', () => {
 
       await component.triggerBackup();
 
-      expect(component.errorMessage()).toBe('فشل إنشاء النسخة الاحتياطية — تأكد إعدادات السيرفر (BACKUP DATABASE).');
+      expect(component.errorMessage()).toBe('فشل إنشاء النسخة الاحتياطية — تأكد من إعدادات النسخ الاحتياطي بالسيرفر.');
     });
   });
 

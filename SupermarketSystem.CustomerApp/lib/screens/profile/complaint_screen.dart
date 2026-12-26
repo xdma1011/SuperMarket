@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import '../../providers/auth_provider.dart';
 import '../../services/customer_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/app_widgets.dart';
 
 class ComplaintScreen extends StatefulWidget {
-  const ComplaintScreen({super.key});
+  /// شكوى على طلب معيّن (من تفاصيل الطلب)، أو عامة.
+  final String? orderId;
+  const ComplaintScreen({super.key, this.orderId});
 
   @override
   State<ComplaintScreen> createState() => _ComplaintScreenState();
@@ -15,14 +17,18 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
   bool _sending = false;
   String? _error;
 
+  @override
+  void dispose() {
+    _textController.dispose();
+    super.dispose();
+  }
+
   Future<void> _submit() async {
-    if (_textController.text.trim().isEmpty) {
-      setState(() => _error = 'اكتب نص الشكوى.');
+    final text = _textController.text.trim();
+    if (text.isEmpty) {
+      setState(() => _error = 'اكتبلنا شو صار معك.');
       return;
     }
-
-    final customerId = context.read<AuthProvider>().customerId;
-    if (customerId == null) return;
 
     setState(() {
       _sending = true;
@@ -30,42 +36,35 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
     });
 
     try {
-      await CustomerService.instance.fileComplaint(customerId: customerId, text: _textController.text.trim());
+      await CustomerService.instance.fileComplaint(orderId: widget.orderId, text: text);
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال شكواك، سنتواصل معك.')));
-    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('وصلتنا شكواك، ورح نتواصل معك.')));
+    } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _error = 'تعذّر إرسال الشكوى.';
+        _error = errorText(e, 'تعذّر إرسال الشكوى.');
         _sending = false;
       });
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('تقديم شكوى')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _textController,
-              maxLines: 6,
-              decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'اكتب شكواك هنا'),
-            ),
-            const SizedBox(height: 16),
-            if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _sending ? null : _submit,
-              child: _sending ? const CircularProgressIndicator() : const Text('إرسال'),
-            ),
-          ],
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.orderId == null ? 'تقديم شكوى' : 'مشكلة بالطلب')),
+        body: ContentWidth(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              const Text('احكيلنا شو صار معك، والإدارة بتقرأ كل شكوى.', style: TextStyle(color: AppColors.ink2, height: 1.6)),
+              const SizedBox(height: 16),
+              TextField(controller: _textController, maxLines: 6, maxLength: 1000, decoration: const InputDecoration(hintText: 'اكتب هون…')),
+              if (_error != null) ...[const SizedBox(height: 12), ErrorBanner(_error!)],
+              const SizedBox(height: 16),
+              LoadingButton(label: 'أرسل', loading: _sending, onPressed: _submit),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 }

@@ -32,8 +32,8 @@ public sealed record GetProductMarginReportResponse(
 /// تعريف كل رقم:
 /// ═══════════════════════════════════════════════════════════════════
 /// - QuantitySold: صافي الكمية المباعة (Quantity - QuantityReturned) لكل سطر.
-/// - NetRevenue لكل سطر = LineTotal × (الكمية غير المرجَّعة ÷ المباعة) - المرجَّع بينطرح من صافي السطر بعد خصمه،
-///   مش بسعر ما قبل الخصم. (خصم الفاتورة نفسه مش موزَّع بهالتقرير.)
+/// - NetRevenue لكل سطر = حصته من مجموع الفاتورة (خصم الفاتورة والكوبون موزّعين عليه بالتناسب) ناقص القيمة الفعلية لمرتجعاته -
+///   فمجموع الأصناف = صافي المبيعات بكشف الربح وملخص المبيعات.
 /// - Cost لكل سطر = (Quantity - QuantityReturned) × UnitCostSnapshot - نفس
 ///   صيغة CostOfGoodsSold بـGetMonthlyProfitStatementQuery بالضبط. سطر بلا
 ///   UnitCostSnapshot **يُستبعَد كليًا** من Cost/Margin لهالمنتج (لا صفر) -
@@ -75,12 +75,26 @@ public sealed class GetProductMarginReportHandler
             .GroupBy(x => x.ProductId)
             .Select(g => new { ProductId = g.Key, QuantitySold = g.Sum(x => x.BaseQuantity) });
 
-        var grouped = lines
+        var subtotals = _context.SaleInvoiceItems.AsNoTracking()
+            .GroupBy(i => i.SaleInvoiceId)
+            .Select(g => new { SaleInvoiceId = g.Key, Subtotal = g.Sum(i => i.LineTotal) });
+        var valuedLines =
+            from i in _context.SaleInvoiceItems.AsNoTracking()
+            join s in invoices on i.SaleInvoiceId equals s.Id
+            join t in subtotals on i.SaleInvoiceId equals t.SaleInvoiceId
+            select new
+            {
+                i.ProductId, i.Quantity, i.QuantityReturned, i.UnitCostSnapshot,
+                // التقريب لأن قسمة PostgreSQL بترجع خانات أكتر من سعة decimal بـ.NET.
+                Revenue = t.Subtotal == 0m ? 0m : Math.Round(i.LineTotal * s.TotalAmount / t.Subtotal, 6),
+                Returned = _context.ReturnInvoiceItems.Where(r => r.SaleInvoiceItemId == i.Id).Sum(r => (decimal?)r.LineTotal) ?? 0m
+            };
+        var grouped = valuedLines
             .GroupBy(i => i.ProductId)
             .Select(g => new
             {
                 ProductId = g.Key,
-                NetRevenue = g.Sum(i => i.LineTotal - (i.LineTotal * i.QuantityReturned / i.Quantity)),
+                NetRevenue = g.Sum(i => i.Revenue - i.Returned),
                 Cost = g.Sum(i => i.UnitCostSnapshot == null ? 0m : (i.Quantity - i.QuantityReturned) * i.UnitCostSnapshot!.Value),
                 LinesExcludedNoCostHistory = g.Sum(i => i.UnitCostSnapshot == null ? 1 : 0)
             });

@@ -24,6 +24,8 @@ public class SaleInvoiceConfiguration : IEntityTypeConfiguration<SaleInvoice>
         builder.Property(s => s.DiscountAmountSnapshot).HasColumnType("decimal(18,4)").IsRequired();
         builder.Property(s => s.TotalPaidAmount).HasColumnType("decimal(18,4)").IsRequired();
         builder.Property(s => s.TotalReturnedAmount).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(s => s.TotalRefundedAmount).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Ignore(s => s.RemainingDebt);
         builder.Property(s => s.VoidedAtUtc).HasColumnType("datetime2");
         builder.Property(s => s.VoidReason).HasConversion<int?>();
         builder.Property(s => s.VoidNotes).HasMaxLength(500);
@@ -46,6 +48,7 @@ public class SaleInvoiceConfiguration : IEntityTypeConfiguration<SaleInvoice>
         builder.HasIndex(s => new { s.BranchId, s.Status, s.CreatedAtUtc });
         builder.HasIndex(s => s.CustomerId);
 
+        builder.HasOne<Domain.Employees.Employee>().WithMany().HasForeignKey(s => s.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Customer>().WithMany().HasForeignKey(s => s.CustomerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Discount>().WithMany().HasForeignKey(s => s.DiscountId).OnDelete(DeleteBehavior.SetNull);
         builder.HasOne<User>().WithMany().HasForeignKey(s => s.VoidedByUserId).OnDelete(DeleteBehavior.Restrict);

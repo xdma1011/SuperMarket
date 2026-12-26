@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- بلا dir="rtl" هون: Flutter بيحدد الاتجاه لحاله، ومعها بتنزاح أماكن الضغط لقارئ الشاشة. -->
+<html lang="ar">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="description" content="الكاشير - SupermarketSystem">
+  <meta name="theme-color" content="#B14A22">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="الكاشير">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <title>الكاشير</title>
+  <link rel="manifest" href="manifest.json">
+  <script>
+    // يفتح بلا نت (sw.js)، ونطلب من المتصفح ما يمسح البيعات المعلّقة لو ضاقت المساحة.
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  </script>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

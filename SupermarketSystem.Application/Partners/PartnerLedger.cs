@@ -88,12 +88,12 @@ public static class PartnerLedger
         var branchIds = linked.Select(p => p.BranchId).Distinct().ToList();
 
         var invoices = await context.SaleInvoices.IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.IsAtCostWithdrawal && s.IsDeductedFromShare && s.Status != SaleInvoiceStatus.Voided
+            .Where(s => s.IsAtCostWithdrawal && s.IsDeductedFromShare && s.EmployeeId == null && s.Status != SaleInvoiceStatus.Voided
                         && s.CreatedByUserId != null && userIds.Contains(s.CreatedByUserId.Value) && branchIds.Contains(s.BranchId))
             .Select(s => new
             {
                 s.Id, s.InvoiceNumber, s.BranchId, UserId = s.CreatedByUserId!.Value, s.CreatedAtUtc,
-                Remaining = s.TotalAmount - s.TotalReturnedAmount - s.TotalPaidAmount
+                Remaining = s.TotalAmount - s.TotalReturnedAmount - s.TotalPaidAmount + s.TotalRefundedAmount
             })
             .ToListAsync(cancellationToken);
 
@@ -185,6 +185,9 @@ public sealed class PartnerStatementGenerator
     private readonly IApplicationDbContext _context;
     private readonly IDateTimeProvider _dateTimeProvider;
 
+    /// <summary>مضاربين كشفهم الأول كان خسارة (نسبته انحفظت صفر) وصار ربح: نسبتهم مأخوذة من أقرب كشف، فلازم صاحب المحل يتأكد منها.</summary>
+    public IReadOnlyList<Guid> EstimatedPercentPartnerIds { get; private set; } = Array.Empty<Guid>();
+
     public PartnerStatementGenerator(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
     {
         _context = context;
@@ -255,17 +258,62 @@ public sealed class PartnerStatementGenerator
             return Result.Failure<Guid>(Error.BusinessRule("PartnerStatement.MonthNotEnded", "الشهر لسه ما خلص - الكشف بينزل بعد نهايته."));
         }
 
-        var partners = await _context.Partners.IgnoreQueryFilters().AsNoTracking()
-            .Where(p => p.BranchId == branchId && p.IsActive)
+        // إعادة إصدار: شركاء الكشف الأصلي ونسبهم وقتها. كانت تاخد شركاء ونسب اليوم، فإيقاف شريك أو تغيير نسبة المضارب كان يمحي أو يغيّر
+        // نصيب شهر مضى (وممكن يكون انسحب). شريك انضاف بعد الشهر وتوقّف = تصحيح مقصود (راجع PartnerStatementNewcomerAlerts) فبيطلع.
+        var previousPercents = isAutomatic
+            ? new Dictionary<Guid, decimal>()
+            : await (from l in _context.PartnerStatementLines.IgnoreQueryFilters().AsNoTracking()
+                     join s in _context.PartnerMonthlyStatements.IgnoreQueryFilters().AsNoTracking() on l.StatementId equals s.Id
+                     where s.BranchId == branchId && s.Year == year && s.Month == month
+                     select new { l.PartnerId, l.SharePercent })
+                .ToDictionaryAsync(l => l.PartnerId, l => l.SharePercent, cancellationToken);
+        var previousIds = previousPercents.Keys.ToList();
+        var partnerRows = await _context.Partners.IgnoreQueryFilters().AsNoTracking()
+            // شريك كان موقوف وقت الإصدار الأول ورجع تفعّل بعدين ما بياخد من شهر ما شارك فيه.
+            .Where(p => p.BranchId == branchId && (previousIds.Count == 0
+                ? p.IsActive
+                : (previousIds.Contains(p.Id) && p.CreatedAtUtc < periodEndUtc) || (p.IsActive && p.CreatedAtUtc >= periodEndUtc)))
             // ترتيب ثابت (الأقدم أول): لو شريكين رأس مالهم متساوي، فلس التقريب بيروح دايمًا للأقدم - كان بيعتمد على ترتيب
             // القاعدة فإعادة إصدار نفس الكشف ممكن تنقل فلس من شريك لشريك (4/10/2026، انمسك بالمحاكاة العشوائية).
             .OrderBy(p => p.CreatedAtUtc).ThenBy(p => p.Id)
             .Select(p => new { p.Id, p.Type, p.SpeculativeProfitPercent })
             .ToListAsync(cancellationToken);
 
+        // كشف خسارة بيحفظ نسبة المضارب صفر - نسبته الحقيقية وقتها من أقرب كشف ربح إله.
+        var zeroPercentIds = previousPercents.Where(l => l.Value == 0m).Select(l => l.Key).ToList();
+        var target = year * 12 + month - 1;
+        var nearestPercents = zeroPercentIds.Count == 0
+            ? new Dictionary<Guid, decimal>()
+            : (await (from l in _context.PartnerStatementLines.IgnoreQueryFilters().AsNoTracking()
+                      join s in _context.PartnerMonthlyStatements.IgnoreQueryFilters().AsNoTracking() on l.StatementId equals s.Id
+                      where s.BranchId == branchId && zeroPercentIds.Contains(l.PartnerId)
+                            && l.PartnerType == PartnerType.Speculative && l.SharePercent > 0
+                      select new { l.PartnerId, l.SharePercent, MonthIndex = s.Year * 12 + s.Month - 1 })
+                    .ToListAsync(cancellationToken))
+                .GroupBy(l => l.PartnerId)
+                .ToDictionary(g => g.Key, g => g.OrderBy(l => Math.Abs(l.MonthIndex - target)).ThenBy(l => l.MonthIndex).First().SharePercent);
+
+        var partners = partnerRows
+            .Select(p => new
+            {
+                p.Id, p.Type,
+                SpeculativeProfitPercent = p.Type != PartnerType.Speculative ? null
+                    : previousPercents.TryGetValue(p.Id, out var issued) && issued > 0 ? issued
+                    : nearestPercents.TryGetValue(p.Id, out var nearest) ? nearest
+                    : p.SpeculativeProfitPercent
+            })
+            .ToList();
+
         if (partners.Count == 0)
         {
             return Result.Failure<Guid>(Error.BusinessRule("PartnerStatement.NoPartners", "ما في شركاء فعّالين بهالفرع."));
+        }
+
+        var speculativePercentTotal = partners.Sum(p => p.SpeculativeProfitPercent ?? 0m);
+        if (speculativePercentTotal > 100m)
+        {
+            return Result.Failure<Guid>(Error.BusinessRule("PartnerStatement.SpeculativePercentOver100",
+                $"مجموع نسب المضاربين بهالكشف {speculativePercentTotal:0.##}% (نسب وقت الإصدار الأول + مضارب انضاف بعده) - وقّف المضارب الجديد وأعد الإصدار."));
         }
 
         var profitResult = await new GetMonthlyProfitStatementHandler(_context)
@@ -276,6 +324,11 @@ public sealed class PartnerStatementGenerator
         }
 
         var netProfit = Math.Round(profitResult.Value.NetProfit, 3, MidpointRounding.AwayFromZero);
+
+        EstimatedPercentPartnerIds = netProfit <= 0
+            ? Array.Empty<Guid>()
+            : partners.Where(p => p.Type == PartnerType.Speculative && previousPercents.TryGetValue(p.Id, out var issued) && issued == 0m)
+                .Select(p => p.Id).ToList();
 
         // بنود استُبعدت من الربح لأن ما إلها تكلفة معروفة (بضاعة افتتاح ما انسجّلت...) - الربح على الأغلب مبالغ فيه. بنحفظ العدد
         // بالكشف وبننبّه (مش بنمنع - §1.6)، عشان ما ينسحب رأس مال كأنه ربح بدون ما حدا ينتبه (المراجعة النقدية 6/10/2026، بند 1).
@@ -375,7 +428,6 @@ public sealed class PartnerStatementGenerator
             .Any(id => newOut.GetValueOrDefault(id) != previousOut.GetValueOrDefault(id));
         if (carryChanged)
         {
-            var target = year * 12 + month - 1;
             var later = await _context.PartnerMonthlyStatements.IgnoreQueryFilters()
                 .Where(s => s.BranchId == branchId && s.Year * 12 + s.Month - 1 > target)
                 .ToListAsync(cancellationToken);

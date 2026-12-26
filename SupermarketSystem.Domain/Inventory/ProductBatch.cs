@@ -26,4 +26,20 @@ public class ProductBatch : AuditableEntity, IBranchOwned
         ExpiryDate = expiryDate;
         UnitCost = unitCost;
     }
+
+    /// <summary>
+    /// استلام كمية جديدة على دفعة موجودة: تكلفتها بتصير المتوسط المرجّح للموجود والجديد (§3.5) - كانت تضل على السعر القديم
+    /// فالربح بينحسب غلط. رصيد صفر أو سالب = السعر الجديد.
+    /// </summary>
+    public void BlendCost(decimal quantityOnHand, decimal receivedQuantity, decimal receivedUnitCost) =>
+        UnitCost = BlendedCost(quantityOnHand, UnitCost, receivedQuantity, receivedUnitCost);
+
+    public static decimal BlendedCost(decimal quantityOnHand, decimal currentUnitCost, decimal receivedQuantity, decimal receivedUnitCost)
+    {
+        return quantityOnHand <= 0
+            ? receivedUnitCost
+            : Math.Round(
+                (quantityOnHand * currentUnitCost + receivedQuantity * receivedUnitCost) / (quantityOnHand + receivedQuantity),
+                4, MidpointRounding.AwayFromZero);
+    }
 }

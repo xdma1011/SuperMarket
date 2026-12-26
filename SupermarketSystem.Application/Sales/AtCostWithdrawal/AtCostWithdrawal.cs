@@ -16,7 +16,7 @@ namespace SupermarketSystem.Application.Sales.AtCostWithdrawal;
 // نصيبه). منتج بلا تكلفة معروفة (بلا فاتورة شراء مستلمة) مرفوض. كل سحب بيوصل كتنبيه "مهم".
 // =====================================================================================
 
-public sealed record QuoteAtCostWithdrawalQuery(Guid BranchId, IReadOnlyList<PreparedOrderItemRequest> Items);
+public sealed record QuoteAtCostWithdrawalQuery(Guid BranchId, IReadOnlyList<PreparedOrderItemRequest> Items, bool ForEmployee = false);
 
 public sealed record AtCostQuoteLineDto(
     Guid ProductId, Guid ProductUnitId, Guid? ProductBatchId, string ProductName, string UnitName,
@@ -34,7 +34,39 @@ public sealed record CompleteAtCostWithdrawalCommand(
     IReadOnlyList<AtCostItemRequest> Items,
     bool DeductFromShare,
     // مطلوب لـ"بدفع حقها" بس (طريقة دفع بلا رقم مرجعي - كاش عادةً).
-    Guid? PaymentMethodId);
+    Guid? PaymentMethodId,
+    // بيع لموظف (23/12/2026): التكلفة + نسبة EmployeeSaleSettingsKeys، وDeductFromShare = من راتبه بدل نصيب الشريك.
+    Guid? EmployeeId = null);
+
+public static class EmployeeSaleSettingsKeys
+{
+    /// <summary>نسبة بتنزاد على التكلفة لما الموظف يشتري (0 = بالتكلفة بالضبط).</summary>
+    public const string MarkupPercent = "Employees.SaleMarkupPercent";
+    public const decimal MaxMarkupPercent = 100m;
+
+    public static async Task<decimal> LoadMarkupAsync(ISettingsProvider settings, CancellationToken cancellationToken) =>
+        Math.Clamp(await settings.GetDecimalAsync(MarkupPercent, 0m, cancellationToken), 0m, MaxMarkupPercent);
+}
+
+public sealed record AtCostEmployeeDto(Guid Id, string FullName);
+
+/// <summary>أسماء موظفين الفرع الفعّالين لشاشة البيع بالتكلفة - بلا رواتب (صلاحية السحب بالتكلفة مش صلاحية المالية).</summary>
+public sealed class GetAtCostEmployeesHandler
+{
+    private readonly IApplicationDbContext _context;
+
+    public GetAtCostEmployeesHandler(IApplicationDbContext context)
+    {
+        _context = context;
+    }
+
+    public async Task<IReadOnlyList<AtCostEmployeeDto>> HandleAsync(Guid branchId, CancellationToken cancellationToken) =>
+        await _context.Employees.AsNoTracking()
+            .Where(e => e.BranchId == branchId && e.IsActive)
+            .OrderBy(e => e.FullName)
+            .Select(e => new AtCostEmployeeDto(e.Id, e.FullName))
+            .ToListAsync(cancellationToken);
+}
 
 public sealed record CompleteAtCostWithdrawalResponse(
     Guid SaleInvoiceId, string InvoiceNumber, decimal TotalAmount, decimal TotalPaidAmount, bool DeductFromShare, bool WasReplay);
@@ -47,17 +79,20 @@ public sealed class QuoteAtCostWithdrawalHandler
 {
     private readonly IApplicationDbContext _context;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ISettingsProvider _settingsProvider;
 
-    public QuoteAtCostWithdrawalHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
+    public QuoteAtCostWithdrawalHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider, ISettingsProvider settingsProvider)
     {
+        _settingsProvider = settingsProvider;
         _context = context;
         _dateTimeProvider = dateTimeProvider;
     }
 
     public async Task<Result<AtCostQuoteDto>> HandleAsync(QuoteAtCostWithdrawalQuery query, CancellationToken cancellationToken) =>
-        await QuoteAsync(query.BranchId, (query.Items ?? Array.Empty<PreparedOrderItemRequest>()).Select(i => new AtCostItemRequest(i.ProductId, i.ProductUnitId, i.Quantity)).ToList(), cancellationToken);
+        await QuoteAsync(query.BranchId, (query.Items ?? Array.Empty<PreparedOrderItemRequest>()).Select(i => new AtCostItemRequest(i.ProductId, i.ProductUnitId, i.Quantity)).ToList(), query.ForEmployee, cancellationToken);
 
-    internal async Task<Result<AtCostQuoteDto>> QuoteAsync(Guid branchId, IReadOnlyList<AtCostItemRequest> items, CancellationToken cancellationToken)
+    internal async Task<Result<AtCostQuoteDto>> QuoteAsync(
+        Guid branchId, IReadOnlyList<AtCostItemRequest> items, bool forEmployee, CancellationToken cancellationToken)
     {
         if (branchId == Guid.Empty)
         {
@@ -144,8 +179,9 @@ public sealed class QuoteAtCostWithdrawalHandler
         }
 
         var (batchCosts, averageCosts) = await SaleUnitCosts.LoadAsync(
-            _context, resolved.Select(r => (r.Item.ProductId, r.BatchId)).ToList(), _dateTimeProvider.UtcNow, cancellationToken);
+            _context, branchId, resolved.Select(r => (r.Item.ProductId, r.BatchId)).ToList(), _dateTimeProvider.UtcNow, cancellationToken);
 
+        var markup = forEmployee ? await EmployeeSaleSettingsKeys.LoadMarkupAsync(_settingsProvider, cancellationToken) : 0m;
         var lines = new List<AtCostQuoteLineDto>();
         var missing = new List<string>();
         foreach (var (item, batchId) in resolved)
@@ -156,7 +192,7 @@ public sealed class QuoteAtCostWithdrawalHandler
                 ? (batchCosts.TryGetValue(b, out var bc) ? bc : null)
                 : (averageCosts.TryGetValue(item.ProductId, out var ac) ? ac : null);
 
-            decimal? unitCost = baseCost is { } c ? SaleUnitCosts.AtCostUnitPrice(c, unit.ConversionFactorToBase) : null;
+            decimal? unitCost = baseCost is { } c ? SaleUnitCosts.AtCostUnitPrice(c, unit.ConversionFactorToBase, markup) : null;
             if (unitCost is null && !missing.Contains(product.Name))
             {
                 missing.Add(product.Name);
@@ -164,13 +200,14 @@ public sealed class QuoteAtCostWithdrawalHandler
 
             lines.Add(new AtCostQuoteLineDto(
                 item.ProductId, item.ProductUnitId, batchId, product.Name, unit.UnitName, item.Quantity,
-                unitCost, unitCost * item.Quantity, prices[item.ProductId] * unit.ConversionFactorToBase));
+                unitCost,
+                unitCost is { } price ? Domain.Sales.SaleInvoiceItem.LineTotalOf(item.Quantity, price, 0m, 0m) : null, prices[item.ProductId] * unit.ConversionFactorToBase));
         }
 
         return Result.Success(new AtCostQuoteDto(
             lines,
             lines.Sum(l => l.LineTotal ?? 0m),
-            lines.Sum(l => l.SellingUnitPrice * l.Quantity),
+            lines.Sum(l => Domain.Sales.SaleInvoiceItem.LineTotalOf(l.Quantity, l.SellingUnitPrice, 0m, 0m)),
             missing));
     }
 }
@@ -203,16 +240,29 @@ public sealed class CompleteAtCostWithdrawalHandler
         if (command.ClientRequestId == Guid.Empty)
         {
             return Result.Failure<CompleteAtCostWithdrawalResponse>(
-                Error.Validation("AtCost.ClientRequestIdRequired", "A client request id is required."));
+                Error.Validation("AtCost.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         if (!command.DeductFromShare && command.PaymentMethodId is null)
         {
             return Result.Failure<CompleteAtCostWithdrawalResponse>(
-                Error.Validation("AtCost.PaymentMethodRequired", "اختار طريقة الدفع، أو \"اخصمها مني\"."));
+                Error.Validation("AtCost.PaymentMethodRequired", "اختار طريقة الدفع، أو اختار الخصم بلا دفع."));
         }
 
-        var quoteResult = await _quoteHandler.QuoteAsync(command.BranchId, command.Items, cancellationToken);
+        string? employeeName = null;
+        if (command.EmployeeId is { } employeeId)
+        {
+            employeeName = await _context.Employees.AsNoTracking()
+                .Where(e => e.Id == employeeId && e.BranchId == command.BranchId && e.IsActive)
+                .Select(e => e.FullName).FirstOrDefaultAsync(cancellationToken);
+            if (employeeName is null)
+            {
+                return Result.Failure<CompleteAtCostWithdrawalResponse>(
+                    Error.NotFound("AtCost.EmployeeNotFound", "الموظف مش موجود بهالفرع أو موقوف."));
+            }
+        }
+
+        var quoteResult = await _quoteHandler.QuoteAsync(command.BranchId, command.Items, command.EmployeeId is not null, cancellationToken);
         if (quoteResult.IsFailure)
         {
             return Result.Failure<CompleteAtCostWithdrawalResponse>(quoteResult.Error!);
@@ -236,7 +286,7 @@ public sealed class CompleteAtCostWithdrawalHandler
                 ? Array.Empty<CompleteSalePaymentDto>()
                 : new[] { new CompleteSalePaymentDto(command.PaymentMethodId!.Value, quote.Total, null, Guid.NewGuid()) });
 
-        var saleResult = await _saleHandler.HandleAtCostWithdrawalAsync(saleCommand, command.DeductFromShare, cancellationToken);
+        var saleResult = await _saleHandler.HandleAtCostWithdrawalAsync(saleCommand, command.DeductFromShare, command.EmployeeId, cancellationToken);
         if (saleResult.IsFailure)
         {
             return Result.Failure<CompleteAtCostWithdrawalResponse>(saleResult.Error!);
@@ -248,13 +298,18 @@ public sealed class CompleteAtCostWithdrawalHandler
             var who = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
             var branch = await AlertText.BranchNameAsync(_context, command.BranchId, cancellationToken);
             var items = string.Join("\n", quote.Lines.Select(l => $"- {l.ProductName} × {l.Quantity:0.###} = {l.LineTotal:0.000}"));
+            var withoutPartner = command.DeductFromShare && command.EmployeeId is null && !await _context.Partners.IgnoreQueryFilters().AsNoTracking()
+                .AnyAsync(p => p.BranchId == command.BranchId && p.UserId == _currentUser.UserId, cancellationToken);
             await _notificationDispatcher.NotifyAsync(
-                $"سحب بسعر التكلفة — {who}",
-                $"{who} أخد بضاعة من فرع {branch} بسعر التكلفة (فاتورة {sale.InvoiceNumber}):\n{items}\n" +
-                $"المجموع بالتكلفة {sale.TotalAmount:0.000} د.أ (بسعر البيع {quote.SellingValue:0.000}).\n" +
-                (command.DeductFromShare ? "طريقة التسوية: تنخصم من نصيبه (مسجّلة عليه)." : "طريقة التسوية: دفع حقها."),
+                employeeName is null ? $"سحب بسعر التكلفة — {who}" : $"بيع لموظف — {employeeName}",
+                (employeeName is null
+                    ? $"{who} أخد بضاعة من فرع {branch} بسعر التكلفة (فاتورة {sale.InvoiceNumber}):\n{items}\n"
+                    : $"{who} باع للموظف {employeeName} من فرع {branch} (فاتورة {sale.InvoiceNumber}):\n{items}\n") +
+                $"المجموع {sale.TotalAmount:0.000} د.أ (بسعر البيع {quote.SellingValue:0.000}).\n" +
+                (command.DeductFromShare ? employeeName is null ? "طريقة التسوية: تنخصم من نصيبه (مسجّلة عليه)." : "طريقة التسوية: على حسابه، بتنخصم من راتبه." : "طريقة التسوية: دفع حقها.") +
+                (withoutPartner ? "\n⚠️ حسابه مش مربوط بأي شريك بهالفرع، فالمبلغ ما نقص من رصيد حدا - اربط الحساب بالشريك (صفحة الشركاء) أو حصّل المبلغ." : ""),
                 cancellationToken,
-                NotificationSeverity.Warning,
+                withoutPartner ? NotificationSeverity.Critical : NotificationSeverity.Warning,
                 link: $"/sales?search={Uri.EscapeDataString(sale.InvoiceNumber)}");
         }
 

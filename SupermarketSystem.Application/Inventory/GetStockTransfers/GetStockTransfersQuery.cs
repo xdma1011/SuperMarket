@@ -41,6 +41,12 @@ public sealed class GetStockTransfersHandler
             transfers = transfers.Where(t => t.SourceBranchId == query.BranchId.Value || t.DestinationBranchId == query.BranchId.Value);
         }
 
+        if (!string.IsNullOrWhiteSpace(paging.Search))
+        {
+            var pattern = $"%{paging.Search.Trim()}%";
+            transfers = transfers.Where(t => EF.Functions.Like(t.TransferNumber, pattern));
+        }
+
         // كان معكوسًا (IsDescending=true بيرجّع تصاعدي والعكس) - انصلح هون
         // (راجع تقرير الاختبارات: GetCashClosingsQuery/GetCurrentStockQuery
         // نفس الملف عندهم النمط الصحيح، وهذا الملف بالذات كان الاستثناء).

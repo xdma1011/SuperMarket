@@ -3,8 +3,10 @@ import { ActivatedRoute } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
+import { Observable, firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { StableRequestId, newRequestId } from '../../core/api/stable-request-id';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PartnersOperation, UsersOperation } from '../../core/api/operations';
@@ -179,6 +181,7 @@ interface UserOption {
   styleUrl: './partners.component.css'
 })
 export class PartnersComponent implements OnInit {
+  private readonly reloadRequest = latestRequest();
   private readonly ledgerRequest = latestRequest();
   private readonly statementRequest = latestRequest();
   private readonly reinvestPreviewRequest = latestRequest();
@@ -245,6 +248,8 @@ export class PartnersComponent implements OnInit {
   withdrawalAmount: number | null = null;
   withdrawalSource: 'Drawer' | 'OwnerPocket' = 'Drawer';
   withdrawalNotes = '';
+  private readonly withdrawalRequestId = new StableRequestId();
+  private readonly repayRequestId = new StableRequestId();
 
   // المستحق لصاحب المحل
   readonly receivables = signal<OwnerReceivableDto[]>([]);
@@ -287,12 +292,13 @@ export class PartnersComponent implements OnInit {
     if (!this.branchId) return;
     this.loading.set(true);
     try {
-      const [partners, statements, withdrawals, receivables] = await Promise.all([
-        this.get<PartnerDto[]>(PartnersOperation.List),
-        this.get<PartnerStatementSummaryDto[]>(PartnersOperation.Statements),
-        this.get<PartnerWithdrawalDto[]>(PartnersOperation.Withdrawals),
-        this.get<OwnerReceivableDto[]>(PartnersOperation.OwnerReceivables)
-      ]);
+      // آخر فرع مختار بس: أرصدة شركاء فرع تاني ما بتنزل فوق الشاشة لو ردّها تأخر.
+      const { partners, statements, withdrawals, receivables } = await this.reloadRequest.run(forkJoin({
+        partners: this.list<PartnerDto[]>(PartnersOperation.List),
+        statements: this.list<PartnerStatementSummaryDto[]>(PartnersOperation.Statements),
+        withdrawals: this.list<PartnerWithdrawalDto[]>(PartnersOperation.Withdrawals),
+        receivables: this.list<OwnerReceivableDto[]>(PartnersOperation.OwnerReceivables)
+      }));
       this.partners.set(partners);
       this.statements.set(statements);
       this.withdrawals.set(withdrawals);
@@ -301,14 +307,15 @@ export class PartnersComponent implements OnInit {
         this.withdrawalPartnerId = partners.find(p => p.isActive)?.id ?? '';
       }
     } catch (err) {
+      if (isRequestCancelled(err)) return;
       this.errorMessage.set(this.errorDetail(err) ?? 'تعذّر تحميل بيانات الشركاء.');
     } finally {
       this.loading.set(false);
     }
   }
 
-  private get<T>(operation: PartnersOperation, routeParams?: Record<string, string>): Promise<T> {
-    return firstValueFrom(this.apiClient.get<T>(ApiController.Partners, operation, routeParams, { branchId: this.branchId }));
+  private list<T>(operation: PartnersOperation): Observable<T> {
+    return this.apiClient.get<T>(ApiController.Partners, operation, undefined, { branchId: this.branchId });
   }
 
   // ===== الشركاء =====
@@ -326,9 +333,9 @@ export class PartnersComponent implements OnInit {
     if (this.users().length === 0) {
       try {
         const result = await firstValueFrom(
-          this.apiClient.get<{ items: UserOption[] } | UserOption[]>(ApiController.Users, UsersOperation.List, undefined, { pageSize: 500 })
+          allPages<{ items: UserOption[] }>(this.apiClient, ApiController.Users, UsersOperation.List)
         );
-        this.users.set(Array.isArray(result) ? result : result.items);
+        this.users.set(result.items ?? []);
       } catch {
         this.users.set([]);
       }
@@ -447,7 +454,7 @@ export class PartnersComponent implements OnInit {
     this.reverseReason = '';
     this.reverseConfirmName = '';
     this.reversePassword = '';
-    this.reverseRequestId = crypto.randomUUID();
+    this.reverseRequestId = newRequestId();
     try {
       this.reversePreview.set(await this.reversePreviewRequest.run(
         this.apiClient.get<ReverseReinvestmentPreviewDto>(ApiController.Partners, PartnersOperation.ReverseReinvestmentPreview, { id: item.id })
@@ -517,7 +524,7 @@ export class PartnersComponent implements OnInit {
     this.reinvestNotes = '';
     this.reinvestConfirmName = '';
     this.reinvestPassword = '';
-    this.reinvestRequestId = crypto.randomUUID();
+    this.reinvestRequestId = newRequestId();
   }
 
   closeReinvest(): void {
@@ -707,8 +714,9 @@ export class PartnersComponent implements OnInit {
         source: this.withdrawalSource,
         notes: this.withdrawalNotes.trim() || null,
         occurredAtUtc: null,
-        clientRequestId: crypto.randomUUID()
+        clientRequestId: this.withdrawalRequestId.for([partner.id, this.withdrawalAmount, this.withdrawalSource])
       }));
+      this.withdrawalRequestId.done();
       this.successMessage.set(`انسجّل سحب ${partner.fullName}.`);
       this.withdrawalAmount = null;
       this.withdrawalNotes = '';
@@ -756,8 +764,9 @@ export class PartnersComponent implements OnInit {
         amount,
         source,
         notes: null,
-        clientRequestId: crypto.randomUUID()
+        clientRequestId: this.repayRequestId.for([receivable.branchId, key, amount, source])
       }));
+      this.repayRequestId.done();
       this.repayAmount[key] = null;
       this.successMessage.set('انسجّل الاسترجاع.');
       await this.reloadAll();

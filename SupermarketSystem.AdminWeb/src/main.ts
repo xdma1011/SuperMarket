@@ -1,5 +1,5 @@
 import { bootstrapApplication } from '@angular/platform-browser';
-import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouteReuseStrategy, provideRouter, withComponentInputBinding } from '@angular/router';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { APP_INITIALIZER } from '@angular/core';
 import { DATE_PIPE_DEFAULT_OPTIONS, DatePipeConfig } from '@angular/common';
@@ -7,6 +7,8 @@ import { AppComponent } from './app/app.component';
 import { routes } from './app/app.routes';
 import { authInterceptor } from './app/core/interceptors/auth.interceptor';
 import { AuthService } from './app/core/services/auth.service';
+import { InstallService, registerServiceWorker } from './app/core/services/install.service';
+import { SearchRouteReuseStrategy } from './app/core/services/search-navigation';
 import { BusinessTimeService } from './app/core/services/business-time.service';
 
 // يشتغل مرة وحدة وقت إقلاع التطبيق، *قبل* ما Angular يبدأ يفعّل أي مسار
@@ -35,6 +37,7 @@ function datePipeOptions(businessTime: BusinessTimeService): DatePipeConfig {
 bootstrapApplication(AppComponent, {
   providers: [
     provideRouter(routes, withComponentInputBinding()),
+    { provide: RouteReuseStrategy, useClass: SearchRouteReuseStrategy },
     provideHttpClient(withInterceptors([authInterceptor])),
     {
       provide: APP_INITIALIZER,
@@ -42,6 +45,8 @@ bootstrapApplication(AppComponent, {
       deps: [AuthService],
       multi: true
     },
+    // من أول لحظة: المتصفح بيبعت "جاهز للتثبيت" مرة وحدة وقت الفتح.
+    { provide: APP_INITIALIZER, useFactory: () => () => undefined, deps: [InstallService], multi: true },
     {
       provide: APP_INITIALIZER,
       useFactory: initializeBusinessTime,
@@ -51,3 +56,5 @@ bootstrapApplication(AppComponent, {
     { provide: DATE_PIPE_DEFAULT_OPTIONS, useFactory: datePipeOptions, deps: [BusinessTimeService] }
   ]
 }).catch(err => console.error(err));
+
+registerServiceWorker();

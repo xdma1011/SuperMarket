@@ -15,9 +15,10 @@ public static class SystemEndpoints
     {
         app.MapPost("/api/v1/system/bootstrap-admin", async (
             BootstrapAdminHandler handler,
+            IConfiguration configuration,
             CancellationToken cancellationToken) =>
         {
-            var result = await handler.HandleAsync(cancellationToken);
+            var result = await handler.HandleAsync(cancellationToken, configuration["Bootstrap:AdminPassword"]);
             return result.ToHttpResult();
         })
         .WithName("BootstrapAdmin")

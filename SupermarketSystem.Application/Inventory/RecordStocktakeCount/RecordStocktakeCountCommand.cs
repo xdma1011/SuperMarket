@@ -77,7 +77,11 @@ public sealed class RecordStocktakeCountHandler
         }
 
         var actorUserId = _currentUser.UserId ?? User.SystemUserId;
-        item.RecordCount(command.CountedQuantity, actorUserId, _dateTimeProvider.UtcNow);
+        var currentQuantity = await _context.Stocks.AsNoTracking()
+            .Where(s => s.BranchId == stocktake.BranchId && s.ProductId == item.ProductId && s.ProductBatchId == item.ProductBatchId)
+            .Select(s => (decimal?)s.QuantityOnHand)
+            .FirstOrDefaultAsync(cancellationToken) ?? 0m;
+        item.RecordCount(command.CountedQuantity, currentQuantity, actorUserId, _dateTimeProvider.UtcNow);
 
         await _context.SaveChangesAsync(cancellationToken);
 

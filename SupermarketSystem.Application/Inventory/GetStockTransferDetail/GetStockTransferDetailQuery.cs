@@ -8,7 +8,9 @@ namespace SupermarketSystem.Application.Inventory.GetStockTransferDetail;
 public sealed record GetStockTransferDetailQuery(Guid StockTransferId);
 
 public sealed record StockTransferDetailItemDto(
-    Guid ProductId, string ProductName, string UnitName, decimal QuantityBase, string? BatchNumber);
+    Guid ProductId, string ProductName, string UnitName, decimal QuantityBase, string? BatchNumber,
+    // الكمية بالوحدة اللي انعمل فيها النقل (UnitName) - QuantityBase بالوحدة الأساسية، وعرضها جنب UnitName كان يقول "12 كرتونة" بدل وحدة.
+    decimal Quantity);
 
 public sealed record StockTransferDetailDto(
     Guid Id,
@@ -53,6 +55,7 @@ public sealed class GetStockTransferDetailHandler
                 x.ProductName,
                 UnitName = u.UnitName,
                 x.i.QuantityBase,
+                u.ConversionFactorToBase,
                 x.i.BatchNumber
             })
             .ToListAsync(cancellationToken);
@@ -63,7 +66,8 @@ public sealed class GetStockTransferDetailHandler
             .ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
 
         var items = itemRows
-            .Select(r => new StockTransferDetailItemDto(r.ProductId, r.ProductName, r.UnitName, r.QuantityBase, r.BatchNumber))
+            .Select(r => new StockTransferDetailItemDto(r.ProductId, r.ProductName, r.UnitName, r.QuantityBase, r.BatchNumber,
+                r.ConversionFactorToBase > 0 ? r.QuantityBase / r.ConversionFactorToBase : r.QuantityBase))
             .ToList();
 
         return Result.Success(new StockTransferDetailDto(

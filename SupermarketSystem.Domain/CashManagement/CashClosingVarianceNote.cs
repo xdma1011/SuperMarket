@@ -50,7 +50,7 @@ public class CashClosingVarianceNote : Entity, IBranchOwned
     {
         if (explainedAmount < 0)
         {
-            throw new DomainException("Explained amount cannot be negative.");
+            throw new DomainException("المبلغ المفسَّر ما بصير يكون سالب.");
         }
 
         CashClosingId = cashClosingId;

@@ -26,7 +26,7 @@
 
 .btn-primary {
   align-self: flex-start; height: 42px; padding: 0 20px; border: 0; border-radius: 11px;
-  background: var(--accent); color: oklch(0.99 0.01 85); font-size: 13px; font-weight: 600;
+  background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600;
   box-shadow: var(--shadow); transition: transform .2s ease, filter .2s ease;
 }
 .btn-primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.07); }

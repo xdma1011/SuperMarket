@@ -110,7 +110,7 @@ public sealed class DocumentNumberGenerator : IDocumentNumberGenerator
     /// on the hot path); uniqueness is guaranteed by the
     /// (BranchId, InvoiceNumber) unique constraint, not by the string.
     /// </summary>
-    private static string Format(DocumentType documentType, long sequenceValue)
+    internal static string Format(DocumentType documentType, long sequenceValue)
     {
         var prefix = documentType switch
         {

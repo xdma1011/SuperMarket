@@ -90,14 +90,36 @@
               <option [value]="m.id">{{ m.name }}</option>
             }
           </select>
+          @if (currentRefundSplit.length > 1) {
+            <small>
+              الفاتورة مدفوعة بأكتر من طريقة، فبيرجع:
+              @for (r of currentRefundSplit; track r.paymentMethodId) {
+                <span>{{ r.paymentMethodName }} {{ r.amount | number: '1.3-3' }}{{ $last ? '' : ' + ' }}</span>
+              }
+            </small>
+          }
+        </label>
+        <label class="field">
+          <span>سبب الإرجاع</span>
+          <select [(ngModel)]="reason">
+            @for (r of reasonOptions; track r.value) {
+              <option [ngValue]="r.value">{{ r.label }}</option>
+            }
+          </select>
         </label>
         <label class="field">
           <span>ملاحظات (اختياري)</span>
           <input type="text" [(ngModel)]="notes" placeholder="سبب الإرجاع، تفاصيل إضافية…" />
         </label>
+        @if (debtReduction(selectedTotal) > 0) {
+          <div class="summary-total">
+            <span>بينزل من دين الفاتورة:</span>
+            <span class="mono">{{ debtReduction(selectedTotal) | number: '1.3-3' }}</span>
+          </div>
+        }
         <div class="summary-total">
-          <span>إجمالي الاسترجاع:</span>
-          <span class="mono">{{ selectedTotal | number: '1.3-3' }}</span>
+          <span>بيرجع للزبون:</span>
+          <span class="mono">{{ cashRefundTotal | number: '1.3-3' }}</span>
         </div>
       </div>
 

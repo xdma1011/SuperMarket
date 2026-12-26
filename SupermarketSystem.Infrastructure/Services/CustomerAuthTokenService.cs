@@ -9,8 +9,8 @@ namespace SupermarketSystem.Infrastructure.Services;
 /// توكن مضغوط موقَّع بـHMAC-SHA256 (نفس مفتاح JwtOptions.SigningKey - لا
 /// داعي لمفتاح ثانٍ منفصل، المفتاح أصلًا سرّي وموجود وقت الإقلاع). ليس
 /// JWT قياسي عمدًا: الزبون ليس له وسيط JwtBearer مسجَّل بالـpipeline
-/// (راجع تعليق ICustomerAuthTokenService) - endpoint الزبون يتحقق من
-/// التوكن يدويًا عبر ValidateAccessToken لما يُفعَّل مستقبلًا.
+/// (راجع تعليق ICustomerAuthTokenService) - التحقق بـCustomerAuthenticationHandler
+/// عبر ValidateAccessToken.
 ///
 /// الصيغة: base64url(customerId|phone|expiryUnixSeconds) + "." + base64url(HMAC).
 /// عمر التوكن طويل نسبيًا (30 يوم) بعكس توكن الموظف قصير العمر - لا

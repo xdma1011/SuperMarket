@@ -4,6 +4,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { StableRequestId, newRequestId } from '../../core/api/stable-request-id';
+import { roundMoney } from '../../shared/utils/round-money';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { SalesOperation, ReturnsOperation, PaymentMethodsOperation } from '../../core/api/operations';
@@ -38,7 +40,11 @@ interface SaleInvoiceDetailDto {
   totalAmount: number;
   totalReturnedAmount: number;
   createdAtUtc: string;
+  /** الباقي على الزبون - المرتجع بينزّله أول. */
+  remainingDebt?: number;
   items: SaleInvoiceItemDetailDto[];
+  /** أقصى مبلغ بيترجّع بكل طريقة دفع. */
+  refundableByMethod?: { paymentMethodId: string; paymentMethodName: string; amount: number }[];
 }
 
 interface PaymentMethodDto {
@@ -72,6 +78,16 @@ const RETURN_REASON_LABELS: Record<string, string> = {
   Other: 'أخرى'
 };
 
+/** قيم ReturnReason بالسيرفر - كان السبب دايمًا "تالف" مهما كان السبب الحقيقي. */
+const RETURN_REASON_OPTIONS = [
+  { value: 2, label: RETURN_REASON_LABELS['CustomerChangedMind'] },
+  { value: 1, label: RETURN_REASON_LABELS['Defective'] },
+  { value: 3, label: RETURN_REASON_LABELS['WrongItem'] },
+  { value: 4, label: RETURN_REASON_LABELS['Expired'] },
+  { value: 5, label: RETURN_REASON_LABELS['Other'] }
+];
+const DEFAULT_RETURN_REASON = 2;
+
 const RETURNS_PAGE_SIZE = 20;
 
 interface ReturnLine {
@@ -91,10 +107,6 @@ function returnValue(line: ReturnLine): number {
     ? line.netLineTotal
     : Math.round((line.netLineTotal * returned * 1000) / line.soldQuantity + 1e-7) / 1000;
   return roundMoney(valueOf(line.alreadyReturned + line.quantity) - valueOf(line.alreadyReturned));
-}
-
-function roundMoney(value: number): number {
-  return Math.round(value * 10000) / 10000;
 }
 
 /**
@@ -126,6 +138,9 @@ export class ReturnsComponent {
   readonly paymentMethods = signal<PaymentMethodDto[]>([]);
   selectedPaymentMethodId = '';
   notes = '';
+  readonly reasonOptions = RETURN_REASON_OPTIONS;
+  reason = DEFAULT_RETURN_REASON;
+  private readonly returnRequestId = new StableRequestId();
 
   readonly submitting = signal(false);
   readonly submitError = signal<string | null>(null);
@@ -270,6 +285,43 @@ export class ReturnsComponent {
     return this.returnLines().some(l => l.quantity > 0);
   }
 
+  /**
+   * فاتورة مدفوعة بأكتر من طريقة: السيرفر ما بيرجّع بطريقة أكتر من اللي اندفع فيها، فالطريقة المختارة أول والباقي على غيرها.
+   * فاتورة عليها دين: المرتجع بينزّل الدين أول (debtReduction)، وهون بيوصل اللي زاد بس.
+   */
+  refundSplit(total: number): { paymentMethodId: string; paymentMethodName: string; amount: number }[] {
+    // كوبون غطّى الفاتورة كلها: البضاعة بترجع بلا أي مبلغ (دفعة بصفر بتنرفض).
+    if (total === 0) return [];
+    const selected = this.selectedPaymentMethodId;
+    const methods = this.selectedInvoice()?.refundableByMethod ?? [];
+    const available = roundMoney(methods.reduce((sum, m) => sum + m.amount, 0));
+    if (total > available || !methods.some(m => m.paymentMethodId === selected)) {
+      return [{ paymentMethodId: selected, paymentMethodName: '', amount: total }];
+    }
+    let left = total;
+    return [...methods]
+      .sort((a, b) => Number(b.paymentMethodId === selected) - Number(a.paymentMethodId === selected))
+      .map(m => {
+        const amount = Math.min(left, m.amount);
+        left = roundMoney(left - amount);
+        return { ...m, amount };
+      })
+      .filter(m => m.amount > 0);
+  }
+
+  /** قد إيش من المرتجع بينزل من دين الفاتورة بدل ما يطلع كاش. */
+  debtReduction(total: number): number {
+    return roundMoney(Math.min(total, this.selectedInvoice()?.remainingDebt ?? 0));
+  }
+
+  get cashRefundTotal(): number {
+    return roundMoney(this.selectedTotal - this.debtReduction(this.selectedTotal));
+  }
+
+  get currentRefundSplit(): { paymentMethodId: string; paymentMethodName: string; amount: number }[] {
+    return this.refundSplit(this.cashRefundTotal);
+  }
+
   async submitReturn(): Promise<void> {
     const invoice = this.selectedInvoice();
     if (!invoice) return;
@@ -291,27 +343,36 @@ export class ReturnsComponent {
 
     const returnTotal = roundMoney(linesToReturn.reduce((sum, l) => sum + returnValue(l), 0));
 
+    const requestId = this.returnRequestId.for([
+      // بلا السبب وطريقة الدفع: تغييرهم بعد ما ضاع الرد كان يسجّل إرجاع تاني.
+      invoice.id, linesToReturn.map(l => [l.saleInvoiceItemId, l.quantity, l.alreadyReturned])
+    ]);
+
     try {
-      await firstValueFrom(
-        this.apiClient.post(ApiController.Returns, ReturnsOperation.Process, {
+      const saved = await firstValueFrom(
+        this.apiClient.post<{ wasReplay?: boolean; totalRefundedAmount?: number } | null>(ApiController.Returns, ReturnsOperation.Process, {
           originalSaleInvoiceId: invoice.id,
-          clientRequestId: crypto.randomUUID(),
-          reason: 1,
+          clientRequestId: requestId,
+          reason: this.reason,
           notes: this.notes.trim() || null,
           items: linesToReturn.map(l => ({
             saleInvoiceItemId: l.saleInvoiceItemId,
             quantity: l.quantity
           })),
-          refunds: [{
-            paymentMethodId: this.selectedPaymentMethodId,
-            amount: returnTotal,
+          refunds: this.refundSplit(roundMoney(returnTotal - this.debtReduction(returnTotal))).map((r, i) => ({
+            paymentMethodId: r.paymentMethodId,
+            amount: r.amount,
             externalReference: null,
-            clientRequestId: crypto.randomUUID()
-          }]
+            clientRequestId: i === 0 ? requestId : newRequestId()
+          }))
         })
       );
 
-      this.successMessage.set('تم تسجيل الإرجاع بنجاح.');
+      this.returnRequestId.done();
+      this.reason = DEFAULT_RETURN_REASON;
+      this.successMessage.set(saved?.wasReplay
+        ? `هالإرجاع كان مسجّل من المحاولة اللي قبل (رجع للزبون ${(saved.totalRefundedAmount ?? 0).toFixed(3)}) - ما انسجّل مرة تانية.`
+        : 'تم تسجيل الإرجاع بنجاح.');
       this.clearSelection();
       this.notes = '';
       this.loadReturnInvoices(1);

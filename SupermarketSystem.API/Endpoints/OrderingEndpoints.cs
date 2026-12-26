@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
@@ -18,11 +19,7 @@ namespace SupermarketSystem.API.Endpoints;
 /// <summary>
 /// أساس تطبيق الزبائن (نقاش صاحب المشروع - راجع دورة حياة Order.cs).
 ///
-/// ⚠️ تحذير أمني صريح لازم يُحل قبل أي إطلاق فعلي: PlaceOrder وGetCustomerOrders
-/// حاليًا AllowAnonymous بلا أي تحقق هوية حقيقي - رقم الهاتف يُرسَل كنص
-/// عادي بلا إثبات ملكية. هذا مؤقت بالكامل لحد ما تُبنى مصادقة الزبائن
-/// الحقيقية (تحقق OTP عبر تلغرام - نقاش منفصل لسا ما انبنى). ممنوع
-/// اعتماد هالحالة بإنتاج فعلي.
+/// endpoints الزبون محمية بتوكن الـOTP (RequireCustomer): الزبون بيطلب باسمه هو وبيشوف طلباته هو بس.
 ///
 /// شاشات الكاشير (قبول/رفض/إكمال) محمية بصلاحية Sales.Create الموجودة
 /// أصلًا - القبول والإكمال بالنهاية عملية بيع حقيقية.
@@ -32,18 +29,21 @@ public static class OrderingEndpoints
     public static IEndpointRouteBuilder MapOrderingEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/v1/orders", async (
-            PlaceOrderCommand command,
+            PlaceOrderRequest request,
+            ClaimsPrincipal user,
             PlaceOrderHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var result = await handler.HandleAsync(command, cancellationToken);
+            var result = await handler.HandleAsync(new PlaceOrderCommand(
+                user.CustomerId(), request.CustomerName, request.BranchId, request.DeliveryNote,
+                request.DeliveryLatitude, request.DeliveryLongitude, request.Items, request.CouponCode, request.ClientRequestId), cancellationToken);
             return result.ToHttpResult(response => Results.Created($"/api/v1/orders/{response.OrderId}", response));
         })
         .WithName("PlaceOrder")
         .WithTags("Ordering")
-        .AllowAnonymous()
+        .RequireCustomer()
         .RequireRateLimiting(RateLimitingExtensions.Orders)
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - يقدّم طلب زبون جديد (Pending)، بلا أي تأثير على المخزون لحد ما يُقبل ويُكمَّل.")
+        .WithSummary("(توكن زبون) يقدّم طلب زبون جديد (Pending)، بلا أي تأثير على المخزون لحد ما يُقبل ويُكمَّل.")
         .Produces<PlaceOrderResponse>(StatusCodes.Status201Created)
         .ProducesProblem(StatusCodes.Status400BadRequest);
 
@@ -58,44 +58,41 @@ public static class OrderingEndpoints
         })
         .WithName("GetCustomerOrders")
         .WithTags("Ordering")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - سجل طلبات زبون واحد.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) سجل طلبات زبون واحد.")
         .Produces<PagedResult<OrderListItemDto>>(StatusCodes.Status200OK);
 
         app.MapPost("/api/v1/orders/{orderId:guid}/rate", async (
             Guid orderId,
             RateOrderRequest request,
+            ClaimsPrincipal user,
             RateOrderHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var result = await handler.HandleAsync(new RateOrderCommand(orderId, request.Rating, request.Comment), cancellationToken);
+            var result = await handler.HandleAsync(new RateOrderCommand(user.CustomerId(), orderId, request.Rating, request.Comment), cancellationToken);
             return result.ToHttpResult();
         })
         .WithName("RateOrder")
         .WithTags("Ordering")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - يسجّل تقييم (1-5) لطلب مكتمل، مرة واحدة بس.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) يسجّل تقييم (1-5) لطلب مكتمل، مرة واحدة بس.")
         .Produces(StatusCodes.Status204NoContent)
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
-        // ⚠️ بلا تحقق ملكية حقيقي (أي حد يعرف orderId يقدر يشوف تفاصيله) -
-        // محدود ومقصود مؤقتًا، نفس تحذير PlaceOrder/GetCustomerOrders.
-        // IgnoreBranchFilter:true إلزامي هون تحديدًا (خلاف GetOrderById
-        // بالأسفل لشاشة الكاشير): طلب مجهول بلا أي claim فرع، فمرشِّح
-        // الفرع العام كان يحجب كل شي ويرجّع 404 دائمًا لزبون حقيقي.
         app.MapGet("/api/v1/orders/{orderId:guid}/customer-view", async (
             Guid orderId,
+            ClaimsPrincipal user,
             GetOrderByIdHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var result = await handler.HandleAsync(new GetOrderByIdQuery(orderId, IgnoreBranchFilter: true), cancellationToken);
+            var result = await handler.HandleAsync(new GetOrderByIdQuery(orderId, ForCustomerId: user.CustomerId()), cancellationToken);
             return result.ToHttpResult();
         })
         .WithName("GetOrderByIdForCustomer")
         .WithTags("Ordering")
-        .AllowAnonymous()
-        .WithSummary("⚠️ مؤقت بلا تحقق هوية حقيقي - تفاصيل طلب واحد لتطبيق الزبائن.")
+        .RequireCustomer()
+        .WithSummary("(توكن زبون) تفاصيل طلب واحد لتطبيق الزبائن.")
         .Produces<OrderDetailDto>(StatusCodes.Status200OK)
         .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -203,6 +200,10 @@ public static class OrderingEndpoints
 
         return app;
     }
+
+    public sealed record PlaceOrderRequest(
+        string? CustomerName, Guid BranchId, string? DeliveryNote, decimal? DeliveryLatitude, decimal? DeliveryLongitude,
+        IReadOnlyList<PlaceOrderItemDto> Items, string? CouponCode = null, Guid? ClientRequestId = null);
 
     public sealed record RejectOrderRequest(string Reason);
 

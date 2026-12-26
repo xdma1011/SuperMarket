@@ -57,7 +57,7 @@ public class Coupon : AuditableEntity
         string code, string title, CouponDiscountType discountType, decimal value, decimal? maxDiscountAmount, decimal minOrderAmount,
         DateTime startAtUtc, DateTime endAtUtc, Guid? customerId, int maxUsesPerCustomer, int? maxTotalUses)
     {
-        Code = NormalizeCode(code) ?? throw new DomainException("Coupon code is invalid.");
+        Code = NormalizeCode(code) ?? throw new DomainException("كود الكوبون مش صحيح.");
         CustomerId = customerId;
         IsActive = true;
         Update(title, discountType, value, maxDiscountAmount, minOrderAmount, startAtUtc, endAtUtc, maxUsesPerCustomer, maxTotalUses);
@@ -83,22 +83,22 @@ public class Coupon : AuditableEntity
     {
         if (string.IsNullOrWhiteSpace(title) || title.Trim().Length > MaxTitleLength)
         {
-            throw new DomainException("Coupon title is required.");
+            throw new DomainException("اكتب عنوان الكوبون.");
         }
 
         if (!Enum.IsDefined(discountType))
         {
-            throw new DomainException("Coupon discount type is invalid.");
+            throw new DomainException("نوع خصم الكوبون مش صحيح.");
         }
 
         if (value <= 0 || (discountType == CouponDiscountType.Percent && value > 100))
         {
-            throw new DomainException("Coupon value is invalid.");
+            throw new DomainException("قيمة الكوبون مش صحيحة.");
         }
 
         if (maxDiscountAmount is <= 0 || minOrderAmount < 0 || endAtUtc <= startAtUtc || maxUsesPerCustomer < 1 || maxTotalUses is < 1)
         {
-            throw new DomainException("Coupon limits are invalid.");
+            throw new DomainException("حدود استعمال الكوبون مش صحيحة.");
         }
 
         Title = title.Trim();
@@ -181,7 +181,7 @@ public class CouponRedemption : Entity
     {
         if (Status != CouponRedemptionStatus.Reserved)
         {
-            throw new DomainException("Only a reserved coupon can be redeemed.");
+            throw new DomainException("الكوبون مش محجوز لهالطلب.");
         }
 
         Status = CouponRedemptionStatus.Redeemed;

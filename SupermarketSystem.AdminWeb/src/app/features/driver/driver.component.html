@@ -18,8 +18,9 @@
     <span class="no-results-sub">جارٍ التحميل…</span>
   </div>
 } @else if (deliveries().length === 0) {
-  <div class="no-results">
+  <div class="table-panel no-results">
     <span class="no-results-title">لا يوجد طلبات مسندة لك حاليًا</span>
+    <span class="no-results-sub">أول ما الإدارة تسند لك طلب توصيل بيبين هون.</span>
   </div>
 } @else {
   <div class="delivery-list">
@@ -67,7 +68,7 @@
       <div class="modal-fields">
         <label class="field">
           <span>المبلغ المستلَم</span>
-          <input type="number" min="0.01" step="0.01" [(ngModel)]="payAmount" />
+          <input type="number" min="0" step="0.001" [(ngModel)]="payAmount" />
         </label>
         <label class="field">
           <span>طريقة الدفع</span>

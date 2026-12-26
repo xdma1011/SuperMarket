@@ -5,6 +5,9 @@ obj/
 # Visual Studio local state.
 .vs/
 
+# إعدادات تركيب المحل (نوع القاعدة، الاتصال، مفتاح JWT) - أبدًا ما تنرفع.
+appsettings.Local.json
+
 # User-specific files.
 *.user
 

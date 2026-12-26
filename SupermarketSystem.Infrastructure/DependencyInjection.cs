@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +11,7 @@ using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Sales.RejectedSales;
 using SupermarketSystem.Infrastructure.Persistence;
 using SupermarketSystem.Infrastructure.Persistence.Interceptors;
+using SupermarketSystem.Infrastructure.PostgreSql;
 using SupermarketSystem.Infrastructure.Services;
 
 namespace SupermarketSystem.Infrastructure;
@@ -28,28 +30,20 @@ public static class DependencyInjection
         services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();
         services.AddScoped<AuditableEntitySaveChangesInterceptor>();
 
+        var provider = DatabaseProviders.Parse(configuration[DatabaseProviders.SettingKey]);
+
         services.AddDbContext<AppDbContext>((serviceProvider, options) =>
         {
-            options.UseSqlServer(
-                configuration.GetConnectionString("DefaultConnection"),
-                sql =>
-                {
-                    sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName);
-                    // Transient-fault resilience for SQL Server. Note: with a
-                    // retrying execution strategy, explicit transactions must
-                    // be wrapped via CreateExecutionStrategy().ExecuteAsync —
-                    // relevant to the sale/purchase/return transaction
-                    // boundaries in later phases.
-                    sql.EnableRetryOnFailure();
-                });
+            DatabaseProviders.Use(options, provider, configuration.GetConnectionString("DefaultConnection"));
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditableEntitySaveChangesInterceptor>());
 
             // No lazy loading, per the Architecture Review's EF performance rules.
         });
 
+        AddDatabaseSpecificServices(services, provider);
+
         services.AddScoped<IApplicationDbContext>(provider => provider.GetRequiredService<AppDbContext>());
-        services.AddScoped<IDocumentNumberGenerator, DocumentNumberGenerator>();
 
         // Settings cache + POS policy. Scoped (not singleton) because
         // CachedSettingsProvider depends on the scoped AppDbContext for
@@ -62,12 +56,9 @@ public static class DependencyInjection
         // Sale-critical seams: atomic stock decrement and explicit
         // transaction boundaries. See IStockOperations for why these are
         // not expressible through IApplicationDbContext alone.
-        services.AddScoped<IStockOperations, StockOperations>();
-        services.AddScoped<ICatalogVersionService, SqlCatalogVersionService>();
         services.AddScoped<ISaleInvoiceOperations, SaleInvoiceOperations>();
         services.AddScoped<IRejectedSaleRecorder, RejectedSaleRecorder>();
         services.AddScoped<ITransactionalExecutor, TransactionalExecutor>();
-        services.AddScoped<SupermarketSystem.Application.Partners.IPartnerLock, PartnerLock>();
 
         // مُرسِل تلغرام — HttpClient مخصص (typed client)، بلا base address
         // ثابت (الرابط الكامل يُبنى بالتوكن جوّا SendAsync نفسها).
@@ -83,7 +74,6 @@ public static class DependencyInjection
         // FirebasePushNotificationSender).
         services.AddHttpClient<IPushNotificationSender, FirebasePushNotificationSender>();
 
-        services.AddScoped<IBackupService, SqlServerBackupService>();
         services.AddHostedService<DailyBackupBackgroundService>();
         services.AddHostedService<PendingReviewEscalationBackgroundService>();
         services.AddHostedService<PartnerStatementBackgroundService>();
@@ -111,6 +101,7 @@ public static class DependencyInjection
         // === المصادقة ===
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
         services.AddSingleton<ITokenService, JwtTokenService>();
+        services.AddSingleton<IPasskeyChallengeStore, PasskeyChallengeStore>();
 
         // توكن هوية الزبون (بعد نجاح OTP) — يعيد استخدام نفس مفتاح التوقيع،
         // بلا حالة، Singleton كافٍ (راجع تعليق CustomerAuthTokenService).
@@ -159,7 +150,8 @@ public static class DependencyInjection
                 {
                     OnTokenValidated = ActiveSessionValidator.ValidateAsync
                 };
-            });
+            })
+            .AddScheme<AuthenticationSchemeOptions, CustomerAuthenticationHandler>(CustomerAuthentication.Scheme, configureOptions: null);
 
         // FallbackPolicy لا MapGroup("").RequireAuthorization() — الأخيرة
         // كانت الخطة الأصلية، وتبيّن أثناء التنفيذ إنها لا تشتغل فعليًا:
@@ -174,8 +166,33 @@ public static class DependencyInjection
             options.FallbackPolicy = new AuthorizationPolicyBuilder()
                 .RequireAuthenticatedUser()
                 .Build();
+
+            // تطبيق الزبائن: هوية الزبون حصرًا (راجع CustomerAuthentication).
+            options.AddPolicy(CustomerAuthentication.Policy, policy => policy
+                .AddAuthenticationSchemes(CustomerAuthentication.Scheme)
+                .RequireAuthenticatedUser());
         });
 
         return services;
+    }
+
+    /// <summary>الخدمات اللي إلها SQL خاص بكل قاعدة - أي خدمة جديدة فيها SQL يدوي بتنضاف هون بنسختين.</summary>
+    private static void AddDatabaseSpecificServices(IServiceCollection services, DatabaseProvider provider)
+    {
+        if (provider == DatabaseProvider.PostgreSql)
+        {
+            services.AddScoped<IDocumentNumberGenerator, PostgresDocumentNumberGenerator>();
+            services.AddScoped<IStockOperations, PostgresStockOperations>();
+            services.AddScoped<ICatalogVersionService, PostgresCatalogVersionService>();
+            services.AddScoped<SupermarketSystem.Application.Partners.IPartnerLock, PostgresPartnerLock>();
+            services.AddScoped<IBackupService, PostgresBackupService>();
+            return;
+        }
+
+        services.AddScoped<IDocumentNumberGenerator, DocumentNumberGenerator>();
+        services.AddScoped<IStockOperations, StockOperations>();
+        services.AddScoped<ICatalogVersionService, SqlCatalogVersionService>();
+        services.AddScoped<SupermarketSystem.Application.Partners.IPartnerLock, PartnerLock>();
+        services.AddScoped<IBackupService, SqlServerBackupService>();
     }
 }

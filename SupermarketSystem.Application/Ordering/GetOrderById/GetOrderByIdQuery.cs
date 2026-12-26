@@ -5,13 +5,10 @@ using SupermarketSystem.Application.Common.Results;
 namespace SupermarketSystem.Application.Ordering.GetOrderById;
 
 /// <summary>
-/// IgnoreBranchFilter=true حصرًا لمسار الزبون المجهول (GetOrderByIdForCustomer -
-/// AllowAnonymous، بلا claim فرع أصلًا فمرشِّح الفرع العام بيحجب كل شي).
-/// المسار المحمي (شاشة الكاشير، cashierGroup) لازم يضل يستخدم false
-/// الافتراضية - إزالة الفلتر لكل الاستدعاءات كانت رح تسمح لكاشير بفرع
-/// معيّن يشوف تفاصيل طلب فرع تاني بالكامل، خرق مباشر لعزل الفروع.
+/// ForCustomerId = مسار الزبون (صاحب التوكن): بلا مرشِّح الفرع (ما إله فرع) بس طلباته هو حصرًا. null = شاشة الكاشير، ومرشِّح الفرع
+/// لازم يضل شغّال فيها (كاشير فرع ما بيشوف طلب فرع تاني).
 /// </summary>
-public sealed record GetOrderByIdQuery(Guid OrderId, bool IgnoreBranchFilter = false);
+public sealed record GetOrderByIdQuery(Guid OrderId, Guid? ForCustomerId = null);
 
 public sealed record OrderItemDetailDto(
     Guid ProductId, string ProductName, Guid ProductUnitId, string UnitName, decimal Quantity, decimal EstimatedUnitPrice);
@@ -34,14 +31,18 @@ public sealed record OrderDetailDto(
     int? Rating,
     string? RatingComment,
     string? CouponCode = null,
-    decimal CouponDiscount = 0m);
+    decimal CouponDiscount = 0m,
+    // المجموع بعد عروض الكمية وقبل الكوبون - ممكن يكون أقل من مجموع الأسطر.
+    decimal EstimatedTotal = 0m);
 
 public sealed class GetOrderByIdHandler
 {
     private readonly IApplicationDbContext _context;
+    private readonly IDateTimeProvider _dateTimeProvider;
 
-    public GetOrderByIdHandler(IApplicationDbContext context)
+    public GetOrderByIdHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider)
     {
+        _dateTimeProvider = dateTimeProvider;
         _context = context;
     }
 
@@ -53,9 +54,9 @@ public sealed class GetOrderByIdHandler
         // اللي بيستخدموا order.Items.Sum/Count داخل IQueryable نفسه، فبيترجم
         // لـSQL صحيح بلا حاجة Include).
         var ordersQuery = _context.Orders.AsNoTracking();
-        if (query.IgnoreBranchFilter)
+        if (query.ForCustomerId is { } customerId)
         {
-            ordersQuery = ordersQuery.IgnoreQueryFilters();
+            ordersQuery = ordersQuery.IgnoreQueryFilters().Where(o => o.CustomerId == customerId);
         }
 
         var order = await ordersQuery
@@ -97,8 +98,9 @@ public sealed class GetOrderByIdHandler
             from r in _context.CouponRedemptions.AsNoTracking()
             join c in _context.Coupons.AsNoTracking() on r.CouponId equals c.Id
             where r.OrderId == order.Id && r.Status != Domain.Ordering.CouponRedemptionStatus.Released
-            select new { c.Code, Discount = r.DiscountAmount ?? r.EstimatedDiscountAmount })
+            select new { c.Code })
             .FirstOrDefaultAsync(cancellationToken);
+        var amount = (await OrderAmounts.LoadAsync(_context, new[] { order.Id }, _dateTimeProvider.UtcNow, cancellationToken))[order.Id];
 
         return Result.Success(new OrderDetailDto(
             order.Id,
@@ -118,6 +120,7 @@ public sealed class GetOrderByIdHandler
             order.Rating,
             order.RatingComment,
             coupon?.Code,
-            coupon?.Discount ?? 0m));
+            amount.CouponDiscount,
+            amount.Total));
     }
 }

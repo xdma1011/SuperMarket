@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Costing;
+using SupermarketSystem.Application.Sales.Common;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.Common.Policies;
@@ -159,6 +161,12 @@ public sealed class VoidSaleHandler
                     original.ReferenceId));
             }
 
+            var itemQuantities = invoice.Items.ToDictionary(i => i.Id, i => i.Quantity);
+            // البضاعة بترجع للرف بنفس التكلفة اللي طلعت فيها.
+            await ShelfCostRecorder.ApplyAsync(
+                _context, invoice.BranchId, SaleUnitCosts.ReturnedToShelf(invoice.Items, originalMovements.Select(m => (m.ReferenceId, m.ProductBatchId, itemQuantities[m.ReferenceId], m.QuantityBase))),
+                occurredAtUtc, ct);
+
             // === 2. عكس الدفعات + حركات الدرج التعويضية ===
             var cashMovements = new List<CashDrawerLog>();
             var cashReturned = 0m;
@@ -205,11 +213,19 @@ public sealed class VoidSaleHandler
         {
             var voidedBy = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
             var branchName = await AlertText.BranchNameAsync(_context, invoice.BranchId, cancellationToken);
+            // نقاط وكوبون طلب التطبيق ما بيرجعوا لحالهم مع الإلغاء (بانتظار قرار صاحب المشروع) - على الأقل بيبينوا بالتنبيه.
+            var points = await (from o in _context.Orders.AsNoTracking()
+                                join e in _context.CustomerLoyaltyPointsEntries.AsNoTracking() on o.Id equals e.OrderId
+                                where o.ResultingSaleInvoiceId == invoice.Id
+                                select (int?)e.Points).SumAsync(cancellationToken) ?? 0;
+            var usedCoupon = await _context.CouponRedemptions.AsNoTracking().AnyAsync(r => r.SaleInvoiceId == invoice.Id, cancellationToken);
             await _notificationDispatcher.NotifyAsync(
                 $"إلغاء فاتورة — {result.Value.InvoiceNumber}",
                 $"الفرع: {branchName}\nألغاها: {voidedBy}\nالمبلغ: {invoice.TotalAmount:0.000}\n" +
                 $"السبب: {AlertText.VoidReason(command.Reason)}{(string.IsNullOrWhiteSpace(command.Notes) ? "" : $" - {command.Notes}")}\n" +
-                $"كاش رجع للدرج: {result.Value.CashReturnedToDrawer:0.000}",
+                $"كاش رجع للدرج: {result.Value.CashReturnedToDrawer:0.000}" +
+                (points > 0 ? $"\nانتبه: الزبون لسه معه {points} نقطة من هالطلب." : "") +
+                (usedCoupon ? "\nانتبه: كوبون هالطلب لسه محسوب مستعمل." : ""),
                 cancellationToken,
                 NotificationSeverity.Warning,
                 link: $"/sales?search={Uri.EscapeDataString(result.Value.InvoiceNumber)}");

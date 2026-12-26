@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Application.Common.Time;
 using SupermarketSystem.Domain.Purchasing;
 
 namespace SupermarketSystem.Application.Reporting.GetSupplierPaymentDue;
@@ -38,7 +39,8 @@ public sealed class GetSupplierPaymentDueHandler
         GetSupplierPaymentDueQuery query, CancellationToken cancellationToken)
     {
         var paging = query.Paging.Normalized();
-        var today = DateOnly.FromDateTime(_dateTimeProvider.UtcNow);
+        // "اليوم" بتوقيت المحل، مش UTC (بين 12 و3 الصبح كان يحسب مبارح).
+        var today = (await BusinessTime.LoadAsync(_context, cancellationToken)).LocalDate(_dateTimeProvider.UtcNow);
 
         var invoices = _context.PurchaseInvoices.AsNoTracking()
             .Where(pi => pi.Status == PurchaseInvoiceStatus.Received

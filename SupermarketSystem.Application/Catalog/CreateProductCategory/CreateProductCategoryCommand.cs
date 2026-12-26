@@ -17,12 +17,12 @@ public static class CreateProductCategoryValidator
     {
         if (string.IsNullOrWhiteSpace(command.Name))
         {
-            return Error.Validation("ProductCategory.NameRequired", "Category name is required.");
+            return Error.Validation("ProductCategory.NameRequired", "اكتب اسم التصنيف.");
         }
 
         if (command.Name.Length > MaxNameLength)
         {
-            return Error.Validation("ProductCategory.NameTooLong", $"Category name cannot exceed {MaxNameLength} characters.");
+            return Error.Validation("ProductCategory.NameTooLong", $"اسم التصنيف لازم ما يزيد عن {MaxNameLength} حرف.");
         }
 
         return null;
@@ -58,7 +58,7 @@ public sealed class CreateProductCategoryHandler
             if (!parentExists)
             {
                 return Result.Failure<CreateProductCategoryResponse>(
-                    Error.NotFound("ProductCategory.ParentNotFound", $"Parent category '{parentId}' was not found."));
+                    Error.NotFound("ProductCategory.ParentNotFound", "التصنيف الرئيسي مش موجود."));
             }
         }
 

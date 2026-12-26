@@ -106,12 +106,12 @@ public class UserSession : Entity
     {
         if (string.IsNullOrWhiteSpace(refreshTokenHash))
         {
-            throw new DomainException("A refresh token hash is required.");
+            throw new DomainException("بيانات الجلسة ناقصة.");
         }
 
         if (expiresAtUtc <= createdAtUtc)
         {
-            throw new DomainException("Session expiry must be after its creation time.");
+            throw new DomainException("وقت انتهاء الجلسة مش صحيح.");
         }
 
         UserId = userId;
@@ -133,7 +133,7 @@ public class UserSession : Entity
     {
         if (RevokedAtUtc is not null)
         {
-            throw new DomainException("This session has already been revoked.");
+            throw new DomainException("الجلسة هاي انتهت من قبل.");
         }
 
         RevocationReason = reason;
@@ -149,12 +149,12 @@ public class UserSession : Entity
     {
         if (RevokedAtUtc is not null)
         {
-            throw new DomainException("Cannot rotate a revoked session.");
+            throw new DomainException("الجلسة انتهت، سجّل دخول من جديد.");
         }
 
         if (string.IsNullOrWhiteSpace(newRefreshTokenHash))
         {
-            throw new DomainException("A refresh token hash is required.");
+            throw new DomainException("بيانات الجلسة ناقصة.");
         }
 
         RefreshTokenHash = newRefreshTokenHash;

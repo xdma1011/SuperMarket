@@ -13,6 +13,8 @@
   <div class="alert-banner">{{ errorMessage() }}</div>
 }
 
+<app-list-search [value]="search" placeholder="رقم النقل…" (searched)="onSearch($event)"></app-list-search>
+
 <section class="table-panel">
   <div class="table-scroll">
     <table>
@@ -177,7 +179,7 @@
           @for (item of detail.items; track $index) {
             <div class="unit-row">
               <span class="unit-name">{{ item.productName }}</span>
-              <span class="unit-factor mono">{{ item.quantityBase }} {{ item.unitName }}</span>
+              <span class="unit-factor mono">{{ item.quantity }} {{ item.unitName }}</span>
               @if (item.batchNumber) {
                 <span class="unit-factor mono">دفعة: {{ item.batchNumber }}</span>
               }

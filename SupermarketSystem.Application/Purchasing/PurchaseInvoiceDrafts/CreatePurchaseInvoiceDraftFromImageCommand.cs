@@ -15,7 +15,9 @@ namespace SupermarketSystem.Application.Purchasing.PurchaseInvoiceDrafts;
 /// سجّلناها هون فورًا، تقفيل نفس اليوم بيظهر عجز غير مفسَّر.
 /// </summary>
 public sealed record CreatePurchaseInvoiceDraftFromImageCommand(
-    Guid BranchId, byte[] ImageBytes, string MimeType, decimal? PaidNowAmount, Guid? PaidNowPaymentMethodId);
+    Guid BranchId, byte[] ImageBytes, string MimeType, decimal? PaidNowAmount, Guid? PaidNowPaymentMethodId,
+    // مفتاح المحاولة (§3.2): بيصير Id المسودة، فإعادة الرفع بعد انقطاع ما بتسحب "المدفوع الآن" من الصندوق مرتين.
+    Guid? ClientRequestId = null);
 
 public sealed record CreatePurchaseInvoiceDraftFromImageResponse(
     Guid DraftId,
@@ -89,6 +91,20 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
                 Error.NotFound("PurchaseInvoiceDraft.BranchNotFound", $"الفرع '{command.BranchId}' غير موجود."));
         }
 
+        // نفس قاعدة تقفيل الصندوق: المبلغ المدفوع بيطلع من درج الفرع، فما حدا بيسجّله على فرع غير فرعه.
+        if (!_currentUser.IsCrossBranchAccessAllowed && _currentUser.BranchId != command.BranchId)
+        {
+            return Result.Failure<CreatePurchaseInvoiceDraftFromImageResponse>(
+                Error.Forbidden("PurchaseInvoiceDraft.BranchNotAllowed", "ما بتقدر ترفع فاتورة على فرع غير فرعك."));
+        }
+
+        if (command.ClientRequestId is { } requestId
+            && await _context.PurchaseInvoiceDrafts.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Id == requestId && d.BranchId == command.BranchId, cancellationToken) is { } existingDraft)
+        {
+            return Result.Success(ToResponse(existingDraft));
+        }
+
         PaymentMethod? paidNowMethod = null;
         if (command.PaidNowPaymentMethodId is { } paidMethodId)
         {
@@ -130,10 +146,15 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
             Guid? matchedProductUnitId = null;
             if (matched is not null)
             {
-                matchedProductUnitId = await _context.ProductUnits.AsNoTracking()
-                    .Where(u => u.ProductId == matched.Value.Id && u.IsBaseUnit)
-                    .Select(u => (Guid?)u.Id)
-                    .FirstOrDefaultAsync(cancellationToken);
+                // الوحدة المكتوبة بالفاتورة لو الها نفس الاسم عند الصنف (كرتونة)، وإلا الأساسية - والمراجع بيشوفها وبيغيّرها قبل الاعتماد.
+                // كانت دايمًا الأساسية: 4 كراتين × 8.000 بتدخل 4 حبات تكلفة الحبة 8.000.
+                var units = await _context.ProductUnits.AsNoTracking()
+                    .Where(u => u.ProductId == matched.Value.Id)
+                    .Select(u => new { u.Id, u.UnitName, u.IsBaseUnit })
+                    .ToListAsync(cancellationToken);
+                var writtenUnit = NormalizeUnitName(rawItem.UnitOfMeasure);
+                matchedProductUnitId = (units.FirstOrDefault(u => writtenUnit.Length > 0 && NormalizeUnitName(u.UnitName) == writtenUnit)
+                    ?? units.FirstOrDefault(u => u.IsBaseUnit))?.Id;
             }
 
             draftItems.Add(new PurchaseInvoiceDraftItemDto(
@@ -164,7 +185,8 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
             PurchaseInvoiceDraftItemsSerializer.SerializeWarnings(extraction.Warnings),
             PurchaseInvoiceDraftItemsSerializer.Serialize(draftItems),
             command.PaidNowAmount,
-            command.PaidNowPaymentMethodId);
+            command.PaidNowPaymentMethodId,
+            command.ClientRequestId);
 
         _context.PurchaseInvoiceDrafts.Add(draft);
 
@@ -187,21 +209,26 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Result.Success(new CreatePurchaseInvoiceDraftFromImageResponse(
-            draft.Id,
-            draft.ImageReference,
-            providerName,
-            extraction.SupplierName,
-            matchedSupplierId,
-            extraction.SupplierInvoiceReference,
-            extraction.InvoiceDate?.ToString("yyyy-MM-dd"),
-            extraction.Currency,
-            extraction.InvoiceTotal,
-            extraction.ExtractionConfidence,
-            extraction.Warnings,
-            draftItems,
-            command.PaidNowAmount));
+        return Result.Success(ToResponse(draft));
     }
+
+    private static CreatePurchaseInvoiceDraftFromImageResponse ToResponse(PurchaseInvoiceDraft draft) => new(
+        draft.Id,
+        draft.ImageReference,
+        draft.ProviderName,
+        draft.RawSupplierName,
+        draft.MatchedSupplierId,
+        draft.SupplierInvoiceReference,
+        draft.InvoiceDate?.ToString("yyyy-MM-dd"),
+        draft.Currency,
+        draft.ExtractedInvoiceTotal,
+        draft.ExtractionConfidence,
+        PurchaseInvoiceDraftItemsSerializer.DeserializeWarnings(draft.WarningsText),
+        PurchaseInvoiceDraftItemsSerializer.Deserialize(draft.ItemsJson),
+        draft.PaidNowAmount);
+
+    private static string NormalizeUnitName(string? name) =>
+        (name ?? "").Trim().ToLowerInvariant().Replace('ة', 'ه').Replace('أ', 'ا').Replace("ـ", "");
 
     private static List<string> TokensOf(string rawName) =>
         rawName.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();

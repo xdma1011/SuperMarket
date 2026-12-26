@@ -64,7 +64,7 @@ public class ReturnInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (clientRequestId == Guid.Empty)
         {
-            throw new DomainException("A client request id is required; it is the return's idempotency key.");
+            throw new DomainException("رقم العملية ناقص. حدّث الصفحة وجرّب مرة تانية.");
         }
 
         ClientRequestId = clientRequestId;
@@ -97,7 +97,7 @@ public class ReturnInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (TotalRefundedAmount + amount > TotalAmount)
         {
-            throw new DomainException("This refund would cause total refunds to exceed the return total.");
+            throw new DomainException("المبلغ المسترجَع أكبر من قيمة المرتجع.");
         }
 
         var payment = new ReturnInvoicePayment(Id, paymentMethodId, amount, userId, branchId, externalReference, clientRequestId);
@@ -114,7 +114,7 @@ public class ReturnInvoice : AuditableEntity, IBranchOwned, IHasRowVersion
     {
         if (ReviewedAtUtc is not null)
         {
-            throw new DomainException("This return has already been marked as reviewed.");
+            throw new DomainException("المرتجع هاد انراجع من قبل.");
         }
 
         ReviewedByUserId = reviewedByUserId;
@@ -143,7 +143,7 @@ public class ReturnInvoiceItem : Entity
     {
         if (quantity <= 0)
         {
-            throw new DomainException("Return quantity must be positive.");
+            throw new DomainException("كمية الإرجاع لازم تكون أكبر من صفر.");
         }
 
         ReturnInvoiceId = returnInvoiceId;

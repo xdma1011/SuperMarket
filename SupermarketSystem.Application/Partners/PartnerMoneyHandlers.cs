@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Authentication.Login;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
 using SupermarketSystem.Domain.Identity;
@@ -73,6 +74,7 @@ internal sealed class PartnerWithdrawalRecorder
                 replay.Id, partner.Id, partner.FullName, replay.Amount, (int)replay.Source, PartnerTitles.Source(replay.Source), replayBalance, WasReplay: true));
         }
 
+        amount = MoneyInputPolicy.Round(amount);
         if (amount <= 0)
         {
             return Result.Failure<PartnerWithdrawalResponse>(Error.Validation("PartnerWithdrawal.AmountInvalid", "المبلغ لازم يكون أكبر من صفر."));
@@ -95,7 +97,10 @@ internal sealed class PartnerWithdrawalRecorder
 
         var now = _dateTimeProvider.UtcNow;
         var at = occurredAtUtc is { } requested && requested <= now ? DateTime.SpecifyKind(requested, DateTimeKind.Utc) : now;
-        amount = Math.Round(amount, 3, MidpointRounding.AwayFromZero);
+        if (!MoneyInputPolicy.IsPlausiblePastDate(at, now))
+        {
+            return Result.Failure<PartnerWithdrawalResponse>(Error.Validation("PartnerWithdrawal.DateInvalid", "تاريخ السحب مش صحيح."));
+        }
 
         // سقف السحب (28/10/2026، ثغرة #3): الرصيد قبل السحب بينحسب **تحت قفل الشريك جوّا معاملة** (الرصيد محسوب مش مخزَّن) - سحبين متزامنين
         // ما بيقرأوا نفس الرصيد. السحب فوق الرصيد ما بينمنع (§1.6 - ممكن سلفة متفق عليها، والرصيد ممكن يصير سالب)، بس بيتعلّم NeedsReview
@@ -178,7 +183,7 @@ public sealed class RecordPartnerWithdrawalHandler
     {
         if (command.ClientRequestId == Guid.Empty)
         {
-            return Result.Failure<PartnerWithdrawalResponse>(Error.Validation("PartnerWithdrawal.ClientRequestIdRequired", "A client request id is required."));
+            return Result.Failure<PartnerWithdrawalResponse>(Error.Validation("PartnerWithdrawal.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         var partner = await _context.Partners.AsNoTracking().FirstOrDefaultAsync(p => p.Id == command.PartnerId, cancellationToken);
@@ -202,6 +207,8 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
     private readonly ISettingsProvider _settingsProvider;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly PartnerWithdrawalRecorder _recorder;
+    private readonly ITransactionalExecutor _transactionalExecutor;
+    private readonly IPartnerLock _partnerLock;
 
     private static Error InvalidCredentials() =>
         Error.Forbidden("PartnerWithdrawal.InvalidCredentials", "اسم المستخدم أو كلمة السر غير صحيحة.");
@@ -216,6 +223,8 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
         _passwordHasher = passwordHasher;
         _settingsProvider = settingsProvider;
         _dateTimeProvider = dateTimeProvider;
+        _transactionalExecutor = transactionalExecutor;
+        _partnerLock = partnerLock;
         _recorder = new PartnerWithdrawalRecorder(context, notificationDispatcher, dateTimeProvider, transactionalExecutor, partnerLock);
     }
 
@@ -315,7 +324,7 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
                 "PartnerOtp.Disabled", "التحقق بكود تلغرام مش مفعّل - بيتفعّل من صفحة الإعدادات."));
         }
 
-        var challenge = await _context.PartnerOtpChallenges
+        var challenge = await _context.PartnerOtpChallenges.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == command.OtpChallengeId && c.BranchId == command.BranchId, cancellationToken);
         if (challenge is null)
         {
@@ -337,32 +346,53 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
                 command.ClientRequestId, actor, atCashier: true, cancellationToken, "بكود تلغرام");
         }
 
-        var now = _dateTimeProvider.UtcNow;
-        if (!challenge.IsUsable(now))
-        {
-            return Result.Failure<PartnerWithdrawalResponse>(Error.Forbidden(
-                "PartnerOtp.Expired", "الكود خلص أو انستعمل أو انحرق بمحاولات غلط - اطلب كود جديد."));
-        }
-
+        // الفحص والحرق تحت قفل الشريك وبقراءة جديدة: طلبين متزامنين بنفس الكود كانوا ينقبلوا الاتنين، والتخمين المتزامن كان يتجاوز
+        // حد المحاولات. الرفض بيرجع كقيمة (مش Failure) عشان عدّاد المحاولات الغلط ينحفظ وما يتراجع مع المعاملة.
         var amount = Math.Round(command.Amount, 3, MidpointRounding.AwayFromZero);
-        if (string.IsNullOrWhiteSpace(command.OtpCode) || !PartnerVerificationSecrets.HashEquals(command.OtpCode.Trim(), challenge.CodeHash))
+        var consumed = await _transactionalExecutor.ExecuteAsync<OtpDecision>(async ct =>
         {
-            challenge.RegisterFailedAttempt();
-            await _context.SaveChangesAsync(cancellationToken);
-            return Result.Failure<PartnerWithdrawalResponse>(InvalidOtp());
+            await _partnerLock.LockAsync(partner.Id, ct);
+            var locked = await _context.PartnerOtpChallenges.FirstAsync(c => c.Id == challenge.Id, ct);
+            if (locked.ConsumedByClientRequestId == command.ClientRequestId)
+            {
+                return Result.Success(new OtpDecision(null));
+            }
+
+            var now = _dateTimeProvider.UtcNow;
+            if (!locked.IsUsable(now))
+            {
+                return Result.Success(new OtpDecision(Error.Forbidden(
+                    "PartnerOtp.Expired", "الكود خلص أو انستعمل أو انحرق بمحاولات غلط - اطلب كود جديد.")));
+            }
+
+            if (string.IsNullOrWhiteSpace(command.OtpCode) || !PartnerVerificationSecrets.HashEquals(command.OtpCode.Trim(), locked.CodeHash))
+            {
+                locked.RegisterFailedAttempt();
+                await _context.SaveChangesAsync(ct);
+                return Result.Success(new OtpDecision(InvalidOtp()));
+            }
+
+            if (amount != locked.Amount)
+            {
+                return Result.Success(new OtpDecision(Error.Forbidden(
+                    "PartnerOtp.AmountMismatch", $"الكود انطلب لسحب {locked.Amount:0.000} د.أ بس - لمبلغ تاني اطلب كود جديد.")));
+            }
+
+            locked.Consume(now, command.ClientRequestId);
+            await _context.SaveChangesAsync(ct);
+            return Result.Success(new OtpDecision(null));
+        }, cancellationToken);
+
+        if ((consumed.IsFailure ? consumed.Error : consumed.Value.Rejection) is { } rejection)
+        {
+            return Result.Failure<PartnerWithdrawalResponse>(rejection);
         }
 
-        if (amount != challenge.Amount)
-        {
-            return Result.Failure<PartnerWithdrawalResponse>(Error.Forbidden(
-                "PartnerOtp.AmountMismatch", $"الكود انطلب لسحب {challenge.Amount:0.000} د.أ بس - لمبلغ تاني اطلب كود جديد."));
-        }
-
-        challenge.Consume(now, command.ClientRequestId);
-        await _context.SaveChangesAsync(cancellationToken);
         return await _recorder.RecordAsync(partner, challenge.Amount, PartnerWithdrawalSource.Drawer, command.Notes, null,
             command.ClientRequestId, actor, atCashier: true, cancellationToken, "بكود تلغرام");
     }
+
+    private sealed record OtpDecision(Error? Rejection);
 
     private static Error InvalidBarcode() =>
         Error.Forbidden("PartnerWithdrawal.InvalidBarcode", "الباركود مش معروف أو انلغى - اطلب كرت جديد من صفحة الشركاء.");
@@ -543,10 +573,13 @@ public sealed class RecordOwnerRepaymentHandler
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     public RecordOwnerRepaymentHandler(
-        IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider, INotificationDispatcher notificationDispatcher)
+        IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider, INotificationDispatcher notificationDispatcher,
+        ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _context = context;
         _currentUser = currentUser;
         _dateTimeProvider = dateTimeProvider;
@@ -557,7 +590,7 @@ public sealed class RecordOwnerRepaymentHandler
     {
         if (command.ClientRequestId == Guid.Empty)
         {
-            return Result.Failure<decimal>(Error.Validation("OwnerRepayment.ClientRequestIdRequired", "A client request id is required."));
+            return Result.Failure<decimal>(Error.Validation("OwnerRepayment.ClientRequestIdRequired", "رقم الطلب ناقص. حدّث الصفحة وجرّب مرة تانية."));
         }
 
         async Task<decimal> BalanceAsync() => await _context.OwnerReceivableEntries.IgnoreQueryFilters().AsNoTracking()
@@ -569,7 +602,8 @@ public sealed class RecordOwnerRepaymentHandler
             return Result.Success(await BalanceAsync());
         }
 
-        if (command.Amount <= 0 || !Enum.IsDefined(command.Source))
+        var amount = MoneyInputPolicy.Round(command.Amount);
+        if (amount <= 0 || !Enum.IsDefined(command.Source))
         {
             return Result.Failure<decimal>(Error.Validation("OwnerRepayment.Invalid", "المبلغ لازم يكون أكبر من صفر."));
         }
@@ -579,27 +613,41 @@ public sealed class RecordOwnerRepaymentHandler
             return Result.Failure<decimal>(Error.Forbidden("OwnerRepayment.BranchNotAllowed", "مش فرعك."));
         }
 
-        var amount = Math.Round(command.Amount, 3, MidpointRounding.AwayFromZero);
-        var balance = await BalanceAsync();
-        if (amount > balance)
-        {
-            return Result.Failure<decimal>(Error.BusinessRule(
-                "OwnerRepayment.ExceedsBalance", $"المستحق {balance:0.000} د.أ بس - ما بينفع تسترجع أكتر منه."));
-        }
-
         var actor = _currentUser.UserId ?? throw new InvalidOperationException("لا يمكن تسجيل استرجاع بلا هوية مستخدم.");
         var now = _dateTimeProvider.UtcNow;
-        var entry = OwnerReceivableEntry.Repayment(command.BranchId, command.OwnerUserId, amount, now, command.Source, command.Notes, actor, command.ClientRequestId);
-        _context.OwnerReceivableEntries.Add(entry);
 
-        if (command.Source == OwnerRepaymentSource.Drawer)
+        // المستحق محسوب مش مخزَّن: قفل صف صاحب المستحق لآخر المعاملة (تحديث بلا تغيير، §5.5)، وإلا استرجاعين سوا بيشوفوا نفس المستحق
+        // وبيطلع من الصندوق أكتر منه (انمسك 23/12/2026: 6 طلبات متزامنة انقبلوا كلهم).
+        var saved = await _transactionalExecutor.ExecuteAsync<decimal>(async ct =>
         {
-            _context.CashDrawerLogs.Add(new CashDrawerLog(
-                command.BranchId, CashDrawerMovementType.PayOut, amount, CashDrawerReferenceType.OwnerReceivableRepayment, entry.Id, actor, now));
+            await _context.Users.IgnoreQueryFilters().Where(u => u.Id == command.OwnerUserId)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, u => u.IsActive), ct);
+
+            var current = await BalanceAsync();
+            if (amount > current)
+            {
+                return Result.Failure<decimal>(Error.BusinessRule(
+                    "OwnerRepayment.ExceedsBalance", $"المستحق {current:0.000} د.أ بس - ما بينفع تسترجع أكتر منه."));
+            }
+
+            var entry = OwnerReceivableEntry.Repayment(command.BranchId, command.OwnerUserId, amount, now, command.Source, command.Notes, actor, command.ClientRequestId);
+            _context.OwnerReceivableEntries.Add(entry);
+
+            if (command.Source == OwnerRepaymentSource.Drawer)
+            {
+                _context.CashDrawerLogs.Add(new CashDrawerLog(
+                    command.BranchId, CashDrawerMovementType.PayOut, amount, CashDrawerReferenceType.OwnerReceivableRepayment, entry.Id, actor, now));
+            }
+
+            await _context.SaveChangesAsync(ct);
+            return Result.Success(current);
+        }, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return saved;
         }
 
-        await _context.SaveChangesAsync(cancellationToken);
-
+        var balance = saved.Value;
         var owner = await AlertText.UserNameAsync(_context, command.OwnerUserId, cancellationToken);
         await _notificationDispatcher.NotifyAsync(
             $"استرجاع مستحق — {owner} ({amount:0.000} د.أ)",

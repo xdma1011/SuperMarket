@@ -38,7 +38,9 @@ public static class BranchEndpoints
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status409Conflict);
 
-        group.MapGet("/", async (
+        // قائمة الفروع بلا صلاحية "إدارة الفروع": كل شاشة فيها قائمة اختيار فرع (المشتريات، النقل، التقفيل...) بتحتاجها، وكانت ما
+        // بتفتح لغير الأدمن الرئيسي. الأسماء أصلًا مكشوفة بشاشة الدخول (GET /auth/branches).
+        app.MapGet("/api/v1/branches", async (
             int? pageNumber,
             int? pageSize,
             string? search,
@@ -52,6 +54,7 @@ public static class BranchEndpoints
             return Results.Ok(result);
         })
         .WithName("GetBranches")
+        .WithTags("Branches")
         .Produces<PagedResult<BranchListItemDto>>(StatusCodes.Status200OK);
 
         group.MapPut("/{branchId:guid}", async (

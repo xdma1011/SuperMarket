@@ -70,7 +70,9 @@ public class PurchaseInvoiceDraft : AuditableEntity, IBranchOwned
         string? warningsText,
         string itemsJson,
         decimal? paidNowAmount,
-        Guid? paidNowPaymentMethodId)
+        Guid? paidNowPaymentMethodId,
+        Guid? id = null)
+        : base(id ?? Guid.NewGuid())
     {
         BranchId = branchId;
         ImageReference = imageReference;
@@ -114,7 +116,7 @@ public class PurchaseInvoiceDraft : AuditableEntity, IBranchOwned
     {
         if (Status != PurchaseInvoiceDraftStatus.PendingReview)
         {
-            throw new DomainException($"Cannot modify a purchase invoice draft with status '{Status}'.");
+            throw new DomainException("المسودة هاي انعتمدت أو انرفضت، فما بتتعدّل.");
         }
     }
 }

@@ -13,6 +13,7 @@ describe('AuthOperation enum', () => {
     expect(AuthOperation.Logout).toBe('logout');
     expect(AuthOperation.PublicBranches).toBe('branches');
     expect(AuthOperation.MyPermissions).toBe('my-permissions');
+    expect(AuthOperation.ChangePassword).toBe('change-password');
   });
 });
 

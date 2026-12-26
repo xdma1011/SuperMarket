@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { CashClosingsOperation, BranchesOperation, PaymentMethodsOperation } from '../../core/api/operations';
@@ -137,7 +138,7 @@ export class CashClosingsComponent implements OnInit {
   private async loadLookups(): Promise<void> {
     try {
       const [branchesResult, paymentMethods] = await Promise.all([
-        firstValueFrom(this.apiClient.get<PagedResult<BranchDto>>(ApiController.Branches, BranchesOperation.List, undefined, { pageSize: 500 })),
+        firstValueFrom(allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List)),
         firstValueFrom(this.apiClient.get<PaymentMethodDto[]>(ApiController.PaymentMethods, PaymentMethodsOperation.List))
       ]);
 

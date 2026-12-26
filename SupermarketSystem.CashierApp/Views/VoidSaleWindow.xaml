@@ -38,14 +38,14 @@
                 <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="SearchTermBox" Grid.Column="0" Height="42" FontSize="14" Padding="10,0"
+            <TextBox x:Name="SearchTermBox" Tag="رقم الفاتورة، أو هاتف/اسم الزبون" Grid.Column="0" Height="42" FontSize="14" Padding="10,0"
                      VerticalContentAlignment="Center" Background="White"
                      KeyDown="SearchTermBox_KeyDown" />
-            <Button x:Name="SearchButton" Grid.Column="2" Height="42" Width="110" Content="🔍 بحث"
-                    Click="SearchButton_Click" />
+            <Button x:Name="SearchButton" Grid.Column="2" Height="42" Width="110" Tag="&#xE721;" Content="بحث"
+                    Style="{StaticResource IconPrimaryButton}" Click="SearchButton_Click" />
         </Grid>
 
-        <TextBlock Grid.Row="3" FontSize="11.5" Margin="0,6,0,8" Foreground="{StaticResource Ink2Brush}"
+        <TextBlock Grid.Row="3" FontSize="12.5" Margin="0,6,0,8" Foreground="{StaticResource Ink2Brush}"
                    Text="ابحث برقم الفاتورة أو رقم هاتف/اسم الزبون - Enter يبحث مباشرة." />
 
         <!-- نتائج البحث -->
@@ -65,7 +65,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding InvoiceNumber}" FontWeight="Bold"
                                            VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding CreatedAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
+                                <TextBlock Grid.Column="1" Text="{Binding CreatedAtLocal, StringFormat={}{0:yyyy-MM-dd HH:mm}}"
                                            FontSize="12" Foreground="{StaticResource Ink2Brush}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="2" Text="{Binding CustomerDisplay}" FontSize="12"
                                            Foreground="{StaticResource Ink2Brush}" VerticalAlignment="Center" />

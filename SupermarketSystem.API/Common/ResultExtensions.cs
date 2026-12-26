@@ -70,6 +70,7 @@ public sealed class ExceptionHandlingMiddleware
     private const int SqlStringTruncation = 8152;
     private const int SqlStringTruncationVerbose = 2628;
     private const int SqlForeignKeyViolation = 547;
+    private const int SqlArithmeticOverflow = 8115;
 
     private readonly RequestDelegate _next;
     private readonly ILogger<ExceptionHandlingMiddleware> _logger;
@@ -90,13 +91,13 @@ public sealed class ExceptionHandlingMiddleware
         {
             _logger.LogWarning(ex, "Optimistic concurrency conflict on {Path}", context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status409Conflict, "Concurrency.Conflict",
-                "The record was modified by another user. Reload and try again.");
+                "السجل تغيّر من جهاز تاني بنفس اللحظة. حدّث الصفحة وجرّب مرة تانية.");
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
             _logger.LogWarning(ex, "Unique constraint violation on {Path}", context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status409Conflict, "Conflict.DuplicateValue",
-                "A record with the same unique value already exists.");
+                "في سجل موجود بنفس القيمة.");
         }
         catch (SupermarketSystem.Domain.Common.DomainException ex)
         {
@@ -105,13 +106,15 @@ public sealed class ExceptionHandlingMiddleware
             _logger.LogWarning(ex, "Domain rule violation on {Path}", context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status422UnprocessableEntity, "BusinessRule.Violation", ex.Message);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: SqlStringTruncation or SqlStringTruncationVerbose })
+        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: SqlStringTruncation or SqlStringTruncationVerbose }
+            or Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.StringDataRightTruncation })
         {
             _logger.LogWarning(ex, "String truncation on {Path}", context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Request.ValueTooLong",
                 "قيمة نصية أطول من المسموح.");
         }
-        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: SqlForeignKeyViolation })
+        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: SqlForeignKeyViolation }
+            or Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.ForeignKeyViolation })
         {
             _logger.LogWarning(ex, "Foreign key violation on {Path}", context.Request.Path);
             await WriteProblemAsync(context, StatusCodes.Status409Conflict, "Conflict.ReferenceInvalid",
@@ -126,6 +129,26 @@ public sealed class ExceptionHandlingMiddleware
             await WriteProblemAsync(context, ex.StatusCode, "Request.Invalid",
                 $"طلب غير صالح: {ex.Message}");
         }
+        catch (SupermarketSystem.Infrastructure.Services.OperationNotRetriableException ex)
+        {
+            _logger.LogWarning(ex, "Transient failure could not be retried safely on {Path}", context.Request.Path);
+            await WriteProblemAsync(context, StatusCodes.Status409Conflict, "Concurrency.Conflict",
+                "صار ضغط على قاعدة البيانات وما انحفظ إشي. جرّب مرة تانية.");
+        }
+        catch (Exception ex) when (IsUnsupportedCharacter(ex))
+        {
+            // PostgreSQL بيرفض المحرف NUL بأي نص (SQL Server بيقبله) - مدخل غلط من العميل.
+            _logger.LogWarning(ex, "Unsupported character on {Path}", context.Request.Path);
+            await WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Request.InvalidCharacter",
+                "النص فيه محارف غير مسموحة.");
+        }
+        catch (Exception ex) when (IsNumberOutOfRange(ex))
+        {
+            // رقم أكبر من اللي بيوسعه العمود (صفر زيادة بالغلط) - مدخل غلط من العميل، مش عطل بالسيرفر.
+            _logger.LogWarning(ex, "Number out of range on {Path}", context.Request.Path);
+            await WriteProblemAsync(context, StatusCodes.Status400BadRequest, "Request.NumberOutOfRange",
+                "الرقم أكبر من المسموح.");
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled exception on {Path}", context.Request.Path);
@@ -133,13 +156,44 @@ public sealed class ExceptionHandlingMiddleware
             // would leak schema/internals. The correlation id in the response
             // header is how this response is tied back to the logged error.
             await WriteProblemAsync(context, StatusCodes.Status500InternalServerError, "Server.Error",
-                "An unexpected error occurred.");
+                "صار خطأ غير متوقع. جرّب مرة تانية.");
         }
     }
 
+    private static bool IsUnsupportedCharacter(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.CharacterNotInRepertoire })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsNumberOutOfRange(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is OverflowException
+                or Microsoft.Data.SqlClient.SqlException { Number: SqlArithmeticOverflow }
+                or Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.NumericValueOutOfRange }
+                // SqlClient بيرفض الرقم قبل ما يبعته. مش عن طريق Source: قيمته بتتغيّر حسب تحسينات JIT بعد ما يسخن السيرفر.
+                || (ex is ArgumentException && ex.Message.StartsWith("Parameter value '", StringComparison.Ordinal)
+                    && ex.Message.EndsWith("is out of range.", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsUniqueViolation(DbUpdateException ex)
-        => ex.InnerException is Microsoft.Data.SqlClient.SqlException sqlEx
-           && sqlEx.Number is SqlUniqueIndexViolation or SqlUniqueConstraintViolation;
+        => ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: SqlUniqueIndexViolation or SqlUniqueConstraintViolation }
+            or Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation };
 
     private static async Task WriteProblemAsync(HttpContext context, int statusCode, string title, string detail)
     {

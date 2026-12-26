@@ -50,7 +50,8 @@ public sealed class GetBestCashiersHandler
             {
                 CashierUserId = g.Key,
                 InvoiceCount = g.Count(),
-                TotalSales = g.Sum(s => s.TotalAmount)
+                // صافي بعد المرتجع: بيعة ورجعت مش إنجاز.
+                TotalSales = g.Sum(s => s.TotalAmount - s.TotalReturnedAmount)
             });
 
         var totalCount = await grouped.CountAsync(cancellationToken);

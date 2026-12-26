@@ -55,6 +55,7 @@ public sealed class LoginHandler
     private readonly ISettingsProvider _settingsProvider;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly INotificationDispatcher _notificationDispatcher;
+    private readonly ITransactionalExecutor _transactionalExecutor;
 
     private static Error InvalidCredentials()
         => Error.Forbidden("Auth.InvalidCredentials", "اسم المستخدم أو كلمة السر غير صحيحة.");
@@ -65,8 +66,10 @@ public sealed class LoginHandler
         ITokenService tokenService,
         ISettingsProvider settingsProvider,
         IDateTimeProvider dateTimeProvider,
-        INotificationDispatcher notificationDispatcher)
+        INotificationDispatcher notificationDispatcher,
+        ITransactionalExecutor transactionalExecutor)
     {
+        _transactionalExecutor = transactionalExecutor;
         _notificationDispatcher = notificationDispatcher;
         _context = context;
         _passwordHasher = passwordHasher;
@@ -88,9 +91,11 @@ public sealed class LoginHandler
         // ناعمًا. بدونها، محاولة دخول بحساب محذوف بترجّع "غير موجود" —
         // وهي نفس النتيجة، بس ما رح ينكتب سطر تدقيق لأنه ما لقينا مستخدمًا
         // نربط المحاولة فيه. جلبه صراحةً بيخلينا نسجّل المحاولة ثم نرفضها.
+        // SQL Server بيتجاهل الفراغات اللي بآخر النص وPostgreSQL لا - نقصّها هون عشان السلوك واحد.
+        var username = command.Username.TrimEnd();
         var user = await _context.Users
             .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(u => u.Username == command.Username, cancellationToken);
+            .FirstOrDefaultAsync(u => u.Username == username, cancellationToken);
 
         if (user is null)
         {
@@ -158,6 +163,12 @@ public sealed class LoginHandler
             user.SetPasswordHash(_passwordHasher.Hash(command.Password));
         }
 
+        return await IssueSessionAsync(user, command, utcNow, cancellationToken);
+    }
+
+    /// <summary>الجلسة بعد ما انثبتت الهوية - مشترك بين كلمة السر والبصمة (PasskeyHandler).</summary>
+    internal async Task<Result<LoginResponse>> IssueSessionAsync(User user, LoginCommand command, DateTime utcNow, CancellationToken cancellationToken)
+    {
         // === صلاحية تجاوز الفروع — تُحسب هون، تُحفظ بالتوكن، ما تُفحص حيًّا بعدها ===
         // (راجع تعليق RealCurrentUserContext للسبب: استعلام حي وقت كل
         // طلب كان رح يعمل اعتمادية دائرية مع AppDbContext).
@@ -181,57 +192,45 @@ public sealed class LoginHandler
             command.IpAddress, command.DeviceInfo, utcNow, refreshToken.ExpiresAtUtc);
 
         // === سحب أي جلسة قائمة لنفس (المستخدم + نوع التطبيق) ===
-        // قاعدة وحدة: "الأحدث (CreatedAtUtc ثم Id) بتضل" - هون وبإعادة الفحص بعد الحفظ تحت. انمسك باختبار تزامن (8/10/2026):
-        // 6 دخولات بنفس اللحظة لنفس المستخدم كانت تخلّي 4 جلسات فعّالة (قراءة ثم كتابة بلا قفل)، ولما الفحصين كانوا بقاعدتين مختلفتين
-        // (ترتيب الوصول هون، الأحدث تحت) ضلّوا 2. دخول عادي (مش متزامن) دايمًا الأحدث، فسلوكه زي قبل بالزبط.
-        var existingSessions = await _context.UserSessions
-            .Where(s => s.UserId == user.Id && s.AppType == command.AppType && s.RevokedAtUtc == null)
-            .ToListAsync(cancellationToken);
+        // تحت قفل صف المستخدم (تحديث بلا تغيير): دخولات متزامنة بتمشي وحدة ورا التانية، وآخر وحدة هي اللي بتضل. قبلها كان
+        // الحسم بمقارنة وقت الإنشاء بعد الحفظ، وPostgreSQL بيخزّن لحد المايكروثانية بس - فدخولين بنفس المايكروثانية كانوا يلغوا
+        // بعض وما تضل ولا جلسة (انمسك 23/12/2026).
+        var accessToken = _tokenService.CreateAccessToken(
+            user.Id, user.Username, command.AppType, newSession.Id, branchId, allowCrossBranch);
+        await LogAttemptAsync(user.Id, command, success: true, utcNow, cancellationToken);
 
-        var previousSessionRevoked = false;
-
-        foreach (var session in existingSessions)
+        var saved = await _transactionalExecutor.ExecuteAsync<bool>(async ct =>
         {
+            await _context.Users.Where(u => u.Id == user.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, u => u.IsActive), ct);
+
+            var existingSessions = await _context.UserSessions
+                .Where(s => s.UserId == user.Id && s.AppType == command.AppType && s.RevokedAtUtc == null)
+                .ToListAsync(ct);
+
+            var revokedAny = false;
             // الجلسات المنتهية طبيعيًا تُترك كما هي: "انتهت صلاحيتها"
             // و"سُحبت لدخول جديد" حدثان مختلفان، ودمجهما بيضيّع إشارة
             // أمنية حقيقية (دخول متزامن من مكانين).
-            if (!session.IsActive(utcNow) || IsNewer(session, newSession))
-            {
-                continue;
-            }
-
-            session.Revoke(SessionRevocationReason.NewLoginElsewhere, utcNow);
-            previousSessionRevoked = true;
-        }
-
-        _context.UserSessions.Add(newSession);
-
-        var accessToken = _tokenService.CreateAccessToken(
-            user.Id, user.Username, command.AppType, newSession.Id, branchId, allowCrossBranch);
-
-        await LogAttemptAsync(user.Id, command, success: true, utcNow, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
-
-        // === إعادة الفحص بعد الحفظ: دخول متزامن ما شاف جلستنا (أو إحنا ما شفنا جلسته) ===
-        var activeAfterSave = await _context.UserSessions
-            .Where(s => s.UserId == user.Id && s.AppType == command.AppType && s.RevokedAtUtc == null && s.ExpiresAtUtc > utcNow)
-            .ToListAsync(cancellationToken);
-        if (activeAfterSave.Count > 1)
-        {
-            var newest = activeAfterSave.Aggregate((a, b) => IsNewer(a, b) ? a : b);
-            foreach (var session in activeAfterSave.Where(s => s.Id != newest.Id && s.IsActive(utcNow)))
+            foreach (var session in existingSessions.Where(s => s.IsActive(utcNow)))
             {
                 session.Revoke(SessionRevocationReason.NewLoginElsewhere, utcNow);
-                previousSessionRevoked |= session.Id != newSession.Id;
+                revokedAny = true;
             }
 
-            await _context.SaveChangesAsync(cancellationToken);
+            _context.UserSessions.Add(newSession);
+            await _context.SaveChangesAsync(ct);
+            return Result.Success(revokedAny);
+        }, cancellationToken);
+        if (saved.IsFailure)
+        {
+            return Result.Failure<LoginResponse>(saved.Error!);
         }
 
         return Result.Success(new LoginResponse(
             accessToken.Token, accessToken.ExpiresAtUtc,
             refreshToken.Token, refreshToken.ExpiresAtUtc,
-            user.Id, user.FullName, branchId, previousSessionRevoked));
+            user.Id, user.FullName, branchId, saved.Value));
     }
 
     /// <summary>
@@ -333,10 +332,6 @@ public sealed class LoginHandler
             .Join(_context.Permissions.AsNoTracking(), pid => pid, p => p.Id, (pid, p) => p.Code)
             .AnyAsync(code => code == PermissionCodes.CrossBranchAccess, cancellationToken);
     }
-
-    /// <summary>ترتيب "الأحدث" بين جلستين - نفس القرار عند كل الدخولات المتسابقة (CreatedAtUtc ثم Id).</summary>
-    private static bool IsNewer(UserSession a, UserSession b) =>
-        a.CreatedAtUtc != b.CreatedAtUtc ? a.CreatedAtUtc > b.CreatedAtUtc : a.Id.CompareTo(b.Id) > 0;
 
     private async Task LogAttemptAsync(
         Guid userId, LoginCommand command, bool success, DateTime utcNow, CancellationToken cancellationToken)

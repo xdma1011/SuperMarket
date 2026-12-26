@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Costing;
 using SupermarketSystem.Application.Common.Interfaces;
@@ -66,12 +65,17 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         public bool NoCostEver { get; init; }
         public decimal Stock { get; set; }
         public List<SimBatch> Batches { get; } = new();
-        public decimal PurchasedBaseQty { get; set; }
-        public decimal PurchasedValue { get; set; }
         public (int Qty, decimal Price)? Promo { get; set; }
 
         public decimal TotalStock => IsBatch ? Batches.Sum(b => b.Stock) : Stock;
-        public decimal? AverageCost => PurchasedBaseQty > 0 ? PurchasedValue / PurchasedBaseQty : null;
+        /// <summary>متوسط تكلفة اللي على الرف هلأ (مش كل اللي انشرى من أول يوم).</summary>
+        public decimal? AverageCost { get; private set; }
+
+        public void Receive(decimal baseQty, decimal unitCost)
+        {
+            AverageCost = Stock <= 0 || AverageCost is null ? unitCost : (Stock * AverageCost + baseQty * unitCost) / (Stock + baseQty);
+            Stock += baseQty;
+        }
     }
 
     private sealed class SimLine
@@ -105,7 +109,11 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         public decimal Returned => Lines.Sum(l => l.Returned * l.UnitPrice);
     }
 
-    private sealed record SimMovement(int Phase, SimProduct Product, decimal Qty, string Kind, bool Replaced);
+    private sealed record SimMovement(int Phase, SimProduct Product, decimal Qty, string Kind, bool Replaced)
+    {
+        /// <summary>تكلفة الحبة وقت الحركة - شراء بعدها ما بيغيّر قيمتها.</summary>
+        public decimal UnitCost { get; } = Product.AverageCost ?? 0m;
+    }
 
     private sealed class SimPurchase
     {
@@ -644,6 +652,10 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
             {
                 line.Batch.Stock += baseQty;
             }
+            else if (sign > 0 && line.UnitCost is { } cost)
+            {
+                line.Product.Receive(baseQty, cost / line.Factor);
+            }
             else
             {
                 line.Product.Stock += baseQty;
@@ -690,11 +702,9 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         foreach (var (product, factor, qty, unitCost, batch) in plan)
         {
             var baseQty = qty * factor;
-            product.PurchasedBaseQty += baseQty;
-            product.PurchasedValue += qty * unitCost;
             if (batch is null)
             {
-                product.Stock += baseQty;
+                product.Receive(baseQty, unitCost / factor);
                 continue;
             }
 
@@ -800,7 +810,15 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
             refunds = new[] { Pay(method, refund) }
         }, "إرجاع");
         line.Returned += qty;
-        line.Product.Stock += qty * line.Factor;
+        if (line.UnitCost is { } returnedCost)
+        {
+            line.Product.Receive(qty * line.Factor, returnedCost / line.Factor);
+        }
+        else
+        {
+            line.Product.Stock += qty * line.Factor;
+        }
+
         if (method == Cash)
         {
             _drawer -= refund;
@@ -1074,7 +1092,10 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         var lines = statement.GetProperty("lines").EnumerateArray().ToDictionary(l => l.GetProperty("partnerId").GetGuid());
         foreach (var partner in _partners)
         {
-            Check($"نصيب {partner.Name} من شهر {previous:yyyy-MM}", partner.Shares, lines.TryGetValue(partner.Id, out var line) ? D(line, "shareAmount") : 0m);
+            Check($"نصيب {partner.Name} من شهر {previous:yyyy-MM}", partner.Shares, lines.TryGetValue(partner.Id, out var line) ? D(line, "shareAmount") : 0m,
+                partner.IsSpeculative ? 0m : 0.001m);
+            // النصيب اللي بيوقع بالزبط على نص فلس (4.6395) ممكن ينجبر لفوق أو لتحت - منعتمد المخزَّن للأرصدة بعد ما انفحص (زي التكلفة).
+            partner.Shares = lines.TryGetValue(partner.Id, out var stored) ? D(stored, "shareAmount") : 0m;
         }
 
         Check("مجموع الأنصبة = صافي الربح", net, lines.Values.Sum(l => D(l, "shareAmount")) + D(statement, "unallocatedAmount"));
@@ -1220,7 +1241,7 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         var lines = sales.SelectMany(s => s.Lines).ToList();
         decimal Value(string kind, bool includeReplaced = true) => _movements
             .Where(m => m.Phase == phase && m.Kind == kind && (includeReplaced || !m.Replaced))
-            .Sum(m => m.Qty * (m.Product.AverageCost ?? 0m));
+            .Sum(m => m.Qty * m.UnitCost);
         return new MonthExpectation(
             TotalSales: sales.Sum(s => s.Total),
             Returned: sales.Sum(s => s.Returned),
@@ -1316,43 +1337,7 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
     /// <summary>نفس أداة اختبار "شهر كامل بالمحل": كل تواريخ البيانات التجارية شهر لورا (الترتيب بينها محفوظ).</summary>
     private async Task ShiftBusinessDataOneMonthBackAsync()
     {
-        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Users", "UserSessions", "UserLoginLogs", "UserBranches", "Roles", "Permissions", "RolePermissions",
-            "SystemSettings", "Branches", "BranchDocumentSequences", "PaymentMethods", "UnitsOfMeasure", "__EFMigrationsHistory",
-            "CustomerOtpCodes", "CustomerDeviceTokens"
-        };
-
-        string connectionString;
-        using (var scope = CreateScope())
-        {
-            connectionString = CreateDbContext(scope).Database.GetConnectionString()!;
-        }
-
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync();
-        var columns = new List<(string Table, string Column)>();
-        await using (var cmd = new SqlCommand(@"
-            SELECT t.name, c.name FROM sys.columns c
-            JOIN sys.tables t ON t.object_id = c.object_id
-            JOIN sys.types ty ON ty.user_type_id = c.user_type_id
-            WHERE ty.name IN ('datetime2','datetime','date') AND t.temporal_type = 0 AND c.is_computed = 0
-              AND c.generated_always_type = 0 AND t.name NOT LIKE '%History'", connection))
-        await using (var reader = await cmd.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync()) columns.Add((reader.GetString(0), reader.GetString(1)));
-        }
-
-        foreach (var group in columns.Where(c => !excluded.Contains(c.Table)).GroupBy(c => c.Table))
-        {
-            var sets = string.Join(", ", group.Select(c => $"[{c.Column}] = DATEADD(month, -1, [{c.Column}])"));
-            await using var update = new SqlCommand($"UPDATE [{group.Key}] SET {sets}", connection);
-            await update.ExecuteNonQueryAsync();
-        }
-
-        await using var expenses = new SqlCommand(@"
-            UPDATE Expenses SET PeriodYear = YEAR(DATEADD(month, -1, DATEFROMPARTS(PeriodYear, PeriodMonth, 1))),
-                                PeriodMonth = MONTH(DATEADD(month, -1, DATEFROMPARTS(PeriodYear, PeriodMonth, 1)))", connection);
-        await expenses.ExecuteNonQueryAsync();
+        using var scope = CreateScope();
+        await DateShifter.ShiftBackOneMonthAsync(CreateDbContext(scope));
     }
 }

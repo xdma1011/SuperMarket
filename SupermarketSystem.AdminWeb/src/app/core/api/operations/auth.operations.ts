@@ -4,7 +4,8 @@ export enum AuthOperation {
   Refresh = 'refresh',
   Logout = 'logout',
   PublicBranches = 'branches',
-  MyPermissions = 'my-permissions'
+  MyPermissions = 'my-permissions',
+  ChangePassword = 'change-password'
 }
 
 /** ApiController.AuthSessions */
