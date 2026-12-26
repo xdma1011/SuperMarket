@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Sales.Common;
 using SupermarketSystem.Domain.Common;
@@ -53,7 +54,7 @@ public static class CreateStockTransferValidator
                 return Error.Validation("StockTransfer.ItemProductRequired", "كل سطر يحتاج منتج ووحدة.");
             }
 
-            if (item.Quantity <= 0)
+            if (!MoneyInputPolicy.IsStorableQuantity(item.Quantity))
             {
                 return Error.Validation("StockTransfer.ItemQuantityInvalid", "كل سطر يحتاج كمية موجبة.");
             }

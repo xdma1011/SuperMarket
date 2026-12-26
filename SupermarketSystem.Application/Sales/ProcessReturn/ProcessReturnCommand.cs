@@ -64,7 +64,7 @@ public static class ProcessReturnValidator
                 return Error.Validation("Return.ItemRequired", "كل سطر إرجاع يحتاج سطر بيع أصلي.");
             }
 
-            if (item.Quantity <= 0)
+            if (!MoneyInputPolicy.IsStorableQuantity(item.Quantity))
             {
                 return Error.Validation("Return.QuantityInvalid", "كمية الإرجاع لازم تكون موجبة.");
             }
@@ -386,12 +386,12 @@ public sealed class ProcessReturnHandler
             }
 
             // بتكلفتها وقت البيع - نفس التكلفة اللي بتنشال من تكلفة المبيعات بالكشف.
+            var returnedLines = command.Items.Select(i => (
+                i.SaleInvoiceItemId, batchBySaleItem.GetValueOrDefault(i.SaleInvoiceItemId), i.Quantity,
+                i.Quantity * unitFactors[saleItemsById[i.SaleInvoiceItemId].ProductUnitId])).ToList();
+            await BatchCostBlender.ApplyReturnsAsync(_context, SaleUnitCosts.ReturnedToBatches(originalInvoice.Items, returnedLines), ct);
             await ShelfCostRecorder.ApplyAsync(
-                _context, originalInvoice.BranchId,
-                SaleUnitCosts.ReturnedToShelf(originalInvoice.Items, command.Items.Select(i => (
-                    i.SaleInvoiceItemId, batchBySaleItem.GetValueOrDefault(i.SaleInvoiceItemId), i.Quantity,
-                    i.Quantity * unitFactors[saleItemsById[i.SaleInvoiceItemId].ProductUnitId]))),
-                occurredAtUtc, ct);
+                _context, originalInvoice.BranchId, SaleUnitCosts.ReturnedToShelf(originalInvoice.Items, returnedLines), occurredAtUtc, ct);
 
             var cashMovements = new List<CashDrawerLog>();
 

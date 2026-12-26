@@ -5,7 +5,7 @@ namespace SupermarketSystem.Application.Common.Costing;
 
 /// <summary>
 /// تكلفة الحبة لحركات مخزون بفترة (تلف، ضيافة، فروقات جرد) - مصدر وحيد لكشف الربح الشهري وملخّص الضيافة
-/// (30/9/2026)، عشان الرقمين يطلعوا نفس الشي دايمًا: حركة من دفعة = تكلفة الدفعة؛ غيرها = متوسط الرف
+/// (30/9/2026)، عشان الرقمين يطلعوا نفس الشي دايمًا: حركة من دفعة = تكلفة الدفعة <b>لحظة الحركة</b> (BatchCostHistory)؛ غيرها = متوسط الرف
 /// <b>لحظة الحركة</b> (ShelfCostEntry)، وحركة قبل أول سطر رف = متوسط المشتريات قبله، وإلا أول تكلفة انعرفت بالفترة. منتج بلا تاريخ شراء: لو فيه هامش تقديري (27/10/2026، EstimatedCost) = تكلفة تقديرية
 /// من سعر بيعه الحالي بالفرع ومعلَّمة (IsEstimated)؛ بدونه (هامش 0 أو بلا سعر) null = بيتستبعد صراحة، مش بتكلفة صفر.
 /// </summary>
@@ -31,6 +31,9 @@ public static class MovementUnitCosts
                 .Where(b => batchIds.Contains(b.Id))
                 .Select(b => new { b.Id, b.UnitCost })
                 .ToDictionaryAsync(b => b.Id, b => b.UnitCost, cancellationToken);
+
+        // دفعة استلمت أكتر من مرة: تكلفتها الحالية متوسط كل الاستلامات، فاستلام جديد كان يغيّر خسارة تلف قديم (وكشف شهر نزل).
+        var batchCostHistories = await BatchCostHistory.LoadAsync(context, batchUnitCosts, cancellationToken);
 
         var nonBatchProductIds = movements.Where(m => m.ProductBatchId is null).Select(m => m.ProductId).Distinct().ToList();
         var weightedAverageCosts = await PurchaseCostBasis.AverageBaseUnitCostsAsync(
@@ -87,7 +90,8 @@ public static class MovementUnitCosts
 
         return new Resolver(
             (productId, batchId, occurredAtUtc) => batchId is { } id
-                ? (batchUnitCosts.TryGetValue(id, out var batchCost) ? batchCost : null)
+                ? (batchCostHistories.TryGetValue(id, out var history) ? BatchCostHistory.CostAt(history, occurredAtUtc)
+                    : batchUnitCosts.TryGetValue(id, out var batchCost) ? batchCost : null)
                 : (AverageAt(productId, occurredAtUtc) is { } avgCost ? avgCost
                     : estimatedCosts.TryGetValue(productId, out var estimatedCost) ? estimatedCost : null),
             (productId, batchId) => batchId is null

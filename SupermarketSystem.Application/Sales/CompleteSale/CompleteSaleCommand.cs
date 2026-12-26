@@ -117,7 +117,7 @@ public static class CompleteSaleValidator
                 return Error.Validation("Sale.ItemProductRequired", "كل سطر لازم يكون فيه صنف ووحدة.");
             }
 
-            if (item.Quantity <= 0)
+            if (!MoneyInputPolicy.IsStorableQuantity(item.Quantity))
             {
                 return Error.Validation("Sale.ItemQuantityInvalid", "الكمية بكل سطر لازم تكون أكبر من صفر.");
             }

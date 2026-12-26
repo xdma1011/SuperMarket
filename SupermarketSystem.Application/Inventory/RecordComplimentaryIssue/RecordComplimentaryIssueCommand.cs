@@ -1,7 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Domain.Notifications;
-using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.Inventory;
 
@@ -71,7 +72,7 @@ public sealed class RecordComplimentaryIssueHandler
     public async Task<Result<RecordComplimentaryIssueResponse>> HandleAsync(
         RecordComplimentaryIssueCommand command, CancellationToken cancellationToken)
     {
-        if (command.Quantity <= 0)
+        if (!MoneyInputPolicy.IsStorableQuantity(command.Quantity))
         {
             return Result.Failure<RecordComplimentaryIssueResponse>(
                 Error.Validation("Complimentary.QuantityMustBePositive", "الكمية يجب أن تكون موجبة."));

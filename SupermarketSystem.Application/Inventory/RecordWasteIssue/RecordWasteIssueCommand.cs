@@ -1,7 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Domain.Notifications;
-using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.Inventory;
 
@@ -77,7 +78,7 @@ public sealed class RecordWasteIssueHandler
     public async Task<Result<RecordWasteIssueResponse>> HandleAsync(
         RecordWasteIssueCommand command, CancellationToken cancellationToken)
     {
-        if (command.Quantity <= 0)
+        if (!MoneyInputPolicy.IsStorableQuantity(command.Quantity))
         {
             return Result.Failure<RecordWasteIssueResponse>(
                 Error.Validation("Waste.QuantityMustBePositive", "الكمية يجب أن تكون موجبة."));

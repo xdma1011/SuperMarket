@@ -163,9 +163,10 @@ public sealed class VoidSaleHandler
 
             var itemQuantities = invoice.Items.ToDictionary(i => i.Id, i => i.Quantity);
             // البضاعة بترجع للرف بنفس التكلفة اللي طلعت فيها.
+            var returnedLines = originalMovements.Select(m => (m.ReferenceId, m.ProductBatchId, itemQuantities[m.ReferenceId], m.QuantityBase)).ToList();
+            await BatchCostBlender.ApplyReturnsAsync(_context, SaleUnitCosts.ReturnedToBatches(invoice.Items, returnedLines), ct);
             await ShelfCostRecorder.ApplyAsync(
-                _context, invoice.BranchId, SaleUnitCosts.ReturnedToShelf(invoice.Items, originalMovements.Select(m => (m.ReferenceId, m.ProductBatchId, itemQuantities[m.ReferenceId], m.QuantityBase))),
-                occurredAtUtc, ct);
+                _context, invoice.BranchId, SaleUnitCosts.ReturnedToShelf(invoice.Items, returnedLines), occurredAtUtc, ct);
 
             // === 2. عكس الدفعات + حركات الدرج التعويضية ===
             var cashMovements = new List<CashDrawerLog>();

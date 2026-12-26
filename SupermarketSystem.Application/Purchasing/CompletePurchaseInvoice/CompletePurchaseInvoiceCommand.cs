@@ -88,7 +88,7 @@ public static class CompletePurchaseInvoiceValidator
                 return Error.Validation("PurchaseInvoice.ItemProductRequired", "كل سطر لازم يكون فيه صنف ووحدة.");
             }
 
-            if (item.Quantity <= 0)
+            if (!MoneyInputPolicy.IsStorableQuantity(item.Quantity))
             {
                 return Error.Validation("PurchaseInvoice.ItemQuantityInvalid", "الكمية بكل سطر لازم تكون أكبر من صفر.");
             }

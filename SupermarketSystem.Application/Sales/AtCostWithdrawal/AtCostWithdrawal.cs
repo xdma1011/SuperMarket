@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Sales.Common;
 using SupermarketSystem.Application.Sales.CompleteSale;
@@ -104,7 +105,7 @@ public sealed class QuoteAtCostWithdrawalHandler
             return Result.Failure<AtCostQuoteDto>(Error.Validation("AtCost.ItemsRequired", "اضرب صنف واحد على الأقل."));
         }
 
-        if (items.Any(i => i.ProductId == Guid.Empty || i.ProductUnitId == Guid.Empty || i.Quantity <= 0))
+        if (items.Any(i => i.ProductId == Guid.Empty || i.ProductUnitId == Guid.Empty || !MoneyInputPolicy.IsStorableQuantity(i.Quantity)))
         {
             return Result.Failure<AtCostQuoteDto>(
                 Error.Validation("AtCost.ItemInvalid", "كل سطر لازم يكون إله منتج ووحدة وكمية أكبر من صفر."));

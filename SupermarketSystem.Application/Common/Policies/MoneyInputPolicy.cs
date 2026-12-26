@@ -7,6 +7,9 @@ public static class MoneyInputPolicy
 
     public static decimal Round(decimal amount) => Math.Round(amount, 3, MidpointRounding.AwayFromZero);
 
+    /// <summary>عمود الكمية بأربع خانات: 0.00004 كانت تنقبل وتنحفظ صفر، وبعدها إلغاء الفاتورة أو إرجاعها بيقسم على صفر (500).</summary>
+    public static bool IsStorableQuantity(decimal quantity) => Math.Round(quantity, 4, MidpointRounding.AwayFromZero) > 0;
+
     /// <summary>
     /// دفعة على فاتورة: لو المبلغ المدفوع هو الباقي مقرّبًا للفلس = بتتسكّر الفاتورة كاملة. تكلفة شراء بكسور (7 × 0.1234 = 0.8638) بلا هيك
     /// بيضل عليها جزء من فلس للأبد: 0.863 بيترك باقي و0.864 "أكبر من الفاتورة".

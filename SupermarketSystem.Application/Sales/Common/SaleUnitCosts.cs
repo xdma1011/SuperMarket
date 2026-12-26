@@ -55,6 +55,17 @@ public static class SaleUnitCosts
         return result;
     }
 
+    /// <summary>نفس <see cref="ReturnedToShelf"/> لأصناف الدفعات (لـBatchCostBlender.ApplyReturnsAsync).</summary>
+    public static List<(Guid BatchId, decimal Quantity, decimal UnitCost)> ReturnedToBatches(
+        IEnumerable<Domain.Sales.SaleInvoiceItem> saleItems, IEnumerable<(Guid SaleItemId, Guid? BatchId, decimal Quantity, decimal QuantityBase)> returned)
+    {
+        var items = saleItems.ToDictionary(i => i.Id);
+        return returned
+            .Where(r => r.BatchId is not null && items[r.SaleItemId] is { UnitCostSnapshot: not null, IsCostEstimated: false })
+            .Select(r => (r.BatchId!.Value, r.QuantityBase, items[r.SaleItemId].UnitCostSnapshot!.Value * r.Quantity / r.QuantityBase))
+            .ToList();
+    }
+
     /// <summary>سعر السحب بسعر التكلفة لوحدة البيع - مقرّب لأقرب فلس (3 خانات) عشان المبلغ اللي بيندفع يطابق الفاتورة بالضبط.</summary>
     public static decimal AtCostUnitPrice(decimal baseUnitCost, decimal conversionFactorToBase, decimal markupPercent = 0m) =>
         Math.Round(baseUnitCost * conversionFactorToBase * (1 + markupPercent / 100m), 3, MidpointRounding.AwayFromZero);
