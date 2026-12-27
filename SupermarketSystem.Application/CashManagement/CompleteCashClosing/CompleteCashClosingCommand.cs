@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Application.Common.Interfaces;
@@ -174,6 +175,7 @@ public sealed class CompleteCashClosingHandler
     private readonly ISettingsProvider _settingsProvider;
     private readonly INotificationDispatcher _notificationDispatcher;
     private readonly ITransactionalExecutor _transactionalExecutor;
+    private readonly ILogger<CompleteCashClosingHandler> _logger;
 
     public CompleteCashClosingHandler(
         IApplicationDbContext context,
@@ -181,8 +183,10 @@ public sealed class CompleteCashClosingHandler
         IDateTimeProvider dateTimeProvider,
         ISettingsProvider settingsProvider,
         INotificationDispatcher notificationDispatcher,
-        ITransactionalExecutor transactionalExecutor)
+        ITransactionalExecutor transactionalExecutor,
+        ILogger<CompleteCashClosingHandler> logger)
     {
+        _logger = logger;
         _transactionalExecutor = transactionalExecutor;
         _context = context;
         _currentUser = currentUser;
@@ -240,7 +244,7 @@ public sealed class CompleteCashClosingHandler
             // نفس الطلب مرتين سوا: التاني بيوصل هون بعد ما الأول انحفظ.
             if (command.ClientRequestId is { } lockedRequestId && await FindReplayAsync(lockedRequestId, command.BranchId, ct) is { } savedMeanwhile)
             {
-                return Result.Success(new ClosingOutcome(null, savedMeanwhile));
+                return Result.Success(new ClosingOutcome(null, null, savedMeanwhile));
             }
 
             var shiftNumber = command.ShiftNumber
@@ -386,7 +390,7 @@ public sealed class CompleteCashClosingHandler
 
             await _context.SaveChangesAsync(ct);
 
-            return Result.Success(new ClosingOutcome(closing, new CompleteCashClosingResponse(
+            return Result.Success(new ClosingOutcome(closing, previousClosedAtUtc, new CompleteCashClosingResponse(
                 closing.Id,
                 closing.BranchId,
                 closing.BusinessDate,
@@ -433,11 +437,38 @@ public sealed class CompleteCashClosingHandler
                 link: "/cash-closings");
         }
 
+        await NotifyShiftWatchAsync(cashClosing, saved.Value.PreviousClosedAtUtc, cancellationToken);
+
         return Result.Success(saved.Value.Response);
     }
 
+    /// <summary>التقفيل انحفظ: أي خطأ بالملخّص ما لازم يبين للكاشير كأن التقفيل فشل.</summary>
+    private async Task NotifyShiftWatchAsync(CashClosing closing, DateTime? previousClosedAtUtc, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var summary = await ShiftWatchSummary.BuildAsync(
+                _context, closing.BranchId, previousClosedAtUtc, closing.ClosedAtUtc, closing.CountedCash, cancellationToken);
+            if (summary is not { } watch)
+            {
+                return;
+            }
+
+            var closedBy = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
+            var branchName = await AlertText.BranchNameAsync(_context, closing.BranchId, cancellationToken);
+            await _notificationDispatcher.NotifyAsync(
+                $"رقابة وردية — {closing.BusinessDate:yyyy-MM-dd} وردية {closing.ShiftNumber}",
+                $"الفرع: {branchName}\nقفّل: {closedBy}\n{watch.Message}",
+                cancellationToken, watch.Severity, link: "/cash-closings");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "فشل ملخّص رقابة الوردية للتقفيل {CashClosingId}", closing.Id);
+        }
+    }
+
     /// <summary>Closing = null: نفس الطلب انحفظ قبل، فما في تنبيه جديد.</summary>
-    private sealed record ClosingOutcome(CashClosing? Closing, CompleteCashClosingResponse Response);
+    private sealed record ClosingOutcome(CashClosing? Closing, DateTime? PreviousClosedAtUtc, CompleteCashClosingResponse Response);
 
     private async Task<CompleteCashClosingResponse?> FindReplayAsync(Guid requestId, Guid branchId, CancellationToken cancellationToken)
     {

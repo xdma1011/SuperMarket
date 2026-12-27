@@ -410,7 +410,7 @@ public sealed class MoneyAndStockFixesTests : IntegrationTestBase
             using var scope = await AdminScopeAsync();
             var handler = new CreatePurchaseInvoiceDraftFromImageHandler(
                 Get<IApplicationDbContext>(scope), new FakeImageStorage(), new FakeExtraction(),
-                Get<ICurrentUserContext>(scope), Get<IDateTimeProvider>(scope));
+                Get<ICurrentUserContext>(scope), Get<IDateTimeProvider>(scope), Get<INotificationDispatcher>(scope));
             var result = await handler.HandleAsync(command, CancellationToken.None);
             Assert.True(result.IsSuccess, result.Error?.Message);
             return result.Value.DraftId;

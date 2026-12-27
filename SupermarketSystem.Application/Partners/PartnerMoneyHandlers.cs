@@ -209,6 +209,7 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
     private readonly PartnerWithdrawalRecorder _recorder;
     private readonly ITransactionalExecutor _transactionalExecutor;
     private readonly IPartnerLock _partnerLock;
+    private readonly INotificationDispatcher _notificationDispatcher;
 
     private static Error InvalidCredentials() =>
         Error.Forbidden("PartnerWithdrawal.InvalidCredentials", "اسم المستخدم أو كلمة السر غير صحيحة.");
@@ -218,6 +219,7 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
         ISettingsProvider settingsProvider, INotificationDispatcher notificationDispatcher, IDateTimeProvider dateTimeProvider,
         ITransactionalExecutor transactionalExecutor, IPartnerLock partnerLock)
     {
+        _notificationDispatcher = notificationDispatcher;
         _context = context;
         _currentUser = currentUser;
         _passwordHasher = passwordHasher;
@@ -272,6 +274,16 @@ public sealed class RecordVerifiedPartnerWithdrawalHandler
         {
             _context.UserLoginLogs.Add(new UserLoginLog(user.Id, command.BranchId, now, false, _currentUser.IpAddress));
             await _context.SaveChangesAsync(cancellationToken);
+            // هالمحاولة هي اللي قفلته: حدا واقف عالكاشير بيخمّن كلمة سر الشريك ليسحب مصاري. كان بينقفل بصمت.
+            if (await IsLockedOutAsync(user.Id, now, cancellationToken))
+            {
+                var cashier = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
+                await _notificationDispatcher.NotifyAsync(
+                    $"محاولات سحب باسم {user.FullName} بكلمة سر غلط",
+                    $"من الكاشير الداخل بحساب: {cashier}\nالمبلغ بآخر محاولة: {command.Amount:0.000}\nالحساب انقفل مؤقتًا. إذا مش الشريك نفسه، راجع الكاميرا وغيّر كلمة السر.",
+                    cancellationToken, NotificationSeverity.Critical, link: "/sessions");
+            }
+
             return Result.Failure<PartnerWithdrawalResponse>(InvalidCredentials());
         }
 

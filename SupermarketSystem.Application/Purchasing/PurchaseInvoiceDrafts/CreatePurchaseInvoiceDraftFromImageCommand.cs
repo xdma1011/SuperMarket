@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
+using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.CashManagement;
+using SupermarketSystem.Domain.Notifications;
 using SupermarketSystem.Domain.Payments;
 using SupermarketSystem.Domain.Purchasing;
 
@@ -54,11 +56,13 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
     private readonly IInvoiceExtractionService _extractionService;
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly INotificationDispatcher _notificationDispatcher;
 
     public CreatePurchaseInvoiceDraftFromImageHandler(
         IApplicationDbContext context, IImageStorageService imageStorage, IInvoiceExtractionService extractionService,
-        ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider)
+        ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider, INotificationDispatcher notificationDispatcher)
     {
+        _notificationDispatcher = notificationDispatcher;
         _context = context;
         _imageStorage = imageStorage;
         _extractionService = extractionService;
@@ -209,7 +213,35 @@ public sealed class CreatePurchaseInvoiceDraftFromImageHandler
 
         await _context.SaveChangesAsync(cancellationToken);
 
+        if (paidNowMethod is not null && command.PaidNowAmount is { } paidNow)
+        {
+            await NotifyPaidNowAsync(draft, paidNowMethod, paidNow, cancellationToken);
+        }
+
         return Result.Success(ToResponse(draft));
+    }
+
+    /// <summary>
+    /// مصاري طلعت بكلمة الكاشير، قبل ما حدا يراجع الفاتورة: صورة أي ورقة كانت تنزّل المتوقع بالصندوق بلا ما حدا ينتبه (27/12/2026).
+    /// خطير لو المبلغ أكبر من مجموع الفاتورة المقروء، أو ما انقرأ مورد ولا صنف نعرفه.
+    /// </summary>
+    private async Task NotifyPaidNowAsync(PurchaseInvoiceDraft draft, PaymentMethod method, decimal paidNow, CancellationToken cancellationToken)
+    {
+        var items = PurchaseInvoiceDraftItemsSerializer.Deserialize(draft.ItemsJson);
+        var overInvoice = draft.ExtractedInvoiceTotal is { } total && paidNow > total;
+        var unknown = draft.MatchedSupplierId is null && items.All(i => i.MatchedProductId is null);
+        var who = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
+        var branch = await AlertText.BranchNameAsync(_context, draft.BranchId, cancellationToken);
+        await _notificationDispatcher.NotifyAsync(
+            $"دفعة لمورد {(method.AffectsCashDrawer ? "من الصندوق" : $"({method.Name})")} — {paidNow:0.000}",
+            $"الفرع: {branch}\nسجّلها: {who}\nالمورد (زي ما انقرأ): {draft.RawSupplierName ?? "ما انقرأ"}\n" +
+            $"مجموع الفاتورة المقروء: {(draft.ExtractedInvoiceTotal is { } read ? read.ToString("0.000") : "ما انقرأ")}" +
+            (overInvoice ? "\nالمدفوع أكبر من مجموع الفاتورة." : "") +
+            (unknown ? "\nلا المورد ولا أي صنف معروف عندنا - تأكد إن الصورة فاتورة فعلية." : "") +
+            "\nافتح الصورة وتأكد إن البضاعة وصلت والمورد قبض.",
+            cancellationToken,
+            overInvoice || unknown ? NotificationSeverity.Critical : NotificationSeverity.Warning,
+            link: $"/purchases/drafts/{draft.Id}");
     }
 
     private static CreatePurchaseInvoiceDraftFromImageResponse ToResponse(PurchaseInvoiceDraft draft) => new(
