@@ -33,8 +33,9 @@ class Session {
 
 /// كل طلب للسيرفر بيمر من هون: التوكن، تجديده مرة عند 401، ورسائل الخطأ العربية.
 class ApiClient extends ChangeNotifier {
-  /// `--dart-define=API_BASE_URL=https://عنوان-السيرفر/api/v1`. الافتراضي = السيرفر على نفس الجهاز.
-  static const baseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:5000/api/v1');
+  /// عنوان جاهز وقت البناء (اختياري): `--dart-define=API_BASE_URL=https://عنوان-السيرفر/api/v1`. بلاه التطبيق بيسأل أول مرة.
+  static const builtInUrl = String.fromEnvironment('API_BASE_URL');
+  static const _serverKey = 'server';
   static const _timeout = Duration(seconds: 20);
 
   /// "Cashier" أو "Admin" - نوع الجلسة بالسيرفر.
@@ -44,6 +45,8 @@ class ApiClient extends ChangeNotifier {
   final String clientName;
   final http.Client _http;
   final _store = SessionStore();
+  late final _device = DeviceStore();
+  String? _baseUrl;
   Session? _session;
   Future<bool>? _refreshing;
 
@@ -51,13 +54,42 @@ class ApiClient extends ChangeNotifier {
 
   Session? get session => _session;
 
+  /// null = لسا ما انحدّد سيرفر.
+  String? get baseUrl => _baseUrl;
+
   Future<void> restore() async {
+    _baseUrl = await _device.read(_serverKey) ?? (builtInUrl.isEmpty ? null : builtInUrl);
     try {
       final saved = await _store.read();
       _session = saved == null ? null : Session.fromJson(saved);
     } catch (_) {
       _session = null; // جلسة تالفة = دخول من جديد
     }
+    notifyListeners();
+  }
+
+  /// بيتأكد إن العنوان سيرفرنا فعلًا قبل ما ينحفظ. الطلب بلا توكن: ما بنعطي جلسة لعنوان لسا ما بنعرفه.
+  Future<void> checkServer(String url) async {
+    final http.Response r;
+    try {
+      r = await _send('GET', '/system/time-settings', const {}, null, null, server: url);
+    } on ApiException {
+      throw const ApiException(0, 'ما في رد من هالعنوان. تأكد إن السيرفر شغّال ومفتوح للشبكة، وإن الجهاز على نفس الواي فاي.');
+    }
+    Object? body;
+    try {
+      body = jsonDecode(utf8.decode(r.bodyBytes));
+    } catch (_) {}
+    if (r.statusCode != 200 || body is! Map || body['serverUtcNow'] == null) {
+      throw const ApiException(0, 'هالعنوان بيرد، بس مش سيرفر المحل. تأكد من الرقم والمنفذ.');
+    }
+  }
+
+  /// سيرفر جديد = جلسة جديدة: توكن السيرفر القديم ما بينبعت لغيره.
+  Future<void> useServer(String url) async {
+    await _setSession(null);
+    await _device.write(_serverKey, url);
+    _baseUrl = url;
     notifyListeners();
   }
 
@@ -100,9 +132,9 @@ class ApiClient extends ChangeNotifier {
     throw ApiException(response.statusCode, _errorText(response.statusCode, text));
   }
 
-  Future<http.Response> _send(String method, String path, Map<String, Object?> query, Object? body, String? token) async {
+  Future<http.Response> _send(String method, String path, Map<String, Object?> query, Object? body, String? token, {String? server}) async {
     final q = {for (final e in query.entries) if (e.value != null) e.key: '${e.value}'};
-    final request = http.Request(method, Uri.parse('$baseUrl$path').replace(queryParameters: q.isEmpty ? null : q))
+    final request = http.Request(method, Uri.parse('${server ?? _baseUrl}$path').replace(queryParameters: q.isEmpty ? null : q))
       ..headers.addAll({
         'X-Client-App': clientName,
         'X-Client-Version': '1.0.0',

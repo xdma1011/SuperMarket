@@ -80,8 +80,8 @@ class FakeServer {
 
 const session = {'accessToken': 't', 'refreshToken': 'r', 'userId': 'u1', 'fullName': 'كاشير تجربة', 'branchId': 'b1'};
 
-void freshDevice({bool signedIn = true}) {
-  SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+void freshDevice({bool signedIn = true, String? server = 'http://localhost:5000/api/v1'}) {
+  SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.withData({if (server != null) 'server': server});
   FlutterSecureStorage.setMockInitialValues({if (signedIn) 'session': jsonEncode(session)});
 }
 

@@ -110,6 +110,16 @@ class CashierStore extends ChangeNotifier {
     return CartLine(product: p, unit: u, quantity: quantity, catalogVersion: catalogVersion!, batch: batch, promotion: p.promotionAt(now()));
   }
 
+  // ===== تغيير السيرفر =====
+  static Future<int> waitingOn(DeviceStore disk) async => (await disk.keys(_salePrefix)).length;
+
+  /// أصناف وأسعار وساعة السيرفر القديم. البيعات المعلّقة ما بتنمسح أبدًا.
+  static Future<void> forgetServer(DeviceStore disk) async {
+    for (final key in const ['catalog', 'paymentMethods', 'clock']) {
+      await disk.remove(key);
+    }
+  }
+
   // ===== المزامنة =====
   Future<void>? _syncRun;
   Future<void> sync() => _syncRun ??= _sync().whenComplete(() => _syncRun = null);

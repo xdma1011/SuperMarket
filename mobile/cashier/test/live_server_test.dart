@@ -200,8 +200,8 @@ class _Admin {
   String? _token;
 
   Future<void> login() async => _token = (await post('/auth/login', {'username': 'admin', 'password': _password, 'appType': 'Admin'}))['accessToken'];
-  Future<dynamic> get(String path) => _read(_client.get(Uri.parse('${ApiClient.baseUrl}$path'), headers: _headers), path);
-  Future<dynamic> post(String path, Object body) => _read(_client.post(Uri.parse('${ApiClient.baseUrl}$path'), headers: _headers, body: jsonEncode(body)), path);
+  Future<dynamic> get(String path) => _read(_client.get(Uri.parse('${ApiClient.builtInUrl}$path'), headers: _headers), path);
+  Future<dynamic> post(String path, Object body) => _read(_client.post(Uri.parse('${ApiClient.builtInUrl}$path'), headers: _headers, body: jsonEncode(body)), path);
   Map<String, String> get _headers => {'Content-Type': 'application/json', if (_token != null) 'Authorization': 'Bearer $_token'};
 
   Future<dynamic> _read(Future<http.Response> call, String path) async {

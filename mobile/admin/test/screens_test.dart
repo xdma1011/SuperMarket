@@ -5,6 +5,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:spkt_core/spkt_core.dart';
 import 'package:supermarket_admin_mobile/main.dart';
 
@@ -61,6 +63,7 @@ void main() {
   setUp(() {
     asked.clear();
     forbidden = false;
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.withData({'server': 'http://localhost:5000/api/v1'});
     FlutterSecureStorage.setMockInitialValues({'session': jsonEncode({'accessToken': 't', 'refreshToken': 'r', 'userId': 'u', 'fullName': 'م', 'branchId': 'b1'})});
   });
 
@@ -170,6 +173,21 @@ void main() {
     await settle(t);
     await settle(t);
     expect(asked.lastWhere((u) => u.path.endsWith('/sales/summary')).queryParameters['branchId'], 'b2');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('أول تشغيل: بيسأل عن السيرفر، وبعد الاتصال شاشة الدخول', (t) async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    FlutterSecureStorage.setMockInitialValues({});
+    await open(t, 1.3);
+    await t.enterText(find.byKey(const Key('server')), '192.168.1.20');
+    await t.ensureVisible(find.byKey(const Key('connect')));
+    await t.tap(find.byKey(const Key('connect')));
+    await settle(t);
+    // رد السيرفر الوهمي هون بلا serverUtcNow: مش سيرفرنا، فما بينحفظ.
+    expect(find.textContaining('مش سيرفر المحل'), findsOneWidget);
+    expect('${asked.single}', 'http://192.168.1.20:5000/api/v1/system/time-settings');
+    expect(find.byKey(const Key('username')), findsNothing);
     expect(t.takeException(), isNull);
   });
 

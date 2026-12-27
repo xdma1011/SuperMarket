@@ -4,6 +4,7 @@ import 'api_client.dart';
 import 'app_theme.dart';
 import 'arabic_labels.dart';
 import 'design.dart';
+import 'server_address.dart';
 
 /// MaterialApp عربي يمين-يسار بنفس الشكل بكل التطبيقات.
 class SpktApp extends StatelessWidget {
@@ -181,7 +182,8 @@ class LoginScreen extends StatefulWidget {
   final ApiClient api;
   final String title;
   final IconData icon;
-  const LoginScreen({super.key, required this.api, required this.title, required this.icon});
+  final VoidCallback? onChangeServer;
+  const LoginScreen({super.key, required this.api, required this.title, required this.icon, this.onChangeServer});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -215,6 +217,49 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   @override
+  Widget build(BuildContext context) => EntryScaffold(
+        icon: widget.icon,
+        title: widget.title,
+        subtitle: 'ادخل بحسابك عشان تبلّش',
+        children: [
+          TextField(
+              key: const Key('username'),
+              controller: _user,
+              autofillHints: const [AutofillHints.username],
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.person_outline))),
+          const SizedBox(height: 12),
+          TextField(
+              key: const Key('password'),
+              controller: _password,
+              obscureText: true,
+              autofillHints: const [AutofillHints.password],
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(labelText: 'كلمة السر', prefixIcon: Icon(Icons.lock_outline))),
+          if (_error != null) ...[const SizedBox(height: 12), MessageBanner(_error!)],
+          const SizedBox(height: 20),
+          FilledButton(key: const Key('login'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ الدخول…' : 'دخول')),
+          if (widget.onChangeServer != null) ...[
+            const SizedBox(height: 16),
+            TextButton.icon(
+              key: const Key('changeServer'),
+              onPressed: _busy ? null : widget.onChangeServer,
+              icon: const Icon(Icons.dns_outlined, size: 18),
+              label: Text('السيرفر: \u2066${displayServer(widget.api.baseUrl ?? '')}\u2069', maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ],
+      );
+}
+
+/// إطار شاشات البداية (الدخول وعنوان السيرفر).
+class EntryScaffold extends StatelessWidget {
+  final IconData icon;
+  final String title, subtitle;
+  final List<Widget> children;
+  const EntryScaffold({super.key, required this.icon, required this.title, required this.subtitle, required this.children});
+
+  @override
   Widget build(BuildContext context) => Scaffold(
         body: SafeArea(
           child: Center(
@@ -233,30 +278,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           borderRadius: BorderRadius.circular(28),
                           boxShadow: [BoxShadow(color: HeroCard.brand.last.withAlpha(70), blurRadius: 22, offset: const Offset(0, 10))],
                         ),
-                        child: Icon(widget.icon, size: 46, color: Colors.white),
+                        child: Icon(icon, size: 46, color: Colors.white),
                       ),
                     ),
                     const SizedBox(height: 20),
-                    Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
-                    const Text('ادخل بحسابك عشان تبلّش', textAlign: TextAlign.center, style: TextStyle(color: AppColors.ink2)),
+                    Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                    Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.ink2)),
                     const SizedBox(height: 28),
-                    TextField(
-                        key: const Key('username'),
-                        controller: _user,
-                        autofillHints: const [AutofillHints.username],
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.person_outline))),
-                    const SizedBox(height: 12),
-                    TextField(
-                        key: const Key('password'),
-                        controller: _password,
-                        obscureText: true,
-                        autofillHints: const [AutofillHints.password],
-                        onSubmitted: (_) => _submit(),
-                        decoration: const InputDecoration(labelText: 'كلمة السر', prefixIcon: Icon(Icons.lock_outline))),
-                    if (_error != null) ...[const SizedBox(height: 12), MessageBanner(_error!)],
-                    const SizedBox(height: 20),
-                    FilledButton(key: const Key('login'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ الدخول…' : 'دخول')),
+                    ...children,
                   ]),
                 ),
               ),

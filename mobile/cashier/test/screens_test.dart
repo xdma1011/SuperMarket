@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:spkt_core/spkt_core.dart';
 import 'package:supermarket_cashier_mobile/main.dart';
 
@@ -105,6 +106,80 @@ void main() {
     expect(find.text('رجّع للزبون'), findsOneWidget);
     expect(t.takeException(), isNull);
     await close(t);
+  });
+
+  group('عنوان السيرفر', () {
+    const prefix = 'http://192.168.1.20:5000/api/v1';
+    late List<http.BaseRequest> asked;
+    setUp(() {
+      asked = [];
+      server.onRequest = asked.add;
+    });
+    Future<void> connect(WidgetTester t, String address) async {
+      await t.enterText(find.byKey(const Key('server')), address);
+      await t.ensureVisible(find.byKey(const Key('connect')));
+      await t.tap(find.byKey(const Key('connect')));
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 60));
+      }
+    }
+
+    for (final (size, text) in const [(Size(320, 640), 1.4), (Size(1180, 820), 1.0)]) {
+      testWidgets('أول تشغيل ${size.width.toInt()}: بيتجرّب، بينحفظ، وبيتذكّره', (t) async {
+        freshDevice(signedIn: false, server: null);
+        await open(t, size: size, text: text);
+        expect(find.byKey(const Key('username')), findsNothing);
+
+        await connect(t, 'http://shop.example.com');
+        expect(find.textContaining('لازم https'), findsOneWidget);
+        expect(asked, isEmpty, reason: 'ولا طلب بيطلع لعنوان مرفوض');
+
+        server.offline = true;
+        await connect(t, '192.168.1.20');
+        expect(find.textContaining('ما في رد'), findsOneWidget);
+        expect(await DeviceStore().read('server'), isNull);
+
+        server.offline = false;
+        await connect(t, '192.168.1.20');
+        expect(find.byKey(const Key('username')), findsOneWidget);
+        expect(find.textContaining('192.168.1.20:5000'), findsOneWidget);
+        expect(asked.map((r) => '${r.url}'), everyElement('$prefix/system/time-settings'));
+        expect(t.takeException(), isNull);
+
+        await t.pumpWidget(const SizedBox());
+        await open(t, size: size, text: text);
+        expect(find.byKey(const Key('username')), findsOneWidget, reason: 'ما بيسأل مرة تانية');
+        await close(t);
+      });
+    }
+
+    testWidgets('تغيير العنوان مع بيعات معلّقة: بلا تأكيد ما بيتغيّر إشي، ومع التأكيد البيعات بتضل', (t) async {
+      freshDevice(signedIn: false);
+      final disk = DeviceStore();
+      await disk.write('sale.x', '{}');
+      await disk.write('catalog', '{}');
+      await open(t);
+      await t.tap(find.byKey(const Key('changeServer')));
+      await t.pump();
+      await connect(t, '192.168.1.20');
+      expect(find.text('هاد نفس سيرفر المحل؟'), findsOneWidget);
+      await t.tap(find.text('إلغاء'));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(await disk.read('server'), 'http://localhost:5000/api/v1');
+      expect(await disk.read('catalog'), isNotNull);
+
+      await connect(t, '192.168.1.20');
+      await t.tap(find.byKey(const Key('sameServer')));
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 60));
+      }
+      expect(await disk.read('server'), prefix);
+      expect(await disk.read('catalog'), isNull, reason: 'أسعار سيرفر قديم');
+      expect(await disk.read('sale.x'), '{}', reason: 'البيعة المعلّقة ما بتنمسح أبدًا');
+      expect(find.byKey(const Key('username')), findsOneWidget);
+      expect(asked.every((r) => !r.headers.containsKey('Authorization')), isTrue, reason: 'ولا توكن لعنوان جديد');
+      await close(t);
+    });
   });
 
   testWidgets('كبستين سريعات على إتمام البيع = بيعة وحدة', (t) async {
