@@ -66,6 +66,17 @@ public sealed record CompleteCashClosingResponse(
     IReadOnlyList<CompleteCashClosingDetailResponseDto> Details,
     bool WasReplay = false);
 
+/// <summary>
+/// تقفيل أعمى (27/12/2026): رد اللي ما معه Returns.Review (الكاشير) - بلا المتوقع ولا الفرق ولا تفاصيل طرق الدفع،
+/// عشان ما يعرف كم لازم يكتب وكم الزيادة اللي بالدرج. الحقول مش موجودة أصلًا (مش null) - الإخفاء بالسيرفر مش بالشاشة بس.
+/// </summary>
+public sealed record CashClosingReceipt(
+    Guid CashClosingId, Guid BranchId, DateOnly BusinessDate, int ShiftNumber, decimal CountedCash, bool WasReplay)
+{
+    public static CashClosingReceipt From(CompleteCashClosingResponse r) =>
+        new(r.CashClosingId, r.BranchId, r.BusinessDate, r.ShiftNumber, r.CountedCash, r.WasReplay);
+}
+
 public static class CashClosingSettingsKeys
 {
     /// <summary>

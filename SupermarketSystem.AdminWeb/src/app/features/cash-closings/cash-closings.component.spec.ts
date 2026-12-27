@@ -173,6 +173,34 @@ describe('CashClosingsComponent', () => {
     });
   });
 
+  describe('تقفيل أعمى', () => {
+    const row = { id: 'c1', branchId: 'b1', branchName: 'الرئيسي', businessDate: '2026-12-27', shiftNumber: 1, closedAtUtc: '2026-12-27T20:00:00Z',
+      countedCash: 95, pendingSalesCount: 0, pendingSalesAmount: 0 };
+    async function render(item: object): Promise<string> {
+      apiClientSpy.get.and.callFake(((controller: string) =>
+        of(controller === 'payment-methods' ? [] : { items: controller === 'cash-closings' ? [item] : [], totalCount: 1 })) as unknown as typeof apiClientSpy.get);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).querySelector('table')!.textContent!;
+    }
+
+    it('الكاشير: السيرفر ما بعت المتوقع، فلا عمود ولا صفر وهمي', async () => {
+      const text = await render(row);
+      expect(text).toContain('95.000');
+      expect(text).not.toContain('الكاش المتوقع');
+      expect(text).not.toContain('الفرق');
+      expect(text).not.toContain('0.000');
+    });
+
+    it('الإدارة بتشوف المتوقع والفرق', async () => {
+      const text = await render({ ...row, expectedCash: 100, variance: -5, explainedVariance: 0, unexplainedVariance: -5 });
+      expect(text).toContain('الكاش المتوقع');
+      expect(text).toContain('100.000');
+      expect(text).toContain('-5.000');
+    });
+  });
+
   describe('varianceTone', () => {
     it('يرجّع green لو الفرق صفر (بلا عجز أو زيادة)', () => {
       expect(component.varianceTone(0)).toBe('green');

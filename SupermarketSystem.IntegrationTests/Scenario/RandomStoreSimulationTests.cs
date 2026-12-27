@@ -1025,6 +1025,7 @@ public sealed class RandomStoreSimulationTests : IntegrationTestBase
         {
             branchId = _branchId, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = counted, countedDetails = Array.Empty<object>()
         }, "تقفيل صندوق");
+        closing = await BlindClosing.AsAdminAsync(_admin, closing);
         Check("التقفيل: الكاش المتوقع بالصندوق", _drawer, D(closing, "expectedCash"));
         Check("التقفيل: الفرق", counted - _drawer, D(closing, "variance"));
         Log($"تقفيل: المتوقع {_drawer:0.000}، المعدود {counted:0.000}");

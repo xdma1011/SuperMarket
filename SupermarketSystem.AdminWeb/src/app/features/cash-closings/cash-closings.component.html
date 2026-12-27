@@ -2,7 +2,7 @@
   <div class="head-text">
     <span class="crumb">الصندوق / تقفيل</span>
     <h1>تقفيل الصندوق</h1>
-    <span class="subtitle">تقفيل يومي/وردية يقارن الكاش المتوقع (حسب النظام) بالمعدود فعليًا بالدرج.</span>
+    <span class="subtitle">عُدّ الكاش اللي بالدرج واكتبه زي ما طلع معك. المتوقع والفرق بيبينوا للإدارة بس.</span>
   </div>
   <div class="head-actions">
     <button type="button" class="btn-primary" (click)="openForm()">تقفيل جديد</button>
@@ -31,11 +31,17 @@
           <th>اليوم التجاري</th>
           <th>الوردية</th>
           <th>وقت التقفيل</th>
-          <th>الكاش المتوقع</th>
+          @if (showExpected()) {
+            <th>الكاش المتوقع</th>
+          }
           <th>الكاش المعدود</th>
-          <th>الفرق</th>
+          @if (showExpected()) {
+            <th>الفرق</th>
+          }
           <th>بطابور الكاشير</th>
-          <th>غير مفسَّر</th>
+          @if (showExpected()) {
+            <th>غير مفسَّر</th>
+          }
           <th></th>
         </tr>
       </thead>
@@ -46,13 +52,17 @@
             <td class="mono">{{ c.businessDate }}</td>
             <td class="mono">{{ c.shiftNumber }}</td>
             <td class="mono">{{ c.closedAtUtc | date: 'yyyy-MM-dd HH:mm' }}</td>
-            <td class="mono">{{ c.expectedCash | number: '1.3-3' }}</td>
+            @if (c.expectedCash !== undefined) {
+              <td class="mono">{{ c.expectedCash | number: '1.3-3' }}</td>
+            }
             <td class="mono">{{ c.countedCash | number: '1.3-3' }}</td>
-            <td class="mono">
-              <span class="status-chip" [class.inactive]="varianceTone(c.variance) === 'red'">
-                {{ c.variance | number: '1.3-3' }}
-              </span>
-            </td>
+            @if (c.variance !== undefined) {
+              <td class="mono">
+                <span class="status-chip" [class.inactive]="varianceTone(c.variance) === 'red'">
+                  {{ c.variance | number: '1.3-3' }}
+                </span>
+              </td>
+            }
             <td class="mono">
               @if (c.pendingSalesCount > 0) {
                 {{ c.pendingSalesCount }} ({{ c.pendingSalesAmount | number: '1.3-3' }})
@@ -60,17 +70,19 @@
                 —
               }
             </td>
-            <td class="mono">
-              @if (c.variance === 0) {
-                —
-              } @else if (c.unexplainedVariance === 0) {
-                <span class="status-chip">مفسَّر</span>
-              } @else {
-                <span class="status-chip inactive">{{ c.unexplainedVariance | number: '1.3-3' }}</span>
-              }
-            </td>
+            @if (c.variance !== undefined) {
+              <td class="mono">
+                @if (c.variance === 0) {
+                  —
+                } @else if (c.unexplainedVariance === 0) {
+                  <span class="status-chip">مفسَّر</span>
+                } @else {
+                  <span class="status-chip inactive">{{ c.unexplainedVariance | number: '1.3-3' }}</span>
+                }
+              </td>
+            }
             <td>
-              @if (c.variance !== 0 && canExplain()) {
+              @if (c.variance !== undefined && c.variance !== 0 && canExplain()) {
                 <button type="button" class="btn-ghost small" (click)="toggleExplain(c)">
                   {{ explainOpenId() === c.id ? 'إخفاء' : 'تفسير الفرق' }}
                 </button>

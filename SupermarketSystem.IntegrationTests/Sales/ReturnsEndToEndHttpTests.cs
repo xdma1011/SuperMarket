@@ -215,6 +215,7 @@ public sealed class ReturnsEndToEndHttpTests : IntegrationTestBase
             branchId = Fixture.TestBranchId, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = 0m,
             countedDetails = Array.Empty<object>()
         }), "تقفيل");
+        closing = await BlindClosing.AsAdminAsync(admin, closing);
         Assert.Equal(0m, closing.GetProperty("expectedCash").GetDecimal());
         Assert.Equal(0m, closing.GetProperty("variance").GetDecimal());
 

@@ -537,7 +537,7 @@ void main() {
 
   testWidgets('تقفيل: نفس المفتاح لو انعاد بعد فشل', (t) async {
     var fail = true;
-    server.extra['/cash-closings'] = (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'expectedCash': 100, 'countedCash': 99.5, 'variance': -0.5});
+    server.extra['/cash-closings'] = (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'countedCash': 99.5});
     await open(t);
     await t.tap(find.text('التقفيل'));
     await t.pump(const Duration(milliseconds: 400));
@@ -552,6 +552,19 @@ void main() {
     expect(sent, hasLength(2));
     expect(sent[0]['clientRequestId'], sent[1]['clientRequestId']);
     expect(sent[1]['countedCash'], 99.5);
+    // تقفيل أعمى: الكاشير بيشوف المعدود بس، وولا كلمة عن المتوقع أو "مطابق".
+    expect(find.text('انحفظ التقفيل'), findsOneWidget);
+    expect(find.text('99.500'), findsOneWidget);
+    for (final hidden in ['عجز', 'زيادة', 'المتوقّع']) {
+      expect(find.textContaining(hidden), findsNothing);
+    }
+    expect(find.text('مطابق'), findsNothing);
+    // اللي معه صلاحية مراجعة الفرق (صاحب المحل عالكاشير) بيشوفه.
+    server.extra['/cash-closings'] = (_) => reply({'expectedCash': 100, 'countedCash': 99.5, 'variance': -0.5});
+    await t.enterText(find.byKey(const Key('countedCash')), '99.5');
+    await t.tap(find.byKey(const Key('close')));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 100));
     expect(find.text('عجز'), findsOneWidget);
     expect(find.text('-0.500'), findsOneWidget);
     await close(t);

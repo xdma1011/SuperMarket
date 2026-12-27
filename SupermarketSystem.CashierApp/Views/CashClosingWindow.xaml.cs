@@ -136,7 +136,7 @@ public partial class CashClosingWindow : Window
         _clientRequestId = Guid.NewGuid();
         var response = result.Response;
         ResultText.Text =
-            $"تم التقفيل بنجاح.\nالمتوقَّع: {response.ExpectedCash:0.000}\nالمعدود: {response.CountedCash:0.000}\nالفرق: {response.Variance:0.000}";
+            $"تم التقفيل بنجاح.\nالمعدود: {response.CountedCash:0.000}\nالمطابقة عند الإدارة.";
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)

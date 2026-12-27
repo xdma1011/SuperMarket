@@ -189,8 +189,11 @@ void main() {
       'branchId': branch, 'businessDate': store.now().toLocal().toIso8601String().substring(0, 10), 'countedCash': (cashIn - cashOut).toJson(), //
       'countedDetails': [], 'pendingSalesCount': 0, 'pendingSalesAmount': 0, 'clientRequestId': newRequestId(),
     });
-    expect(Dec.json(closing['expectedCash']), cashIn - cashOut);
-    expect(Dec.json(closing['variance']), Dec.zero);
+    // تقفيل أعمى: الكاشير ما بيوصله المتوقع ولا الفرق؛ الأدمن بيشوفهم.
+    expect(closing.containsKey('expectedCash') || closing.containsKey('variance'), isFalse);
+    final seen = ((await admin.get('/cash-closings?pageSize=50&sortDirection=desc'))['items'] as List).firstWhere((c) => c['id'] == closing['cashClosingId']);
+    expect(Dec.json(seen['expectedCash']), cashIn - cashOut);
+    expect(Dec.json(seen['variance']), Dec.zero);
     // ignore: avoid_print
     print('LIVE OK sales=$_sales returns=$returns priceChanges=$priceChanges lostBefore=${net.lostBefore} lostAfter=${net.lostAfter} debt=${(creditSum - debtDown).money} cash=${(cashIn - cashOut).money}');
   });

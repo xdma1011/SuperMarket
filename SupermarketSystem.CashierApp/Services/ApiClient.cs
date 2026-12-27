@@ -53,7 +53,7 @@ public sealed record CompleteCashClosingRequestDto(
     int PendingSalesCount = 0, decimal PendingSalesAmount = 0m, Guid? ClientRequestId = null);
 
 /// <summary>بس الحقول اللي شاشة الكاشير فعليًا بتعرضها - التفاصيل حسب طريقة الدفع (Details) موجودة بالرد الفعلي بس غير مستخدَمة هون.</summary>
-public sealed record CompleteCashClosingResponseDto(Guid CashClosingId, decimal ExpectedCash, decimal CountedCash, decimal Variance);
+public sealed record CompleteCashClosingResponseDto(Guid CashClosingId, decimal CountedCash);
 
 public sealed record CashClosingResult(bool Success, CompleteCashClosingResponseDto? Response, string? ErrorMessage);
 

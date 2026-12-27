@@ -29,13 +29,14 @@ interface CashClosingListItemDto {
   businessDate: string;
   shiftNumber: number;
   closedAtUtc: string;
-  expectedCash: number;
   countedCash: number;
-  variance: number;
   pendingSalesCount: number;
   pendingSalesAmount: number;
-  explainedVariance: number;
-  unexplainedVariance: number;
+  // تقفيل أعمى: السيرفر ما بيبعت هالحقول إلا للي معه Returns.Review.
+  expectedCash?: number;
+  variance?: number;
+  explainedVariance?: number;
+  unexplainedVariance?: number;
 }
 
 interface VarianceNoteDto {
@@ -97,6 +98,9 @@ export class CashClosingsComponent implements OnInit {
   /** تفسير الفرق = Returns.Review (صاحب المحل/مساعد الأدمن)؛ الكاشير ما بيفسّر فرق نفسه. fail-open لحد ما تتحمّل الصلاحيات (الحماية الحقيقية بالباك إند). */
   readonly canExplain = computed(() => !this.permissions.loaded() || this.permissions.has('Returns.Review'));
   readonly varianceReasons = VARIANCE_REASONS;
+
+  /** بحسب اللي وصل فعلًا من السيرفر، مش بحسب صلاحية محلية: ما بيبين "0.000" وهمي لرقم مخفي. */
+  readonly showExpected = computed(() => this.closings().some(c => c.variance !== undefined));
 
   readonly explainOpenId = signal<string | null>(null);
   readonly varianceNotes = signal<VarianceNotesResponse | null>(null);

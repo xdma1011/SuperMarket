@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.IntegrationTests.Common;
 using Xunit;
 using Xunit.Abstractions;
@@ -241,10 +242,15 @@ public sealed class FullStoreDayScenarioTests : IntegrationTestBase
             branchId, businessDate = today, countedCash = 4.400m,
             countedDetails = new[] { new { paymentMethodId = visa, countedAmount = 1.250m } }
         }), "تقفيل");
+        var closingId = closing.GetProperty("cashClosingId").GetGuid();
+        closing = await BlindClosing.AsAdminAsync(admin, closing);
         Check("التقفيل: الكاش المتوقع", 4.500m, closing.GetProperty("expectedCash").GetDecimal());
         Check("التقفيل: الفرق (عجز)", -0.100m, closing.GetProperty("variance").GetDecimal());
-        var visaDetail = closing.GetProperty("details").EnumerateArray().FirstOrDefault(d => d.GetProperty("paymentMethodId").GetGuid() == visa);
-        Check("التقفيل: فيزا متوقع", 1.250m, visaDetail.ValueKind == JsonValueKind.Undefined ? null : visaDetail.GetProperty("expectedAmount").GetDecimal());
+        using (var closingScope = CreateScope())
+        {
+            var saved = await CreateDbContext(closingScope).CashClosings.IgnoreQueryFilters().Include(c => c.Details).SingleAsync(c => c.Id == closingId);
+            Check("التقفيل: فيزا متوقع", 1.250m, saved.Details.SingleOrDefault(d => d.PaymentMethodId == visa)?.ExpectedAmount);
+        }
 
         // =====================================================================
         // التحقق من كل شاشة وتقرير (الأدمن)

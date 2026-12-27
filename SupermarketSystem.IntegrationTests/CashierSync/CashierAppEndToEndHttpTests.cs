@@ -214,13 +214,13 @@ public sealed class CashierAppEndToEndHttpTests : IntegrationTestBase
         // 24/9/2026، كانت 403 لأن زر التقفيل بالتطبيق بيبعت الطلب بتوكن الكاشير).
         var cashierClosing = await client.PostAsJsonAsync("/api/v1/cash-closings", closingRequest);
         Assert.Equal(HttpStatusCode.Created, cashierClosing.StatusCode);
-        var closing = JsonDocument.Parse(await cashierClosing.Content.ReadAsStringAsync()).RootElement;
+        var adminClient = await CreateAuthenticatedClientAsync();
+        var closing = await BlindClosing.AsAdminAsync(adminClient, JsonDocument.Parse(await cashierClosing.Content.ReadAsStringAsync()).RootElement);
         Assert.Equal(1.250m, closing.GetProperty("expectedCash").GetDecimal());
         Assert.Equal(-0.050m, closing.GetProperty("variance").GetDecimal());
 
         // --- التقارير بتشوف الإرجاع والإلغاء. الـenums بتطلع كنصوص (JsonStringEnumConverter
         // عام بـProgram.cs) - الفرونت إند بيترجمها بخرائط بالاسم (report-configs.ts). ---
-        var adminClient = await CreateAuthenticatedClientAsync();
         var recentReturns = await adminClient.GetFromJsonAsync<JsonElement>($"/api/v1/reports/returns/recent?branchId={branchId}");
         Assert.Equal("Defective", recentReturns.GetProperty("items")[0].GetProperty("reason").GetString());
         var voidedSales = await adminClient.GetFromJsonAsync<JsonElement>($"/api/v1/reports/sales/voided?branchId={branchId}");

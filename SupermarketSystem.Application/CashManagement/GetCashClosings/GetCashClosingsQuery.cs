@@ -22,6 +22,15 @@ public sealed record CashClosingListItemDto(
     decimal ExplainedVariance = 0m,
     decimal UnexplainedVariance = 0m);
 
+/// <summary>سطر القائمة للي ما معه Returns.Review (تقفيل أعمى) - راجع CashClosingReceipt.</summary>
+public sealed record CashClosingBlindListItemDto(
+    Guid Id, Guid BranchId, string BranchName, DateOnly BusinessDate, int ShiftNumber, DateTime ClosedAtUtc,
+    decimal CountedCash, int PendingSalesCount, decimal PendingSalesAmount)
+{
+    public static CashClosingBlindListItemDto From(CashClosingListItemDto c) => new(
+        c.Id, c.BranchId, c.BranchName, c.BusinessDate, c.ShiftNumber, c.ClosedAtUtc, c.CountedCash, c.PendingSalesCount, c.PendingSalesAmount);
+}
+
 /// <summary>كانت مفقودة - CompleteCashClosing موجود بلا أي طريقة لعرض قائمة التقفيلات السابقة.</summary>
 public sealed class GetCashClosingsHandler
 {

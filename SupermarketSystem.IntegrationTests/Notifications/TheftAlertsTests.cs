@@ -137,7 +137,7 @@ public sealed class TheftAlertsTests : IntegrationTestBase
             branchId = Fixture.TestBranchId, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = 0m,
             countedDetails = Array.Empty<object>()
         }), "تقفيل");
-        Assert.True(closing.GetProperty("variance").GetDecimal() < 0);
+        Assert.True((await BlindClosing.AsAdminAsync(admin, closing)).GetProperty("variance").GetDecimal() < 0);
 
         // --- فاتورة أوفلاين انحذفت من الكاشير ---
         await OkJsonAsync(await cashier.PostAsJsonAsync("/api/v1/cashier-sync/report-discarded-pending-sale", new

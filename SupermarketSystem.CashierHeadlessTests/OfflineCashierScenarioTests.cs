@@ -190,7 +190,11 @@ public sealed class OfflineCashierScenarioTests : IntegrationTestBase
             branchId, DateOnly.FromDateTime(TrustedClock.Instance.LocalNow()), countedCash,
             new List<CompleteCashClosingCountedDetailDto> { new(Cash, countedCash) }, CancellationToken.None);
         Assert.True(closing.Success, closing.ErrorMessage);
-        Assert.Equal(countedCash, closing.Response!.ExpectedCash);
-        Assert.Equal(0m, closing.Response.Variance);
+        // المتوقع والفرق مخفيين عن الكاشير (تقفيل أعمى)، فبنقراهم من القاعدة.
+        using var closingScope = CreateScope();
+        var saved = await closingScope.ServiceProvider.GetRequiredService<AppDbContext>().CashClosings.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(c => c.Id == closing.Response!.CashClosingId);
+        Assert.Equal(countedCash, saved.ExpectedCash);
+        Assert.Equal(0m, saved.Variance);
     }
 }

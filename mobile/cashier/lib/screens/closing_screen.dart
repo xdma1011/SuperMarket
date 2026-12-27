@@ -57,7 +57,7 @@ class _ClosingScreenState extends State<ClosingScreen> {
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('فيه بيعات ما وصلت'),
-            content: Text('${waiting.length} بيعة قبضت فيها ${amount.money} د.أ لسا ما وصلت للسيرفر. التقفيل رح يبيّن زيادة، والإدارة بتشوف السبب.'),
+            content: Text('${waiting.length} بيعة قبضت فيها ${amount.money} د.أ لسا ما وصلت للسيرفر. بتنبعت لحالها بعدين، والإدارة بيوصلها إنها كانت معلّقة.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('كمّل التقفيل')),
@@ -96,14 +96,24 @@ class _ClosingScreenState extends State<ClosingScreen> {
   @override
   Widget build(BuildContext context) {
     const number = TextInputType.numberWithOptions(decimal: true);
-    final variance = _result == null ? null : Dec.json(_result!['variance']);
+    // تقفيل أعمى: السيرفر ما بيبعت الفرق إلا للي معه صلاحية مراجعته؛ للكاشير بيبين المعدود بس.
+    final variance = _result?['variance'] == null ? null : Dec.json(_result!['variance']);
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          if (_result != null) ...[
+          if (_result != null && variance == null) ...[
             HeroCard(
-              label: variance!.isZero ? 'الصندوق' : (variance.isNegative ? 'عجز' : 'زيادة'),
+              label: 'انحفظ التقفيل',
+              value: Dec.json(_result!['countedCash']).money,
+              unit: 'د.أ',
+              footer: const Text('هاد الكاش اللي عدّيته. سلّمه، والمطابقة عند الإدارة.'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (variance != null) ...[
+            HeroCard(
+              label: variance.isZero ? 'الصندوق' : (variance.isNegative ? 'عجز' : 'زيادة'),
               value: variance.isZero ? 'مطابق' : variance.money,
               unit: variance.isZero ? null : 'د.أ',
               colors: variance.isNegative ? HeroCard.bad : (variance.isZero ? HeroCard.good : HeroCard.brand),
@@ -118,7 +128,7 @@ class _ClosingScreenState extends State<ClosingScreen> {
               const Row(children: [
                 IconTile(Icons.point_of_sale),
                 SizedBox(width: 12),
-                Expanded(child: Text('عُدّ الكاش اللي بالصندوق واكتبه. الفرق بيطلع بعد التقفيل.', style: TextStyle(color: AppColors.ink2))),
+                Expanded(child: Text('عُدّ الكاش اللي بالصندوق واكتبه بالضبط زي ما طلع معك. المطابقة عند الإدارة.', style: TextStyle(color: AppColors.ink2))),
               ]),
               const SizedBox(height: 20),
               TextField(

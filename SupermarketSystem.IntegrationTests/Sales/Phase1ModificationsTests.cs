@@ -107,6 +107,21 @@ public sealed class Phase1ModificationsTests : IntegrationTestBase
         Assert.Equal(HttpStatusCode.Created, closing.StatusCode);
         var closingId = JsonDocument.Parse(closingBody).RootElement.GetProperty("cashClosingId").GetGuid();
 
+        // تقفيل أعمى: ولا رد التقفيل، ولا إعادة الإرسال، ولا القائمة بتكشف للكاشير المتوقع أو الفرق.
+        BlindClosing.AssertHidden(JsonDocument.Parse(closingBody).RootElement);
+        Assert.DoesNotContain("xpected", closingBody, StringComparison.Ordinal);
+        var replayBody = await (await cashier.PostAsJsonAsync("/api/v1/cash-closings", new
+        {
+            branchId = Fixture.TestBranchId, businessDate = DateOnly.FromDateTime(DateTime.UtcNow), countedCash = 5m,
+            countedDetails = Array.Empty<object>(), clientRequestId = closingId
+        })).Content.ReadAsStringAsync();
+        Assert.True(JsonDocument.Parse(replayBody).RootElement.GetProperty("wasReplay").GetBoolean(), replayBody);
+        BlindClosing.AssertHidden(JsonDocument.Parse(replayBody).RootElement);
+        var cashierList = JsonDocument.Parse(await cashier.GetStringAsync("/api/v1/cash-closings?pageSize=50")).RootElement.GetProperty("items");
+        var cashierRow = cashierList.EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == closingId);
+        BlindClosing.AssertHidden(cashierRow);
+        Assert.Equal(5m, cashierRow.GetProperty("countedCash").GetDecimal());
+
         // الكاشير ما بيفسّر فرق نفسه.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await cashier.PostAsJsonAsync($"/api/v1/cash-closings/{closingId}/variance-notes", new { reason = "LateSales", explainedAmount = 1m })).StatusCode);

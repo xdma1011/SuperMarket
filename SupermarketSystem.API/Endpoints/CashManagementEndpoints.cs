@@ -63,11 +63,15 @@ public static class CashManagementEndpoints
         group.MapPost("/", async (
             CompleteCashClosingCommand command,
             CompleteCashClosingHandler handler,
+            ICurrentUserContext currentUser,
+            IPermissionChecker permissions,
             CancellationToken cancellationToken) =>
         {
             var result = await handler.HandleAsync(command, cancellationToken);
-            return result.ToHttpResult(response =>
-                Results.Created($"/api/v1/cash-closings/{response.CashClosingId}", response));
+            var seesExpected = await SeesExpectedAsync(currentUser, permissions, cancellationToken);
+            return result.ToHttpResult(response => Results.Created(
+                $"/api/v1/cash-closings/{response.CashClosingId}",
+                seesExpected ? (object)response : CashClosingReceipt.From(response)));
         })
         .WithName("CompleteCashClosing")
         .WithSummary("يقفّل صندوق الفرع لليوم التجاري المحدد: يحسب المتوقع من CashDrawerLog وسجلات الدفع، ويقارنه بالمعدود فعليًا.")
@@ -79,11 +83,16 @@ public static class CashManagementEndpoints
         group.MapGet("/", async (
             int? pageNumber, int? pageSize, string? sortBy, string? sortDirection, Guid? branchId,
             GetCashClosingsHandler handler,
+            ICurrentUserContext currentUser,
+            IPermissionChecker permissions,
             CancellationToken cancellationToken) =>
         {
             var paging = PagingBinder.Build(pageNumber, pageSize, search: null, sortBy, sortDirection);
             var result = await handler.HandleAsync(new GetCashClosingsQuery(paging, branchId), cancellationToken);
-            return Results.Ok(result);
+            return await SeesExpectedAsync(currentUser, permissions, cancellationToken)
+                ? Results.Ok(result)
+                : Results.Ok(new PagedResult<CashClosingBlindListItemDto>(
+                    result.Items.Select(CashClosingBlindListItemDto.From).ToList(), result.TotalCount, result.PageNumber, result.PageSize));
         })
         .WithName("GetCashClosings")
         .WithSummary("قائمة تقفيلات الصندوق السابقة، مع فرز حسب اليوم التجاري وفلترة اختيارية بالفرع.")
@@ -91,6 +100,10 @@ public static class CashManagementEndpoints
 
         return app;
     }
+
+    /// <summary>تقفيل أعمى: المتوقع والفرق لنفس اللي بيفسّر الفرق (Returns.Review)، مش للكاشير.</summary>
+    private static async Task<bool> SeesExpectedAsync(ICurrentUserContext currentUser, IPermissionChecker permissions, CancellationToken cancellationToken) =>
+        currentUser.UserId is { } userId && await permissions.HasPermissionAsync(userId, PermissionCodes.ReturnsReview, cancellationToken);
 }
 
 public sealed record RecordVarianceNoteRequest(
