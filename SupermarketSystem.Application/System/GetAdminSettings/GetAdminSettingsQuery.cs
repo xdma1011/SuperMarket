@@ -40,6 +40,7 @@ public sealed class GetAdminSettingsHandler
         (PosPolicyKeys.AllowPaymentReversal, "السماح بعكس دفعة مكتملة", AdminSettingDataType.Boolean),
         (PosPolicyKeys.HighValueReturnThreshold, "حد قيمة الإرجاع المرتفعة - يُعلَّم للمراجعة فوقه (0 = تعطيل)", AdminSettingDataType.Decimal),
         (CostingSettingsKeys.EstimatedMarginPercent, "هامش الربح التقديري (%) للصنف اللي ما إله تكلفة شراء معروفة: التكلفة = سعر البيع × (1 − الهامش). الافتراضي 15 (من 0 إلى 90) - 0 = تعطيل (الصنف بيتستبعد من الربح). بيتجمّد بالبيعة وقت البيع", AdminSettingDataType.Decimal),
+        (CashManagement.CompleteCashClosing.CashClosingSettingsKeys.RecountWarningAmount, "تقفيل الصندوق: فرق (دينار) لو وصله الكاشير بنطلب منه يعيد العدّ مرة وحدة، بلا ما نقوله الفرق (0 = تعطيل). الافتراضي 20", AdminSettingDataType.Decimal),
         (InventorySettingsKeys.StocktakeSurplusCriticalValue, "قيمة فائض الجرد (دينار، بالتكلفة) اللي فوقها التنبيه بيصير \"خطير\" - أي فائض أقل بينبّه كـ\"مهم\" (0 = ما بيصعّد أبدًا). الافتراضي 100", AdminSettingDataType.Decimal),
         (Sales.AtCostWithdrawal.EmployeeSaleSettingsKeys.MarkupPercent, "البيع للموظف: نسبة (%) بتنزاد على سعر التكلفة (0 = بالتكلفة بالضبط، لحد 100)", AdminSettingDataType.Decimal),
         (InventorySettingsKeys.AllowNegativeStock, "السماح بالبيع رغم نقص المخزون بالنظام", AdminSettingDataType.Boolean),
@@ -71,6 +72,7 @@ public sealed class GetAdminSettingsHandler
     private static readonly Dictionary<string, string> DefaultValues = new()
     {
         [Sales.AtCostWithdrawal.EmployeeSaleSettingsKeys.MarkupPercent] = "0",
+        [CashManagement.CompleteCashClosing.CashClosingSettingsKeys.RecountWarningAmount] = CashManagement.CompleteCashClosing.CashClosingSettingsKeys.DefaultRecountWarningAmount.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [InventorySettingsKeys.StocktakeSurplusCriticalValue] = InventorySettingsKeys.DefaultStocktakeSurplusCriticalValue.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [CostingSettingsKeys.EstimatedMarginPercent] = CostingSettingsKeys.DefaultEstimatedMarginPercent.ToString(global::System.Globalization.CultureInfo.InvariantCulture)
     };

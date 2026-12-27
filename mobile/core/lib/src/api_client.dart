@@ -11,7 +11,10 @@ import 'device_store.dart';
 class ApiException implements Exception {
   final int status;
   final String message;
-  const ApiException(this.status, this.message);
+
+  /// كود الخطأ من السيرفر (مثلًا CashClosing.RecountNeeded) - للتصرّف، مش للعرض.
+  final String? code;
+  const ApiException(this.status, this.message, [this.code]);
   bool get isOffline => status == 0;
   @override
   String toString() => message;
@@ -147,7 +150,7 @@ class ApiClient extends ChangeNotifier {
     }
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode >= 200 && response.statusCode < 300) return text.isEmpty ? null : jsonDecode(text);
-    throw ApiException(response.statusCode, _errorText(response.statusCode, text));
+    throw ApiException(response.statusCode, _errorText(response.statusCode, text), _errorCode(text));
   }
 
   Future<http.Response> _send(String method, String path, Map<String, Object?> query, Object? body, String? token,
@@ -196,6 +199,14 @@ class ApiClient extends ChangeNotifier {
     }
     if (const [400, 401, 403].contains(r.statusCode)) await _setSession(null); // الجلسة انلغت: شاشة الدخول
     return false;
+  }
+
+  static String? _errorCode(String body) {
+    try {
+      final j = jsonDecode(body);
+      if (j is Map && j['title'] is String) return j['title'];
+    } catch (_) {}
+    return null;
   }
 
   static String _errorText(int status, String body) {

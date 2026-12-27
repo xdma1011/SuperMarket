@@ -185,6 +185,13 @@ void main() {
     }
     expect(await debtNow(), debtBefore + creditSum - debtDown);
 
+    // صفر زيادة بالرقم: السيرفر بيطلب إعادة العدّ بالكود اللي الشاشة بتستناه، وما بيحفظ إشي.
+    await expectLater(
+        api.post('/cash-closings', {
+          'branchId': branch, 'businessDate': store.now().toLocal().toIso8601String().substring(0, 10), 'countedCash': 999990, 'countedDetails': [], //
+          'breakdown': {'notes': [{'value': 50, 'count': 19999}], 'coins': 40, 'coinBags': 0}, 'warnOnLargeDifference': true, 'clientRequestId': newRequestId(),
+        }),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'CashClosing.RecountNeeded')));
     final closing = await api.post('/cash-closings', {
       'branchId': branch, 'businessDate': store.now().toLocal().toIso8601String().substring(0, 10), 'countedCash': (cashIn - cashOut).toJson(), //
       'countedDetails': [], 'pendingSalesCount': 0, 'pendingSalesAmount': 0, 'clientRequestId': newRequestId(),

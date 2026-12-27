@@ -147,6 +147,83 @@ public sealed class ShiftWatchTests : IntegrationTestBase
         Assert.Contains("100.000", alert.Message);
     }
 
+    private CompleteCashClosingCommand Count(decimal counted, bool warn, Guid id, CashBreakdownDto? breakdown = null, decimal pending = 0m) => new(
+        Fixture.TestBranchId, DateOnly.FromDateTime(DateTime.UtcNow), counted, Array.Empty<CompleteCashClosingCountDto>(),
+        PendingSalesCount: pending > 0 ? 1 : 0, PendingSalesAmount: pending, ClientRequestId: id, Breakdown: breakdown, WarnOnLargeDifference: warn);
+
+    [Fact]
+    public async Task صفر_زيادة_بالعدّ_بيطلب_إعادة_مرة_وحدة_بلا_تلميح_وما_بينحفظ_وبعدها_بينقبل_أي_رقم()
+    {
+        using var scope = CreateScope();
+        var (sales, product, unit) = await ArrangeAsync(scope);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True((await sales.HandleAsync(Sale(product, unit, TestDataBuilder.CashPaymentMethodId, 10m), CancellationToken.None)).IsSuccess);
+        }
+
+        var handler = scope.ServiceProvider.GetRequiredService<CompleteCashClosingHandler>();
+        var id = Guid.NewGuid();
+        var typo = await handler.HandleAsync(Count(300m, warn: true, id, new CashBreakdownDto(new[] { new CashDenominationDto(10m, 30) }, 0m, 0m)), CancellationToken.None);
+        Assert.Equal(CashClosingSettingsKeys.RecountNeededCode, typo.Error!.Code);
+        Assert.DoesNotContain("30", typo.Error.Message);
+        Assert.DoesNotContain("زايد", typo.Error.Message);
+        Assert.DoesNotContain("ناقص", typo.Error.Message);
+        var db = CreateDbContext(scope);
+        Assert.Equal(0, await db.CashClosings.CountAsync());
+        Assert.Equal(0, await db.CashDrawerLogs.CountAsync(l => l.MovementType == SupermarketSystem.Domain.CashManagement.CashDrawerMovementType.DrawerClose));
+
+        var alert = Assert.Single(await db.Notifications.AsNoTracking()
+            .Where(n => n.Channel == NotificationChannel.InApp && n.Title.StartsWith("إعادة عدّ")).ToListAsync());
+        Assert.Contains("300.000", alert.Title);
+        Assert.Contains("المتوقع: 30.000", alert.Message);
+        Assert.Contains("10×30", alert.Message);
+
+        // نفس المفتاح بعد التصليح: بينحفظ.
+        var fixedCount = await handler.HandleAsync(Count(30m, warn: false, id, new CashBreakdownDto(new[] { new CashDenominationDto(10m, 2) }, 2.5m, 7.5m)), CancellationToken.None);
+        Assert.True(fixedCount.IsSuccess, fixedCount.Error?.Message);
+        Assert.Equal(0m, fixedCount.Value.Variance);
+
+        // مصمّم على رقمه: بينقبل (§1.6)، والتنبيه الخطير بيوصل ومعه الفئات.
+        Assert.True((await sales.HandleAsync(Sale(product, unit, TestDataBuilder.CashPaymentMethodId, 10m), CancellationToken.None)).IsSuccess);
+        var insisted = await handler.HandleAsync(Count(100m, warn: false, Guid.NewGuid(), new CashBreakdownDto(new[] { new CashDenominationDto(50m, 2) }, 0m, 0m)), CancellationToken.None);
+        Assert.True(insisted.IsSuccess);
+        Assert.Contains("50×2", (await CreateDbContext(scope).Notifications.AsNoTracking()
+            .FirstAsync(n => n.Channel == NotificationChannel.InApp && n.Title.StartsWith("تقفيل صندوق — زيادة"))).Message);
+    }
+
+    [Theory]
+    [InlineData(29.999, 0, true)]    // فرق 19.999: تحت الحد
+    [InlineData(30, 0, false)]       // فرق 20 بالضبط
+    [InlineData(35, 25, true)]       // زيادة 25 كلها من بيعات معلّقة
+    [InlineData(80, 25, false)]      // المعلّق ما بيفسّر الفرق
+    public async Task حد_إعادة_العدّ(double counted, double pending, bool saved)
+    {
+        using var scope = CreateScope();
+        var (sales, product, unit) = await ArrangeAsync(scope);
+        Assert.True((await sales.HandleAsync(Sale(product, unit, TestDataBuilder.CashPaymentMethodId, 10m), CancellationToken.None)).IsSuccess);
+        var result = await scope.ServiceProvider.GetRequiredService<CompleteCashClosingHandler>()
+            .HandleAsync(Count((decimal)counted, warn: true, Guid.NewGuid(), pending: (decimal)pending), CancellationToken.None);
+        Assert.Equal(saved, result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task مجموع_فئات_مش_مطابق_أو_بالسالب_مرفوض()
+    {
+        using var scope = CreateScope();
+        await TestDataBuilder.ActAsAdminAsync(scope, Fixture);
+        var handler = scope.ServiceProvider.GetRequiredService<CompleteCashClosingHandler>();
+        foreach (var bad in new[]
+                 {
+                     new CashBreakdownDto(new[] { new CashDenominationDto(10m, 2) }, 0m, 0m),
+                     new CashBreakdownDto(new[] { new CashDenominationDto(10m, -1) }, 40m, 0m),
+                     new CashBreakdownDto(Array.Empty<CashDenominationDto>(), 40m, -10m),
+                     new CashBreakdownDto(null!, 30m, 0m),
+                 })
+        {
+            Assert.Equal("CashClosing.BreakdownInvalid", (await handler.HandleAsync(Count(30m, false, Guid.NewGuid(), bad), CancellationToken.None)).Error?.Code);
+        }
+    }
+
     private sealed class FakeImages : IImageStorageService
     {
         public Task<Result<string>> SaveAsWebPAsync(byte[] imageBytes, CancellationToken cancellationToken) => Task.FromResult(Result.Success("test/x.webp"));

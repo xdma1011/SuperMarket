@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -535,38 +537,96 @@ void main() {
     await close(t);
   });
 
-  testWidgets('تقفيل: نفس المفتاح لو انعاد بعد فشل', (t) async {
-    var fail = true;
-    server.extra['/cash-closings'] = (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'countedCash': 99.5});
+  Future<void> pressClose(WidgetTester t) async {
+    await t.pump(const Duration(milliseconds: 400)); // حركة إظهار الخانة المركّز عليها
+    await t.ensureVisible(find.byKey(const Key('close')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('close')));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 400));
+  }
+
+  Future<void> count(WidgetTester t, Map<String, String> fields) async {
+    for (final e in fields.entries) {
+      await t.ensureVisible(find.byKey(Key(e.key)));
+      await t.enterText(find.byKey(Key(e.key)), e.value);
+    }
+    await t.pump();
+  }
+
+  String total(WidgetTester t) => t.widget<Text>(find.byKey(const Key('countedTotal'))).data!;
+
+  for (final size in const [Size(360, 740), Size(1366, 768)]) {
+    testWidgets('تقفيل بالفئات: الجهاز بيجمع، نفس المفتاح بعد فشل، وبلا المتوقع ${size.width.toInt()}', (t) async {
+      var fail = true;
+      server.extra['/cash-closings'] = (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'countedCash': 189.75});
+      await open(t, size: size);
+      await t.tap(find.text('التقفيل'));
+      await t.pump(const Duration(milliseconds: 400));
+      await pressClose(t);
+      // Enter بينقل على الفئة اللي بعدها، مش على القائمة.
+      await t.enterText(find.byKey(const Key('note50')), '1');
+      await t.testTextInput.receiveAction(TextInputAction.next);
+      await t.pump();
+      expect(t.widget<EditableText>(find.descendant(of: find.byKey(const Key('note20')), matching: find.byType(EditableText))).focusNode.hasFocus, isTrue);
+      expect(server.bodies['/cash-closings'], isNull); // ولا خانة مكتوبة: ما بينبعت صفر بالغلط
+      await count(t, {'note50': '2', 'note20': '٣', 'note1': '4', 'coins': '5,75', 'coinBags': '20'});
+      expect(total(t), '189.750 د.أ');
+      await pressClose(t);
+      fail = false;
+      expect(total(t), '189.750 د.أ');
+      await pressClose(t);
+      final sent = server.bodies['/cash-closings']!;
+      expect(sent, hasLength(2));
+      expect(sent[0]['clientRequestId'], sent[1]['clientRequestId']);
+      expect(sent[1]['countedCash'], 189.75);
+      expect(sent[1]['breakdown']['notes'], contains(equals({'value': 20, 'count': 3})));
+      expect(sent[1]['breakdown']['coinBags'], 20);
+      expect(find.text('انحفظ التقفيل').hitTestable(), findsOneWidget); // ظاهرة فعلًا، مش فوق الشاشة
+      expect(find.text('189.750'), findsOneWidget);
+      for (final hidden in ['عجز', 'زيادة', 'المتوقّع']) {
+        expect(find.textContaining(hidden), findsNothing);
+      }
+      expect(find.text('مطابق'), findsNothing);
+      expect(total(t), '0.000 د.أ');
+      // اللي معه صلاحية مراجعة الفرق (صاحب المحل عالكاشير) بيشوفه.
+      server.extra['/cash-closings'] = (_) => reply({'expectedCash': 100, 'countedCash': 99.5, 'variance': -0.5});
+      await count(t, {'coins': '99.5'});
+      await pressClose(t);
+      expect(find.text('-0.500'), findsOneWidget);
+      await close(t);
+    });
+  }
+
+  testWidgets('تقفيل: فرق كبير بيطلب إعادة العدّ مرة وحدة، والخانات بتضل', (t) async {
+    server.extra['/cash-closings'] = (request) {
+      final r = jsonDecode(request.body);
+      return r['warnOnLargeDifference'] == true ? reply({'title': 'CashClosing.RecountNeeded', 'detail': 'في فرق كبير'}, 409) : reply({'countedCash': r['countedCash']});
+    };
     await open(t);
     await t.tap(find.text('التقفيل'));
     await t.pump(const Duration(milliseconds: 400));
-    await t.enterText(find.byKey(const Key('countedCash')), '99,5');
-    for (var i = 0; i < 2; i++) {
-      await t.tap(find.byKey(const Key('close')));
-      await t.pump(const Duration(milliseconds: 100));
-      await t.pump(const Duration(milliseconds: 100));
-      fail = false;
-    }
-    final sent = server.bodies['/cash-closings']!;
-    expect(sent, hasLength(2));
-    expect(sent[0]['clientRequestId'], sent[1]['clientRequestId']);
-    expect(sent[1]['countedCash'], 99.5);
-    // تقفيل أعمى: الكاشير بيشوف المعدود بس، وولا كلمة عن المتوقع أو "مطابق".
+    await count(t, {'note10': '30'});
+    await pressClose(t);
+    expect(find.text('عُدّ مرة تانية'), findsOneWidget);
+    await t.tap(find.byKey(const Key('dialogNo')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(total(t), '300.000 د.أ');
+    await count(t, {'note10': '3'});
+    await pressClose(t);
     expect(find.text('انحفظ التقفيل'), findsOneWidget);
-    expect(find.text('99.500'), findsOneWidget);
-    for (final hidden in ['عجز', 'زيادة', 'المتوقّع']) {
-      expect(find.textContaining(hidden), findsNothing);
-    }
-    expect(find.text('مطابق'), findsNothing);
-    // اللي معه صلاحية مراجعة الفرق (صاحب المحل عالكاشير) بيشوفه.
-    server.extra['/cash-closings'] = (_) => reply({'expectedCash': 100, 'countedCash': 99.5, 'variance': -0.5});
-    await t.enterText(find.byKey(const Key('countedCash')), '99.5');
-    await t.tap(find.byKey(const Key('close')));
-    await t.pump(const Duration(milliseconds: 100));
-    await t.pump(const Duration(milliseconds: 100));
-    expect(find.text('عجز'), findsOneWidget);
-    expect(find.text('-0.500'), findsOneWidget);
+    final sent = server.bodies['/cash-closings']!;
+    expect(sent.map((b) => (b['countedCash'], b['warnOnLargeDifference'])), [(300, true), (30, false)]);
+    expect(sent[0]['clientRequestId'], sent[1]['clientRequestId']);
+
+    // التقفيل اللي بعده بيرجع ينبّه، و"متأكد" بيقفّل فورًا بلا إعادة كتابة.
+    await count(t, {'note5': '40'});
+    await pressClose(t);
+    await t.tap(find.byKey(const Key('dialogYes')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(sent, hasLength(4));
+    expect(sent[3]['warnOnLargeDifference'], false);
+    expect(sent[3]['countedCash'], 200);
     await close(t);
   });
 }

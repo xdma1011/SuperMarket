@@ -39,7 +39,25 @@ public sealed record CompleteCashClosingCommand(
     int PendingSalesCount = 0,
     decimal PendingSalesAmount = 0m,
     // مفتاح المحاولة (§3.2): بيصير هو نفسه رقم التقفيل (Id)، فإعادة الإرسال بعد انقطاع بترجّع نفس التقفيل بدل ما تفتح وردية وهمية.
-    Guid? ClientRequestId = null);
+    Guid? ClientRequestId = null,
+    // العدّ بالفئات زي ما كتبه الكاشير (اختياري): بيوصل لصاحب المحل بالتنبيه عشان يطابقه وقت الاستلام. ما بيتخزّن.
+    CashBreakdownDto? Breakdown = null,
+    // أول محاولة من الكاشير: لو الفرق كبير، ما بنحفظ وبنطلب يعيد العدّ (CashClosing.RecountNeeded). المحاولة التانية بتتبعت بلاها وبتنحفظ
+    // مهما كان الفرق (§1.6). اللي ما بيبعتها (لوحة الإدارة، نسخة قديمة) سلوكه ما بيتغيّر.
+    bool WarnOnLargeDifference = false);
+
+public sealed record CashDenominationDto(decimal Value, int Count);
+
+/// <summary>ورق بالفئة والعدد، والفراطة وأكياس الفراطة كمبلغ بالدينار.</summary>
+public sealed record CashBreakdownDto(IReadOnlyList<CashDenominationDto> Notes, decimal Coins, decimal CoinBags)
+{
+    public decimal Total => Notes.Sum(n => n.Value * n.Count) + Coins + CoinBags;
+
+    public string Describe() => string.Join("، ", Notes.Where(n => n.Count > 0).OrderByDescending(n => n.Value)
+        .Select(n => $"{n.Value.ToString("0.###", global::System.Globalization.CultureInfo.InvariantCulture)}×{n.Count}")
+        .Concat(Coins > 0 ? [$"فراطة {Coins:0.000}"] : [])
+        .Concat(CoinBags > 0 ? [$"أكياس فراطة {CoinBags:0.000}"] : []));
+}
 
 public sealed record CompleteCashClosingDetailResponseDto(
     Guid PaymentMethodId,
@@ -86,6 +104,14 @@ public static class CashClosingSettingsKeys
     /// موجود أصلًا بالتقرير، بلا حاجة نضاعف الإشعار).
     /// </summary>
     public const string VarianceAlertThreshold = "CashClosing.VarianceAlertThreshold";
+
+    /// <summary>فرق (دينار) لو وصله الكاشير بنطلب منه يعيد العدّ مرة وحدة قبل الحفظ. 0 = تعطيل.</summary>
+    public const string RecountWarningAmount = "CashClosing.RecountWarningAmount";
+
+    public const decimal DefaultRecountWarningAmount = 20m;
+
+    /// <summary>كود الرد لما نطلب إعادة العدّ - تطبيق الكاشير بيعتمد عليه.</summary>
+    public const string RecountNeededCode = "CashClosing.RecountNeeded";
 }
 
 public static class CompleteCashClosingValidator
@@ -105,6 +131,13 @@ public static class CompleteCashClosingValidator
         if (command.CountedCash < 0)
         {
             return Error.Validation("CashClosing.CountedCashNegative", "المبلغ المعدود لا يمكن أن يكون سالبًا.");
+        }
+
+        if (command.Breakdown is { } breakdown
+            && (breakdown.Notes is null || breakdown.Notes.Any(n => n.Value <= 0 || n.Count < 0) || breakdown.Coins < 0 || breakdown.CoinBags < 0
+                || breakdown.Total != command.CountedCash))
+        {
+            return Error.Validation("CashClosing.BreakdownInvalid", "مجموع الفئات ما بيساوي المبلغ المعدود.");
         }
 
         if (command.ShiftNumber is < 1)
@@ -244,6 +277,11 @@ public sealed class CompleteCashClosingHandler
                 "CashClosing.BusinessDateInvalid", $"تاريخ التقفيل مش صحيح ({command.BusinessDate:yyyy-MM-dd}). اليوم {today:yyyy-MM-dd}."));
         }
 
+        var recountAmount = command.WarnOnLargeDifference
+            ? await _settingsProvider.GetDecimalAsync(CashClosingSettingsKeys.RecountWarningAmount, CashClosingSettingsKeys.DefaultRecountWarningAmount, cancellationToken)
+            : 0m;
+        var expectedAtWarning = 0m;
+
         // الفترة بتبلّش من آخر تقفيل، فتقفيلين بنفس اللحظة (كاشير وأدمن، بيومين أو ورديتين مختلفتين) كانوا يقروا نفس البداية وكل واحد يحسب
         // نفس المبيعات. القفل على صف ترقيم النقل للفرع: موجود لكل فرع من أول يوم، والبيع والإرجاع ما بيلمسوه (صف الفرع نفسه بيوقّف البيع).
         var saved = await _transactionalExecutor.ExecuteAsync<ClosingOutcome>(async ct =>
@@ -301,6 +339,16 @@ public sealed class CompleteCashClosingHandler
                 .ToListAsync(ct);
 
             var expectedCash = cashMovements.Sum(m => GetSignedDirection(m.MovementType) * m.Amount);
+
+            // صفر زيادة بالرقم، أو رزمة ما انعدّت. البيعات المعلّقة بتعمل زيادة طبيعية، فما بننبّه لو هي اللي بتفسّر الفرق.
+            var difference = command.CountedCash - expectedCash;
+            if (recountAmount > 0 && Math.Abs(difference) >= recountAmount && Math.Abs(difference - command.PendingSalesAmount) >= recountAmount)
+            {
+                expectedAtWarning = expectedCash;
+                // بلا أي تلميح: لا الرقم المتوقع، ولا مقدار الفرق، ولا إذا زايد أو ناقص (تقفيل أعمى).
+                return Result.Failure<ClosingOutcome>(Error.Conflict(
+                    CashClosingSettingsKeys.RecountNeededCode, "في فرق كبير. عُدّ الكاش مرة تانية وتأكد من الأرقام اللي كتبتها."));
+            }
 
             // === تحديد طرق الدفع اللي لازم تظهر بالتفصيل (Details) ===
             // الاتحاد بين: (أ) طرق الدفع الفعّالة حاليًا، و(ب) أي طريقة كان
@@ -413,6 +461,11 @@ public sealed class CompleteCashClosingHandler
         }, cancellationToken);
         if (saved.IsFailure)
         {
+            if (saved.Error!.Code == CashClosingSettingsKeys.RecountNeededCode)
+            {
+                await NotifyRecountAsync(command, expectedAtWarning, cancellationToken);
+            }
+
             return Result.Failure<CompleteCashClosingResponse>(saved.Error!);
         }
 
@@ -437,6 +490,7 @@ public sealed class CompleteCashClosingHandler
                 $"تقفيل صندوق — {(isDeficit ? "عجز" : "زيادة")} {Math.Abs(cashClosing.Variance):0.000}",
                 $"الفرع: {branchName}\nقفّل: {closedBy}\nاليوم: {command.BusinessDate:yyyy-MM-dd} - وردية {cashClosing.ShiftNumber}\n" +
                 $"المتوقع: {cashClosing.ExpectedCash:0.000} - المعدود: {cashClosing.CountedCash:0.000}" +
+                (BreakdownLine(command) is { } counted ? $"\n{counted}" : "") +
                 (isDeficit ? "" : "\nالزيادة ممكن تعني بيعات ما انسجّلت بفاتورة.") +
                 // بيعات لسه بطابور الكاشير لحظة التقفيل: مصاري بالدرج ما انحسبت بالمتوقع، فبتفسّر الزيادة هون
                 // وبتطلع عجز بالوردية الجاية لما توصل (بند 23) - بنذكرها عشان الفرق ما يبين اتهام لكاشير بريء.
@@ -448,13 +502,31 @@ public sealed class CompleteCashClosingHandler
                 link: "/cash-closings");
         }
 
-        await NotifyShiftWatchAsync(cashClosing, saved.Value.PreviousClosedAtUtc, cancellationToken);
+        await NotifyShiftWatchAsync(command, cashClosing, saved.Value.PreviousClosedAtUtc, cancellationToken);
 
         return Result.Success(saved.Value.Response);
     }
 
+    private static string? BreakdownLine(CompleteCashClosingCommand command) =>
+        command.Breakdown?.Describe() is { Length: > 0 } text ? $"العدّ بالفئات: {text}" : null;
+
+    /// <summary>
+    /// كل طلب إعادة عدّ بيوصل لصاحب المحل بالرقم الأول: غلطة طباعة بتبين غلطة، واللي بيجرّب أرقام ليعرف المتوقع بتبين محاولاته.
+    /// </summary>
+    private async Task NotifyRecountAsync(CompleteCashClosingCommand command, decimal expectedCash, CancellationToken cancellationToken)
+    {
+        var who = await AlertText.UserNameAsync(_context, _currentUser.UserId, cancellationToken);
+        var branch = await AlertText.BranchNameAsync(_context, command.BranchId, cancellationToken);
+        await _notificationDispatcher.NotifyAsync(
+            $"إعادة عدّ الصندوق — كتب {command.CountedCash:0.000}",
+            $"الفرع: {branch}\nالكاشير: {who}\nالمتوقع: {expectedCash:0.000}\n" +
+            (BreakdownLine(command) is { } counted ? $"{counted}\n" : "") +
+            "الفرق كبير، فطلبنا منه يعيد العدّ (بلا ما يعرف المتوقع). التقفيل لسا ما انحفظ. إذا تكررت بنفس الوردية، ممكن بيجرّب أرقام.",
+            cancellationToken, NotificationSeverity.Warning, link: "/cash-closings");
+    }
+
     /// <summary>التقفيل انحفظ: أي خطأ بالملخّص ما لازم يبين للكاشير كأن التقفيل فشل.</summary>
-    private async Task NotifyShiftWatchAsync(CashClosing closing, DateTime? previousClosedAtUtc, CancellationToken cancellationToken)
+    private async Task NotifyShiftWatchAsync(CompleteCashClosingCommand command, CashClosing closing, DateTime? previousClosedAtUtc, CancellationToken cancellationToken)
     {
         try
         {
@@ -469,7 +541,7 @@ public sealed class CompleteCashClosingHandler
             var branchName = await AlertText.BranchNameAsync(_context, closing.BranchId, cancellationToken);
             await _notificationDispatcher.NotifyAsync(
                 $"رقابة وردية — {closing.BusinessDate:yyyy-MM-dd} وردية {closing.ShiftNumber}",
-                $"الفرع: {branchName}\nقفّل: {closedBy}\n{watch.Message}",
+                $"الفرع: {branchName}\nقفّل: {closedBy}\n{(BreakdownLine(command) is { } counted ? counted + "\n" : "")}{watch.Message}",
                 cancellationToken, watch.Severity, link: "/cash-closings");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
