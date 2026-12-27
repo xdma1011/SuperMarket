@@ -10,7 +10,7 @@ import 'printer.dart';
 /// كل بيانات الكاشير: الأصناف على الجهاز، الساعة الموثوقة، وطابور البيعات. نفس قواعد كاشير ويندوز:
 /// البيعة بتنحفظ على الجهاز قبل أي إرسال، وبتضل بالطابور لحد ما السيرفر يأكدها، ونفس المفتاح بيمنع التكرار.
 class CashierStore extends ChangeNotifier {
-  static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.';
+  static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.', _cartKey = 'cart';
   static const syncEvery = Duration(seconds: 60);
 
   final ApiClient api;
@@ -69,6 +69,7 @@ class CashierStore extends ChangeNotifier {
     await printer.load();
     await _loadPending();
     await _loadHeld();
+    await _loadCart();
     waitingDrawerOpens = (await disk.keys(_drawerPrefix)).length;
     notifyListeners();
     _timer = Timer.periodic(syncEvery, (_) => sync());
@@ -239,8 +240,10 @@ class CashierStore extends ChangeNotifier {
       String? customerPhone,
       String? preparedOrderId,
       bool credit = false,
+      String? cartId,
       void Function()? onSaved}) async {
-    final soldAt = now(), id = newRequestId();
+    // البيعة بتاخد رقم سلتها: هيك بنعرف بعد انقطاع كهربا إن السلة المحفوظة انباعت أصلًا.
+    final soldAt = now(), id = cartId ?? newRequestId();
     final total = sumDec(lines.map((l) => l.total));
     final sale = PendingSale(
       id: id,
@@ -279,10 +282,67 @@ class CashierStore extends ChangeNotifier {
   /// رقم الفاتورة من رد السيرفر، للطباعة. بلا رد = أول 8 خانات من مفتاح البيعة.
   final _numbers = <String, String>{};
 
+  // ===== السلة المفتوحة: بتنحفظ مع كل تغيير، فانقطاع كهربا بنص الفاتورة ما بيضيّعها =====
+  /// سلة رجعت من آخر مرة، لحد ما الشاشة تاخدها.
+  HeldCart? _restored;
+  HeldCart? takeRestoredCart() {
+    final cart = _restored;
+    _restored = null;
+    return cart;
+  }
+
+  HeldCart? _cartNow;
+  String? _cartOnDisk;
+  bool _cartDirty = false;
+  Future<void>? _cartRun;
+
+  /// null = السلة فضيت. كتابات ورا بعض (مسح سريع) بتنجمع: آخر حالة هي اللي بتنكتب. ما بترمي: فشلها ما بيوقّف البيع.
+  Future<void> saveCart(HeldCart? cart) {
+    _cartNow = cart;
+    _cartDirty = true;
+    return _cartRun ??= _writeCart();
+  }
+
+  Future<void> _writeCart() async {
+    // لازم يخلص بعد ما saveCart تحفظ _cartRun: فشل فوري كان يخلّيه معلّق على كتابة منتهية للأبد.
+    await null;
+    try {
+      while (_cartDirty) {
+        _cartDirty = false;
+        final cart = _cartNow;
+        cart == null ? await disk.remove(_cartKey) : await disk.writeJson(_cartKey, cart);
+        _cartOnDisk = cart?.id;
+      }
+    } catch (e) {
+      debugPrint('cart: $e');
+    } finally {
+      _cartRun = null;
+    }
+  }
+
+  Future<void> _loadCart() async {
+    try {
+      final j = await disk.readJson(_cartKey);
+      if (j == null) return;
+      final cart = HeldCart.fromJson(j);
+      _cartOnDisk = cart.id;
+      // الكهربا قطعت بين حفظ البيعة ومسح سلتها: انباعت، ما بترجع.
+      if (pending.any((s) => s.id == cart.id)) return await saveCart(null);
+      // قطعت بنص تعليق أو استرجاع: نفس السلة بمكانين، بنخلّي وحدة.
+      for (final same in held.where((h) => h.id == cart.id).toList()) {
+        await release(same);
+      }
+      if (cart.lines.isNotEmpty) _restored = cart;
+    } catch (e) {
+      debugPrint('cart: $e'); // سلة تالفة ما بتمنع فتح الكاشير
+    }
+  }
+
   // ===== الفواتير المعلّقة =====
   Future<void> hold(HeldCart cart) async {
     await disk.writeJson('$_heldPrefix${cart.id}', cart);
     held = [...held, cart];
+    await saveCart(null);
     notifyListeners();
   }
 
@@ -298,6 +358,10 @@ class CashierStore extends ChangeNotifier {
       for (final key in await disk.keys(_heldPrefix))
         if (await disk.readJson(key) case final Map<String, dynamic> j) HeldCart.fromJson(j)
     ]..sort((a, b) => a.at.compareTo(b.at));
+    // انعلّقت عند انتهاء الجلسة وهي عم تنباع بنفس اللحظة: البيعة هي الصح.
+    for (final sold in held.where((h) => pending.any((s) => s.id == h.id)).toList()) {
+      await release(sold);
+    }
   }
 
   // ===== فتح الدرج بلا بيع: بينحفظ بوقته الفعلي أول، وبعدها بينبعت (نفس فكرة البيعة) =====
@@ -346,6 +410,11 @@ class CashierStore extends ChangeNotifier {
   Future<void> _send() async {
     for (final sale in [...pending]) {
       if (_disposed || api.session == null) return;
+      // البيعة ما بتنبعت (وبالتالي ما بتنشال من الطابور) وسلتها لسا على الجهاز: لو قطعت الكهربا هون كانت السلة بترجع وبتنباع مرة تانية.
+      if (_cartOnDisk == sale.id) {
+        await saveCart(_cartNow?.id == sale.id ? null : _cartNow);
+        if (_cartOnDisk == sale.id) return;
+      }
       try {
         final reply = await api.post('/sales', sale.payload);
         if (reply is Map && reply['invoiceNumber'] is String) _numbers[sale.id] = reply['invoiceNumber'];

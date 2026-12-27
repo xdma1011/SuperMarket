@@ -162,6 +162,47 @@ void main() {
       await close(t);
     });
 
+    testWidgets('انقطاع كهربا بنص السلة: بترجع نفسها، وبعد البيع ما بترجع', (t) async {
+      await open(t, size: desk);
+      await scan(t, '3*1001');
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.numpadAdd);
+      await t.pump(const Duration(milliseconds: 50));
+      final disk = DeviceStore(), cut = (await disk.read('cart'))!;
+      await close(t);
+      // الكهربا ما بتستنى التعليق اللي بيصير عند الإغلاق العادي: بنرجّع القرص زي لحظة الانقطاع.
+      for (final k in await disk.keys('held.')) {
+        await disk.remove(k);
+      }
+      await disk.write('cart', cut);
+      await open(t, size: desk);
+      expect(find.text('2,004.800 د.أ'), findsOneWidget);
+      expect(find.textContaining('رجعت السلة'), findsOneWidget);
+      await press(t, LogicalKeyboardKey.f12);
+      expect(server.sales, hasLength(1));
+      expect(await disk.read('cart'), isNull);
+      await close(t);
+      await open(t, size: desk);
+      expect(find.text('السلة فاضية'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('سلة ممسوحة أو معلّقة ما بترجع لحالها', (t) async {
+      await open(t, size: desk);
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.delete);
+      expect(await DeviceStore().read('cart'), isNull);
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.f8);
+      expect(await DeviceStore().read('cart'), isNull);
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(const Key('held-0')));
+      await settle(t);
+      expect(await DeviceStore().read('cart'), isNotNull, reason: 'المسترجعة صارت مفتوحة ومحفوظة');
+      expect(await DeviceStore().keys('held.'), isEmpty);
+      await close(t);
+    });
+
     testWidgets('انتهت الجلسة والسلة معبّاية: بتنحفظ بالمعلّقة', (t) async {
       await open(t, size: desk);
       await scan(t, '1002');

@@ -50,6 +50,41 @@ class _SaleScreenState extends State<SaleScreen> {
     FocusManager.instance.addEarlyKeyEventHandler(_onKey);
   }
 
+  /// رقم السلة: نفسه بالحفظ والتعليق والاسترجاع، وبيصير رقم البيعة.
+  String _cartId = newRequestId(), _savedCart = '';
+
+  /// كل تغيير بالشاشة بيمر من هون، فما في طريقة سطر ينضاف وينتسى حفظه.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _persist();
+  }
+
+  void _persist() {
+    final now = _cart.isEmpty ? '' : '$_cartId|$_phone|$_orderId|${_cart.map((l) => '${l.unit.id}:${l.quantity}').join(',')}';
+    if (now == _savedCart) return;
+    _savedCart = now;
+    _store.saveCart(_cart.isEmpty ? null : _asHeld());
+  }
+
+  void _load(HeldCart cart) {
+    _cart.addAll(cart.lines);
+    _phone = cart.customerPhone ?? '';
+    _orderId = cart.orderId;
+    _orderNote = cart.note;
+    _lastChange = null;
+  }
+
+  @override
+  void didUpdateWidget(SaleScreen old) {
+    super.didUpdateWidget(old);
+    final cart = _store.takeRestoredCart();
+    if (cart == null) return;
+    _cart.isEmpty ? _load(cart) : _store.hold(cart);
+    _message = ('رجعت السلة اللي كانت مفتوحة (${cart.at.toLocal().toString().substring(0, 16)}). تأكد إنها لنفس الزبون.', BannerKind.warning);
+    _persist();
+  }
+
   @override
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_onKey);
@@ -64,10 +99,11 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   HeldCart _asHeld() =>
-      HeldCart(id: newRequestId(), at: _store.now(), lines: [..._cart], customerPhone: _phone.isEmpty ? null : _phone, orderId: _orderId, note: _orderNote);
+      HeldCart(id: _cartId, at: _store.now(), lines: [..._cart], customerPhone: _phone.isEmpty ? null : _phone, orderId: _orderId, note: _orderNote);
 
   void _emptyCart() {
     _cart.clear();
+    _cartId = newRequestId();
     _received.clear();
     _phone = '';
     _orderId = _orderNote = null;
@@ -177,16 +213,14 @@ class _SaleScreenState extends State<SaleScreen> {
   Future<void> _resume() async {
     final cart = await pickHeld(context, _store);
     if (cart == null || !mounted || !await _makeRoom()) return _back();
-    await _store.release(cart);
-    if (!mounted) return;
     setState(() {
-      _cart.addAll(cart.lines);
-      _phone = cart.customerPhone ?? '';
-      _orderId = cart.orderId;
-      _orderNote = cart.note;
-      _lastChange = null;
+      _cartId = cart.id;
+      _load(cart);
       _message = ('رجعت الفاتورة المعلّقة.', BannerKind.success);
     });
+    // بتنكتب كسلة مفتوحة أول، وبعدها بتنشال من المعلّقة: ولا لحظة بتكون مش محفوظة.
+    await _store.saveCart(_asHeld());
+    await _store.release(cart);
     _back();
   }
 
@@ -383,6 +417,7 @@ class _SaleScreenState extends State<SaleScreen> {
         customerPhone: phone.isEmpty ? null : phone,
         preparedOrderId: _orderId,
         credit: credit,
+        cartId: _cartId,
         onSaved: () {
           // محفوظة = الزبون الجاي بيبلّش هلق. سيرفر بطيء بيكمّل بالخلفية بدل ما يوقّف الدور ويضيّع مسحات.
           saved = true;

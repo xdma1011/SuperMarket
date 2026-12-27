@@ -235,6 +235,64 @@ void main() {
     expect(splitRefund(d('7'), 'visa', [('cash', d('5')), ('visa', d('4'))]).map((r) => '${r.$1} ${r.$2}'), ['visa 4', 'cash 3']);
     expect(splitRefund(d('7'), 'visa', [('cash', d('9'))]).single.$1, 'visa', reason: 'السيرفر هو اللي بيحكم');
   });
+
+  group('السلة المفتوحة وانقطاع الكهربا', () {
+    HeldCart cart(CashierStore s, String id) {
+      final (p, u) = s.findBarcode('1001')!;
+      return HeldCart(id: id, at: s.now(), lines: [s.newLine(p, u, d('2'))!]);
+    }
+
+    test('قطعت بعد حفظ البيعة وقبل مسح السلة: ما بترجع وما بتنباع مرتين', () async {
+      final a = await open(closeAtEnd: false);
+      server.offline = true;
+      await a.saveCart(cart(a, 'c1-000000000'));
+      final snapshot = (await a.disk.read('cart'))!;
+      await a.sell(lines: cart(a, 'c1-000000000').lines, method: a.paymentMethods.first, paid: d('2.51'), cartId: 'c1-000000000');
+      a.dispose();
+      await a.disk.write('cart', snapshot);
+      server.offline = false;
+      final b = await open();
+      expect(b.takeRestoredCart(), isNull);
+      expect(await b.disk.read('cart'), isNull);
+      expect(server.sales.keys, ['c1-000000000']);
+    });
+
+    test('البيعة ما بتنبعت وسلتها لسا على الجهاز', () async {
+      final a = await open();
+      final disk = _StuckCart();
+      final s = CashierStore(a.api, disk: disk);
+      addTearDown(s.dispose);
+      await s.start();
+      await s.sync();
+      await s.saveCart(cart(s, 'c1-000000000'));
+      disk.stuck = true;
+      await s.sell(lines: cart(s, 'c1-000000000').lines, method: s.paymentMethods.first, paid: d('2.51'), cartId: 'c1-000000000', onSaved: () => s.saveCart(null));
+      expect(server.sales, isEmpty);
+      expect(s.pending, hasLength(1), reason: 'محفوظة وبتستنى');
+      disk.stuck = false;
+      await s.sendPending();
+      expect(server.sales.keys, ['c1-000000000']);
+      expect(await disk.read('cart'), isNull);
+    });
+
+    test('قطعت بنص تعليق أو استرجاع: وحدة بس بتضل', () async {
+      final a = await open();
+      final c = cart(a, 'c1-000000000');
+      await a.hold(c);
+      await a.disk.writeJson('cart', c);
+      final b = await open();
+      expect(b.held, isEmpty);
+      expect(b.takeRestoredCart()!.total, c.total);
+    });
+
+    test('سلة تالفة ما بتمنع الكاشير يفتح', () async {
+      final a = await open();
+      await a.disk.write('cart', '{"نص');
+      final b = await open();
+      expect(b.products, isNotEmpty);
+      expect(b.takeRestoredCart(), isNull);
+    });
+  });
 }
 
 class _FailingDisk extends DeviceStore {
@@ -243,4 +301,13 @@ class _FailingDisk extends DeviceStore {
   Future<void> remove(String key) => failRemove ? throw StateError('disk') : super.remove(key);
   @override
   Future<void> write(String key, String value) => failWrite ? throw StateError('disk') : super.write(key, value);
+}
+
+/// قرص ما بيقدر يلمس ملف السلة.
+class _StuckCart extends DeviceStore {
+  bool stuck = false;
+  @override
+  Future<void> remove(String key) => stuck && key == 'cart' ? throw StateError('ممسوك') : super.remove(key);
+  @override
+  Future<void> write(String key, String value) => stuck && key == 'cart' ? throw StateError('ممسوك') : super.write(key, value);
 }
