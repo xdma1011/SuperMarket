@@ -31,9 +31,22 @@ void main() {
 
   test('كتابات متزامنة لنفس المفتاح: قيمة كاملة وحدة', () async {
     final files = DiskFiles(dir);
-    await Future.wait([for (var i = 0; i < 50; i++) files.write('k', '$i' * 5000)]);
+    await Future.wait([
+      for (var i = 0; i < 50; i++) ...[files.write('k', '$i' * 5000), files.read('k')]
+    ]);
     final value = (await files.read('k'))!;
-    expect([for (var i = 0; i < 50; i++) '$i' * 5000], contains(value));
+    expect(value, '49' * 5000, reason: 'آخر كتابة هي اللي بتضل');
     expect(dir.listSync(), hasLength(1));
+  });
+
+  test('ملف ماسكه برنامج تاني لحظات: الكتابة بتستنى وبتنجح', () async {
+    final files = DiskFiles(dir);
+    await files.write('k', 'قديم');
+    final held = await File('${dir.path}/k.json').open();
+    final writing = files.write('k', 'جديد');
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await held.close();
+    await writing;
+    expect(await files.read('k'), 'جديد');
   });
 }

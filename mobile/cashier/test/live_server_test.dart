@@ -51,7 +51,7 @@ void main() {
   test('بيع وإرجاع وتقفيل: الكاشير = السيرفر بالفلس', skip: _run ? false : 'بدّه سيرفر شغّال', timeout: const Timeout(Duration(minutes: 5)), () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     HttpOverrides.global = null;
-    freshDevice(signedIn: false);
+    freshDevice(signedIn: false, server: ApiClient.builtInUrl);
     final random = Random(_seed), tag = '${DateTime.now().microsecondsSinceEpoch}$_seed';
     final admin = _Admin();
     await admin.login();
@@ -98,6 +98,7 @@ void main() {
 
     final net = _FlakyClient(random);
     final api = ApiClient(appType: 'Cashier', clientName: 'CashierMobile', httpClient: net);
+    await api.restore();
     await api.login('m$tag', 'Fake-Cash-12345');
     final store = CashierStore(api);
     addTearDown(store.dispose);
