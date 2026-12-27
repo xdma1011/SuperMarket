@@ -19,7 +19,7 @@
 - `--dart-define=API_BASE_URL=...` وقت البناء = عنوان جاهز، والتطبيق ما بيسأل.
 
 ## كاشير ويندوز
-- ملف `SupermarketCashier.exe` بينبني لحاله على GitHub مع كل تعديل (Actions ← Cashier for Windows ← Artifacts)، أو من `run\13-mobile-apps.bat` خيار 9.
+- ملف `SupermarketCashier.exe` بينبني على GitHub بتشغيل يدوي (Actions ← Cashier for Windows ← Run workflow، والملف تحت Artifacts)، أو من `run\13-mobile-apps.bat` خيار 9.
 - البيانات بـ`%LOCALAPPDATA%\SupermarketCashier`: ملف لكل بيعة معلّقة بكتابة ذرّية (`DiskFiles`). **لا تمسح المجلد قبل ما تفضى "بالانتظار".**
 - لينوكس (`flutter run -d linux`) للفحص بس.
 - الفاتورة بتنطبع **صورة** (`receipt.dart`)، فالعربي ما بيعتمد على موديل الطابعة. شبكة (9100) أو USB (اسم الطابعة بويندوز)، والدرج نبضة من الطابعة.

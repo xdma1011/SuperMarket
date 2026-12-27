@@ -2,10 +2,8 @@
 name: Cashier for Windows
 
 on:
+  # يدوي بس، عمدًا: GitHub بيبعت إيميل مع كل تشغيلة بتفشل، وصاحب المشروع ما بدّه إيميلات. لا ترجّع push هون بلا إذنه.
   workflow_dispatch:
-  push:
-    branches: [main, 'claude/**']
-    paths: ['mobile/core/**', 'mobile/cashier/**', '.github/workflows/cashier-windows.yml']
 
 permissions:
   contents: read
