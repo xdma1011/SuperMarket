@@ -43,3 +43,5 @@
 ## الاختبارات
 `flutter test` بكل مجلد. ضد سيرفر اختبار شغّال (بنت بيقطع كل شوي):
 `flutter test test/live_server_test.dart --dart-define=RUN_API_TESTS=true --dart-define=API_BASE_URL=... --dart-define=ADMIN_PASSWORD=... --dart-define=SALES=300`
+
+انقطاع نت طويل (نفس الخيارات): `test/live_outage_test.dart`.

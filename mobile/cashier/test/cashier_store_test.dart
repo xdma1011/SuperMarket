@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:spkt_core/spkt_core.dart';
 import 'package:supermarket_cashier_mobile/src/cashier_store.dart';
@@ -292,6 +293,25 @@ void main() {
       expect(b.products, isNotEmpty);
       expect(b.takeRestoredCart(), isNull);
     });
+  });
+
+  test('بيعة بلا نت بعد ما التلفون نام: وقتها الفعلي، والكمبيوتر ما بيتأثر بساعته', () async {
+    for (final (platform, slept) in [(TargetPlatform.android, true), (TargetPlatform.windows, false)]) {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      freshDevice();
+      final server = FakeServer();
+      var device = DateTime.utc(2020); // ساعة جهاز غلط أصلًا: المهم الفرق عنها
+      final store = CashierStore(await signedInClient(server.client), deviceClock: () => device);
+      await store.start();
+      await store.sync();
+      server.offline = true;
+      device = device.add(const Duration(hours: 2)); // العدّاد (Stopwatch) ما تحرّك
+      expect(store.now().difference(server.utcNow).inMinutes, slept ? 120 : 0);
+      device = device.subtract(const Duration(hours: 5)); // حدا رجّع ساعة الجهاز: ما بنرجع لورا
+      expect(store.now().isBefore(server.utcNow), isFalse);
+      store.dispose();
+    }
   });
 }
 

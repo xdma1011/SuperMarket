@@ -16,7 +16,10 @@ class CashierStore extends ChangeNotifier {
   final ApiClient api;
   final DeviceStore disk;
   late final printer = ReceiptPrinter(disk);
-  CashierStore(this.api, {DeviceStore? disk}) : disk = disk ?? DeviceStore();
+  final DateTime Function() _deviceClock;
+  CashierStore(this.api, {DeviceStore? disk, DateTime Function()? deviceClock})
+      : disk = disk ?? DeviceStore(),
+        _deviceClock = deviceClock ?? DateTime.now;
 
   List<Product> products = [];
   final _byBarcode = <String, (Product, ProductUnit)>{};
@@ -45,7 +48,11 @@ class CashierStore extends ChangeNotifier {
   DateTime _highWater = DateTime.utc(2000);
 
   DateTime now() {
-    final t = _serverAtSync?.add(_sinceSync.elapsed) ?? DateTime.now().toUtc().add(_offset);
+    final byDevice = _deviceClock().toUtc().add(_offset);
+    var t = _serverAtSync?.add(_sinceSync.elapsed) ?? byDevice;
+    // عدّاد أندرويد بيوقف والتلفون نايم: بيعة بلا نت بعد نومة ساعتين كانت بتنختم بوقت أقدم بساعتين. على الكمبيوتر العدّاد بيكمّل، فما بنلمس ساعته.
+    // ساعة تلفون مقدَّمة بالقصد ما بتفيد: وقت بعد الوصول السيرفر بيرفضه وبيعلّم البيعة (SaleTimeRules).
+    if (defaultTargetPlatform == TargetPlatform.android && byDevice.isAfter(t.add(const Duration(minutes: 1)))) t = byDevice;
     return t.isBefore(_highWater) ? _highWater : t;
   }
 
@@ -154,7 +161,7 @@ class CashierStore extends ChangeNotifier {
       _sinceSync
         ..reset()
         ..start();
-      _offset = server.difference(DateTime.now().toUtc());
+      _offset = server.difference(_deviceClock().toUtc());
       _highWater = server;
       await _saveClock();
       online = true;
