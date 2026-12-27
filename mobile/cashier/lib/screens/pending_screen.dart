@@ -33,20 +33,27 @@ class PendingScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     if (store.pending.isEmpty) return const EmptyState(icon: Icons.cloud_done_outlined, title: 'ما في بيعات معلّقة', message: 'كل البيعات وصلت للسيرفر.');
     return ListView(padding: const EdgeInsets.all(12), children: [
-      AmountRow('${store.pending.length} بيعة لسا ما وصلت للسيرفر', sumDec(store.pending.map((s) => s.total)).money, strong: true),
-      const SizedBox(height: 8),
+      HeroCard(
+        label: '${store.pending.length} بيعة لسا ما وصلت للسيرفر',
+        value: sumDec(store.pending.map((s) => s.total)).money,
+        footer: FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppColors.accent, minimumSize: const Size.fromHeight(48)),
+            onPressed: store.sendPending,
+            child: const Text('ابعتهم هلق')),
+      ),
+      const SizedBox(height: 12),
       for (final s in store.pending)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Panel(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               AmountRow(s.soldAt.toLocal().toString().substring(0, 16), s.total.money, strong: true),
+              if (s.rejected) const Align(alignment: AlignmentDirectional.centerStart, child: Pill('مرفوضة', tone: Tone.red, icon: Icons.block)),
               if (s.lastError != null) Text(s.lastError!, style: TextStyle(color: s.rejected ? AppColors.red : AppColors.ink2)),
               if (s.rejected) Align(alignment: AlignmentDirectional.centerEnd, child: TextButton(onPressed: () => _discard(context, s), child: const Text('حذف'))),
             ]),
           ),
         ),
-      OutlinedButton(onPressed: store.sendPending, child: const Text('ابعتهم هلق')),
     ]);
   }
 }

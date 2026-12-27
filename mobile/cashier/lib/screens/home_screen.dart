@@ -61,8 +61,8 @@ class _HomeScreenState extends State<HomeScreen> {
               title: Text(widget.api.session?.fullName ?? '', overflow: TextOverflow.ellipsis),
               actions: [
                 Center(
-                  child: Text(_store.syncing ? 'جارٍ المزامنة' : (_store.online ? 'متصل' : 'بلا نت'),
-                      style: TextStyle(fontSize: 13, color: _store.online ? AppColors.green : AppColors.amber)),
+                  child: Pill(_store.syncing ? 'جارٍ المزامنة' : (_store.online ? 'متصل' : 'بلا نت'),
+                      tone: _store.online ? Tone.green : Tone.amber, icon: _store.online ? Icons.cloud_done_outlined : Icons.cloud_off_outlined),
                 ),
                 IconButton(tooltip: 'مزامنة الآن', onPressed: _store.syncing ? null : _store.sync, icon: const Icon(Icons.sync)),
                 IconButton(tooltip: 'خروج', onPressed: _logout, icon: const Icon(Icons.logout)),
@@ -86,10 +86,10 @@ class _HomeScreenState extends State<HomeScreen> {
               selectedIndex: _tab,
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: [
-                const NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), label: 'بيع'),
-                const NavigationDestination(icon: Icon(Icons.assignment_return_outlined), label: 'إرجاع'),
+                const NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), selectedIcon: Icon(Icons.shopping_cart), label: 'بيع'),
+                const NavigationDestination(icon: Icon(Icons.assignment_return_outlined), selectedIcon: Icon(Icons.assignment_return), label: 'إرجاع'),
                 NavigationDestination(icon: Badge(isLabelVisible: waiting > 0, label: Text('$waiting'), child: const Icon(Icons.cloud_upload_outlined)), label: 'المعلّقة'),
-                const NavigationDestination(icon: Icon(Icons.lock_outline), label: 'التقفيل'),
+                const NavigationDestination(icon: Icon(Icons.lock_outline), selectedIcon: Icon(Icons.lock), label: 'التقفيل'),
               ],
             ),
           );

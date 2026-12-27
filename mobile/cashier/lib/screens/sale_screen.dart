@@ -21,6 +21,9 @@ class _SaleScreenState extends State<SaleScreen> {
   bool _busy = false;
   (String, BannerKind)? _message;
 
+  /// الباقي للزبون من آخر بيعة: بيضل ظاهر لحد أول صنف بالبيعة الجاية (كان يختفي لحظة الحفظ).
+  (Dec, Dec)? _lastChange;
+
   CashierStore get _store => widget.store;
   Dec get _total => sumDec(_cart.map((l) => l.total));
   PaymentMethod? get _chosen =>
@@ -90,6 +93,7 @@ class _SaleScreenState extends State<SaleScreen> {
       _search.clear();
       _results = [];
       _message = null;
+      _lastChange = null;
     });
   }
 
@@ -130,6 +134,8 @@ class _SaleScreenState extends State<SaleScreen> {
     try {
       final sent = await _store.sell(lines: [..._cart], method: method, paid: paid, customerId: customerId, credit: credit);
       if (!mounted) return;
+      final received = Dec.tryParseInput(_received.text);
+      _lastChange = !credit && received != null && received > total ? (received, received - total) : null;
       _cart.clear();
       _received.clear();
       final what = credit ? 'تم البيع بالدين لـ$customerName' : 'تم البيع';
@@ -208,9 +214,26 @@ class _SaleScreenState extends State<SaleScreen> {
         final wide = box.maxWidth >= 820;
         final items = _itemsPane();
         if (wide) {
-          return Row(children: [Expanded(child: items), SizedBox(width: 380, child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: _payPane(true)))]);
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: items),
+            SizedBox(width: 400, child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 8, 4, 16), child: Panel(padding: const EdgeInsets.all(20), child: _payPane(true)))),
+          ]);
         }
-        return Column(children: [Expanded(child: items), Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: _payPane(false))]);
+        return Column(children: [
+          Expanded(child: items),
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              boxShadow: [BoxShadow(color: Color(0x1F2B211B), blurRadius: 18, offset: Offset(0, -4))],
+            ),
+            // مع الكيبورد المفتوح المكان بيضيق: لوحة الدفع بتنزلق، وحقل البحث بيضل ظاهر.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: (box.maxHeight - 80).clamp(0, double.infinity).toDouble()),
+              child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 10), child: _payPane(false)),
+            ),
+          ),
+        ]);
       });
 
   Widget _itemsPane() => Column(children: [
@@ -229,111 +252,245 @@ class _SaleScreenState extends State<SaleScreen> {
             decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'باركود أو اسم الصنف'),
           ),
         ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: box.maxHeight),
+                child: SingleChildScrollView(child: Column(children: [
         if (_message != null) Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: MessageBanner(_message!.$1, kind: _message!.$2)),
+        if (_lastChange != null) Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: _changeCard(_lastChange!)),
         if (_store.syncError != null && _store.products.isEmpty)
           Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8), child: MessageBanner(_store.syncError!, kind: BannerKind.warning)),
-        Expanded(child: _results.isNotEmpty ? _resultsList() : _cartList()),
+                ])),
+              ),
+              Expanded(child: _results.isNotEmpty ? _resultsList() : _cartList()),
+            ]),
+          ),
+        ),
       ]);
 
-  Widget _resultsList() => ListView.separated(
-        itemCount: _results.length,
-        separatorBuilder: (_, __) => const Divider(),
-        itemBuilder: (context, i) {
-          final p = _results[i];
-          final promo = p.promotionAt(_store.now());
-          return ListTile(
-            title: Text(p.name),
-            subtitle: promo == null ? null : Text('عرض: ${promo.title}', style: const TextStyle(color: AppColors.green)),
-            trailing: Text(p.price.money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            onTap: () => _pick(p),
-          );
-        },
+  Widget _changeCard((Dec, Dec) c) => HeroCard(
+        label: 'رجّع للزبون',
+        value: c.$2.money,
+        colors: HeroCard.good,
+        badge: Pill('استلمت \u2066${c.$1.money}\u2069', tone: Tone.green),
       );
+
+  static Tone _toneOf(Product p) => const [Tone.accent, Tone.green, Tone.blue, Tone.amber][p.name.hashCode.abs() % 4];
+
+  Widget _resultsList() => ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        itemCount: _results.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (context, i) => _productTile(_results[i]),
+      );
+
+  Widget _productTile(Product p) {
+    final promo = p.promotionAt(_store.now());
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _pick(p),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(children: [
+            Initial(p.name, tone: _toneOf(p)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (promo != null) Padding(padding: const EdgeInsets.only(top: 4), child: Pill(promo.title, tone: Tone.green, icon: Icons.local_offer_outlined)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Text(p.price.money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.accent)),
+            const SizedBox(width: 8),
+            const Icon(Icons.add_circle, color: AppColors.accent),
+          ]),
+        ),
+      ),
+    );
+  }
 
   Widget _cartList() {
     if (_cart.isEmpty) {
-      return EmptyState(
+      final now = _store.now();
+      final offers = _store.products.where((p) => p.available && p.promotionAt(now) != null).take(20).toList();
+      final empty = EmptyState(
           icon: Icons.shopping_cart_outlined,
           title: 'السلة فاضية',
           message: _store.products.isEmpty ? 'الأصناف لسا ما نزلت على الجهاز. لازم مزامنة مرة وحدة مع نت.' : 'امسح باركود أو اكتب اسم الصنف.');
+      if (offers.isEmpty) return empty;
+      return ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), children: [
+        empty,
+        const SectionTitle('أصناف عليها عرض'),
+        const SizedBox(height: 8),
+        for (final p in offers) Padding(padding: const EdgeInsets.only(bottom: 8), child: _productTile(p)),
+      ]);
     }
     return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       itemCount: _cart.length,
-      separatorBuilder: (_, __) => const Divider(),
-      itemBuilder: (context, i) {
-        final l = _cart[i];
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l.product.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text('${l.unit.name} × ${l.unitPrice.money}', style: const TextStyle(fontSize: 13, color: AppColors.ink2)),
-                if (l.promotionAmount.isPositive)
-                  Text('عرض ${l.promotion!.title}: وفّر ${l.promotionAmount.money}', style: const TextStyle(fontSize: 13, color: AppColors.green)),
-                if (l.overStock) const Text('أكتر من الكمية المسجّلة. بتنباع وبتتراجع.', style: TextStyle(fontSize: 13, color: AppColors.amber)),
-              ]),
-            ),
-            IconButton(tooltip: 'نقّص', onPressed: _busy ? null : () => _step(l, -Dec.one), icon: Icon(l.quantity > Dec.one ? Icons.remove : Icons.delete_outline)),
-            InkWell(
-              onTap: _busy ? null : () => _editQuantity(l),
-              child: Container(
-                  constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
-                  alignment: Alignment.center,
-                  child: Text('${l.quantity}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
-            ),
-            IconButton(tooltip: 'زيد', onPressed: _busy ? null : () => _step(l, Dec.one), icon: const Icon(Icons.add)),
-            SizedBox(
-                width: 78,
-                child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Text(l.total.money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)))),
-          ]),
-        );
-      },
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, i) => _cartLine(_cart[i]),
     );
   }
+
+  Widget _cartLine(CartLine l) => Panel(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Text(l.product.name, style: const TextStyle(fontWeight: FontWeight.w700))),
+            const SizedBox(width: 12),
+            Text(l.total.money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(child: Text('${l.unit.name} × ${l.unitPrice.money}', style: const TextStyle(fontSize: 13, color: AppColors.ink2))),
+            DecoratedBox(
+              decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(14)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                    tooltip: 'نقّص', color: AppColors.accent, onPressed: _busy ? null : () => _step(l, -Dec.one), icon: Icon(l.quantity > Dec.one ? Icons.remove : Icons.delete_outline, size: 22)),
+                InkWell(
+                  onTap: _busy ? null : () => _editQuantity(l),
+                  child: Container(
+                      constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+                      alignment: Alignment.center,
+                      child: Text('${l.quantity}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.accent))),
+                ),
+                IconButton(tooltip: 'زيد', color: AppColors.accent, onPressed: _busy ? null : () => _step(l, Dec.one), icon: const Icon(Icons.add, size: 22)),
+              ]),
+            ),
+          ]),
+          if (l.promotionAmount.isPositive || l.overStock)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                if (l.promotionAmount.isPositive) Pill('عرض ${l.promotion!.title}: وفّر ${l.promotionAmount.money}', tone: Tone.green, icon: Icons.local_offer_outlined),
+                if (l.overStock) const Pill('أكتر من الكمية المسجّلة. بتنباع وبتتراجع.', tone: Tone.amber, icon: Icons.info_outline),
+              ]),
+            ),
+        ]),
+      );
+
+  /// المبلغ بالزبط، وأقرب أوراق نقد أكبر منه. كبسة وحدة بدل كتابة.
+  List<Dec> _quickCash(Dec total) => [
+        total,
+        for (final note in const ['1', '5', '10', '20', '50', '100'])
+          if (Dec.parse(note) > total) Dec.parse(note),
+      ].take(4).toList();
+
+  static IconData _methodIcon(PaymentMethod m) => m.isCash ? Icons.payments_outlined : (m.title == 'فيزا' ? Icons.credit_card : Icons.phone_iphone);
 
   Widget _payPane(bool wide) {
     final total = _total, received = Dec.tryParseInput(_received.text), chosen = _chosen;
     final change = received == null ? null : received - total;
     final canSell = _cart.isNotEmpty && !_busy;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Text('الإجمالي', style: TextStyle(fontSize: 16)),
-        Text('${total.money} د.أ', key: const Key('total'), style: TextStyle(fontSize: wide ? 32 : 24, fontWeight: FontWeight.w700, color: AppColors.accent)),
-      ]),
-      const SizedBox(height: 8),
-      Row(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Expanded(
-          child: Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final m in _store.paymentMethods)
-              ChoiceChip(
-                  label: Text(m.title),
-                  selected: m.id == chosen?.id,
-                  labelStyle: TextStyle(fontFamily: 'packages/spkt_core/NotoSansArabic', color: m.id == chosen?.id ? Colors.white : AppColors.ink),
-                  onSelected: (_) => setState(() => _method = m)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('الإجمالي', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            Text(_cart.isEmpty ? 'ما في أصناف' : '${_cart.length} صنف', style: const TextStyle(fontSize: 13, color: AppColors.ink2)),
           ]),
         ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 130,
-          child: TextField(
-              key: const Key('received'),
-              controller: _received,
-              onChanged: (_) => setState(() {}),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'المستلم', isDense: true)),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 2,
+          child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text('${total.money} د.أ', key: const Key('total'), style: TextStyle(fontSize: wide ? 36 : 28, height: 1.3, fontWeight: FontWeight.w700, color: AppColors.accent))),
         ),
       ]),
-      if (change != null && _cart.isNotEmpty) AmountRow(change.isNegative ? 'ناقص' : 'الباقي للزبون', (change.isNegative ? -change : change).money, strong: true, color: change.isNegative ? AppColors.red : AppColors.green),
-      const SizedBox(height: 8),
+      SizedBox(height: wide ? 16 : 8),
       Row(children: [
-        Expanded(flex: 2, child: FilledButton(key: const Key('complete'), onPressed: canSell ? _complete : null, child: Text(_busy ? 'جارٍ الحفظ…' : 'إتمام البيع'))),
+        for (final (i, m) in _store.paymentMethods.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: _methodButton(m, m.id == chosen?.id))],
+      ]),
+      if (_cart.isNotEmpty) ...[
+        SizedBox(height: wide ? 16 : 8),
+        Row(children: [
+          SizedBox(
+            width: 116,
+            child: TextField(
+                key: const Key('received'),
+                controller: _received,
+                onChanged: (_) => setState(() {}),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'المستلم', isDense: true, fillColor: AppColors.background)),
+          ),
+          if (chosen?.isCash ?? false) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (final (i, amount) in _quickCash(total).indexed)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: ActionChip(
+                        key: Key('quick-$i'),
+                        label: Text(i == 0 ? 'بالزبط' : '$amount'),
+                        labelStyle: const TextStyle(fontFamily: 'packages/spkt_core/NotoSansArabic', fontWeight: FontWeight.w700, color: AppColors.ink),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                        onPressed: () => setState(() => _received.text = '$amount'),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+          ],
+        ]),
+        if (change != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(color: change.isNegative ? AppColors.redSoft : AppColors.greenSoft, borderRadius: BorderRadius.circular(12)),
+            child: AmountRow(change.isNegative ? 'ناقص' : 'الباقي للزبون', (change.isNegative ? -change : change).money, strong: true, color: change.isNegative ? AppColors.red : AppColors.green),
+          ),
+        ],
+      ],
+      SizedBox(height: wide ? 20 : 10),
+      Row(children: [
+        Expanded(
+            flex: 2,
+            child: FilledButton(
+                key: const Key('complete'),
+                onPressed: canSell ? _complete : null,
+                child: _busy
+                    ? const Text('جارٍ الحفظ…')
+                    : const Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.check_circle_outline, size: 22),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('إتمام البيع', overflow: TextOverflow.ellipsis)),
+                      ]))),
         const SizedBox(width: 8),
-        Expanded(child: OutlinedButton(key: const Key('credit'), onPressed: canSell ? _credit : null, child: const Text('بالدين'))),
+        Expanded(child: OutlinedButton(key: const Key('credit'), onPressed: canSell ? _credit : null, child: const Text('بالدين', maxLines: 1, overflow: TextOverflow.ellipsis))),
       ]),
     ]);
   }
+
+  Widget _methodButton(PaymentMethod m, bool selected) => Semantics(
+        selected: selected,
+        child: Material(
+          color: selected ? AppColors.accentSoft : AppColors.background,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: selected ? AppColors.accent : AppColors.line, width: selected ? 1.6 : 1)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _method = m),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(_methodIcon(m), size: 20, color: selected ? AppColors.accent : AppColors.ink2),
+                const SizedBox(width: 6),
+                Flexible(
+                    child: Text(m.title,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.w400, color: selected ? AppColors.accent : AppColors.ink))),
+              ]),
+            ),
+          ),
+        ),
+      );
 }

@@ -92,21 +92,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
-              Panel(
+              BrandCard(
                 child: Row(children: [
-                  const CircleAvatar(radius: 26, backgroundColor: AppColors.accentSoft, child: Icon(Icons.person, color: AppColors.accent, size: 28)),
+                  const CircleAvatar(radius: 26, backgroundColor: Color(0x2EFFFFFF), child: Icon(Icons.person, color: Colors.white, size: 28)),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text('رقمك', style: TextStyle(color: AppColors.ink2, fontSize: 12.5)),
-                      Text(phone ?? '-', textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                      const Text('رقمك', style: TextStyle(fontSize: 12.5)),
+                      FittedBox(
+                          fit: BoxFit.scaleDown, child: Text(phone ?? '-', textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700))),
                     ]),
                   ),
-                  if (_loyaltyBalance != null)
-                    Column(children: [
-                      Text('$_loyaltyBalance', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.accent)),
-                      const Text('نقاطك', style: TextStyle(color: AppColors.ink2, fontSize: 12.5)),
-                    ]),
+                  if (_loyaltyBalance != null) ...[
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(14)),
+                      child: Column(children: [
+                        Text('$_loyaltyBalance', style: const TextStyle(fontSize: 22, height: 1.3, fontWeight: FontWeight.w700)),
+                        const Text('نقاطك', style: TextStyle(fontSize: 12.5)),
+                      ]),
+                    ),
+                  ],
                 ]),
               ),
               const SizedBox(height: 12),

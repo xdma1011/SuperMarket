@@ -71,6 +71,42 @@ void main() {
     });
   }
 
+  testWidgets('مبلغ سريع: الباقي للزبون بيضل ظاهر بعد البيع لحد البيعة الجاية', (t) async {
+    await open(t);
+    await scan(t, '1002');
+    await t.ensureVisible(find.byKey(const Key('quick-1')));
+    await t.tap(find.byKey(const Key('quick-1')));
+    await t.pump();
+    expect(find.text('2.600'), findsOneWidget, reason: '5 − 2.400');
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(server.sales.values.single['payments'][0]['amount'], 2.4, reason: 'بينبعت مبلغ الفاتورة مش المستلم');
+    expect(find.text('رجّع للزبون'), findsOneWidget);
+    expect(find.text('2.600'), findsOneWidget);
+    await scan(t, '1002');
+    expect(find.text('رجّع للزبون'), findsNothing);
+    await close(t);
+  });
+
+  testWidgets('الكيبورد مفتوح على تلفون صغير بخط كبير: بلا Overflow وزر البيع بينوصل', (t) async {
+    await open(t, text: 1.3);
+    await scan(t, '1002');
+    t.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await t.enterText(find.byKey(const Key('received')), '5');
+    await t.pump(const Duration(milliseconds: 300));
+    expect(t.takeException(), isNull);
+    await t.ensureVisible(find.byKey(const Key('complete')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(server.sales, hasLength(1));
+    expect(find.text('رجّع للزبون'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await close(t);
+  });
+
   testWidgets('كبستين سريعات على إتمام البيع = بيعة وحدة', (t) async {
     await open(t);
     await scan(t, '1002');

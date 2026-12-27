@@ -19,12 +19,33 @@ void main() {
     return switch (p) {
       '/branches' => {'items': [{'id': 'b1', 'name': 'الفرع الرئيسي', 'isActive': true}, {'id': 'b2', 'name': 'فرع اسمه طويل كتير كتير كتير كتير جدًا', 'isActive': true}]},
       '/system/time-settings' => {'currentOffsetMinutes': 180, 'localNow': '2027-01-01T00:30:00.1234567'},
-      '/reports/sales/summary' => {'period': {'invoiceCount': 401, 'totalSales': 19913.347, 'totalReturnedAmount': 1178.245, 'netRevenue': 18735.102}},
-      '/cash-closings' => {'items': [{'businessDate': '2026-12-24', 'shiftNumber': 1, 'variance': -99.463}]},
+      '/reports/sales/summary' => {
+          'period': {'invoiceCount': 401, 'totalSales': 19913.347, 'totalReturnedAmount': 1178.245, 'netRevenue': 18735.102, 'totalDiscounts': 12.5}, //
+          'netRevenueChangePercent': u.queryParameters.containsKey('compareFromUtc') ? -12.345 : null,
+        },
+      '/reports/sales/voided' => {
+          'totalCount': 1, //
+          'items': [{'invoiceNumber': 'SI-77', 'voidedByUsername': 'كاشير ١', 'voidReason': 'CustomerCancelled', 'voidedAtUtc': '2026-12-31T21:10:00', 'totalAmount': 8.25}],
+        },
+      '/reports/returns/recent' || '/reports/discounts/manual' => {'totalCount': 0, 'items': <Object>[]},
+      '/reports/cashiers/drawer-opens' => {
+          'totalCount': 2, //
+          'items': [
+            {'username': 'أ', 'openCount': 3, 'withoutReasonCount': 2, 'recentReasons': null, 'lastOpenedAtUtc': '2026-12-31T21:10:00'},
+            {'username': 'ب', 'openCount': 4, 'withoutReasonCount': 0, 'recentReasons': 'صرف', 'lastOpenedAtUtc': '2026-12-31T21:10:00'},
+          ],
+        },
+      '/cash-closings' => {
+          'items': [
+            {'businessDate': '2026-12-31', 'shiftNumber': 2, 'variance': 1.25},
+            {'businessDate': '2026-12-31', 'shiftNumber': 1, 'variance': -99.463},
+            {'businessDate': '2026-12-30', 'shiftNumber': 1, 'variance': 0},
+          ],
+        },
       '/finance/profit-statement' => {
           'netRevenue': 18735.102, 'costOfGoodsSold': 12922.1312869, 'itemsExcludedNoCostHistory': 0, 'grossProfit': 5812.9707131, 'totalExpenses': 328.684, //
           'expensesByType': [{'typeName': 'إيجار', 'amount': 328.684}], 'stocktakeSurplusValue': 29.81, 'stocktakeShortageValue': 42.85, 'stocktakeMovementsExcludedNoCostHistory': 0,
-          'wasteLossValue': 77.76, 'wasteMovementsExcludedNoCostHistory': 0, 'netProfit': -5263.0699581, 'complimentaryCostValue': 130.4, 'complimentaryMovementsExcludedNoCostHistory': 0, 'estimatedCostItemsCount': 2,
+          'wasteLossValue': 77.76, 'wasteMovementsExcludedNoCostHistory': 0, 'netProfit': -5263.0699581, 'complimentaryCostValue': 130.4, 'complimentaryMovementsExcludedNoCostHistory': 0, 'estimatedCostItemsCount': 2, 'negativeStockCostCorrection': 7.5,
         },
       '/partners' => [{'fullName': 'شريك وهمي', 'typeTitle': 'مضارب', 'isActive': true, 'speculativeProfitPercent': 25.5, 'capitalBalance': 0, 'sharesTotal': 100, 'withdrawalsTotal': 150.5, 'atCostDeductedTotal': 0, 'reinvestedTotal': 0, 'currentBalance': -50.5}],
       '/partners/statements' => [{'id': 's1', 'year': 2026, 'month': 11, 'netProfit': 5263.07, 'staleSinceUtc': '2026-12-01T00:00:00'}],
@@ -69,17 +90,28 @@ void main() {
   for (final text in [1.0, 1.3]) {
     testWidgets('كل الصفحات بتعرض أرقام السيرفر (خط $text)', (t) async {
       await open(t, text);
-      expect(find.text('18,735.102'), findsNWidgets(2));
+      expect(find.text('18,735.102'), findsOneWidget);
+      expect(find.text('أقل من مبارح لهالساعة بـ12.3%'), findsOneWidget);
       final day = asked.where((u) => u.path.endsWith('/sales/summary')).first.queryParameters;
       expect(day['fromUtc'], '2026-12-31T21:00:00.000Z', reason: 'يوم المحل 1/1 ببلّش 21:00 UTC');
       expect(day['toUtc'], '2027-01-01T21:00:00.000Z');
+      expect(day['compareFromUtc'], '2026-12-30T21:00:00.000Z');
+      expect(day['compareToUtc'], startsWith('2026-12-30T21:30:00'), reason: 'مبارح لنفس الساعة، مش اليوم كامل');
+      expect(asked.singleWhere((u) => u.path.endsWith('/cash-closings')).queryParameters['sortDirection'], 'desc', reason: 'بلاه بيطلعوا أقدم تقفيلات');
+      await t.scrollUntilVisible(find.text('عجز'), 150, scrollable: find.byType(Scrollable).last);
+      expect(find.text('-99.463'), findsOneWidget);
+      expect(find.text('+1.250'), findsOneWidget);
+      expect(find.text('زيادة'), findsOneWidget);
 
       await t.tap(find.text('الربح'));
       await settle(t);
       expect(asked.last.queryParameters, {'branchId': 'b1', 'year': '2027', 'month': '1'});
       expect(find.textContaining('2 بند تكلفته'), findsOneWidget);
+      expect(find.text('خسارة الشهر'), findsOneWidget);
+      expect(find.text('-5,263.070'), findsWidgets);
       await t.scrollUntilVisible(find.text('صافي الربح'), 100, scrollable: find.byType(Scrollable).last);
-      expect(find.text('-5,263.070'), findsOneWidget);
+      expect(find.text('-7.500'), findsOneWidget, reason: 'فرق البيع بالسالب');
+      expect(find.text('+29.810'), findsOneWidget);
       await t.tap(find.byTooltip('الشهر السابق'));
       await settle(t);
       expect(asked.last.queryParameters, {'branchId': 'b1', 'year': '2026', 'month': '12'});
@@ -89,6 +121,8 @@ void main() {
       expect(find.text('-50.500'), findsOneWidget);
       expect(find.text('25.5%'), findsOneWidget);
       await t.scrollUntilVisible(find.text('كشف 11 / 2026'), 100, scrollable: find.byType(Scrollable).last);
+      await t.ensureVisible(find.text('كشف 11 / 2026'));
+      await t.pump();
       await t.tap(find.text('كشف 11 / 2026'));
       await settle(t);
       await settle(t);
@@ -100,12 +134,44 @@ void main() {
       await t.tap(find.text('الديون'));
       await settle(t);
       expect(find.text('17,275.115'), findsNWidgets(2));
+      await t.tap(find.byKey(const Key('suppliers')));
+      await settle(t);
+      expect(find.text('مورد'), findsOneWidget);
       await t.tap(find.text('التنبيهات'));
       await settle(t);
       expect(find.text('2026-12-25 00:52'), findsOneWidget);
+      await t.tap(find.byKey(const Key('filter-Critical')));
+      await settle(t);
+      expect(asked.lastWhere((u) => u.path.endsWith('/notifications')).queryParameters['severity'], 'Critical');
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets('رقابة اليوم: العدد من السيرفر، وكبسة بتفتح التفاصيل', (t) async {
+    await open(t, 1.3);
+    expect(find.descendant(of: find.byKey(const Key('watch-drawer')), matching: find.text('7')), findsOneWidget, reason: 'مجموع فتحات كل المستخدمين');
+    expect(t.widget<InkWell>(find.byKey(const Key('watch-discounts'))).onTap, isNull);
+    await t.ensureVisible(find.byKey(const Key('watch-voids')));
+    await t.tap(find.byKey(const Key('watch-voids')));
+    await settle(t);
+    await settle(t);
+    expect(find.text('SI-77'), findsOneWidget);
+    expect(find.text('كاشير ١ · الزبون لغى'), findsOneWidget);
+    expect(find.text('اليوم 00:10'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('تغيير الفرع بيعيد تحميل أرقامه', (t) async {
+    await open(t, 1);
+    await t.tap(find.byKey(const Key('branch')));
+    await settle(t);
+    await settle(t);
+    await t.tap(find.textContaining('فرع اسمه طويل'));
+    await settle(t);
+    await settle(t);
+    expect(asked.lastWhere((u) => u.path.endsWith('/sales/summary')).queryParameters['branchId'], 'b2');
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets('بلا صلاحية مالية: رسالة واضحة مش صفر', (t) async {
     forbidden = true;

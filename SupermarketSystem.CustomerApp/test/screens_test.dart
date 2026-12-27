@@ -66,6 +66,15 @@ class _Server {
         'couponDiscount': 0.5,
       });
     }
+    if (p.endsWith('/coupons')) {
+      return _json([
+        for (final code in ['EID', 'SAVE10'])
+          {
+            'code': code, 'title': 'خصم العيد على كل المشتريات باسم طويل كتير', 'discountDescription': 'خصم 10% لحد 3 دنانير', 'minOrderAmount': 5, //
+            'endAtUtc': '2027-01-15T00:00:00', 'remainingUses': 2, 'isPersonal': false,
+          }
+      ]);
+    }
     if (p.endsWith('/qr-token')) return _json({'qrToken': 'QR'});
     if (p.endsWith('/loyalty-balance')) return _json({'balance': 120});
     if (p.endsWith('/orders') && r.method == 'POST') return _json({'orderId': 'new'}, 201);
@@ -99,14 +108,16 @@ void main() {
     testWidgets('كل الشاشات بلا Overflow على ${size.width.toInt()}×${size.height.toInt()} بخط كبير', (tester) async {
       final server = _Server();
       await _run(tester, server, {..._session, ..._branch}, () async {
-        expect(find.text('أضف'), findsWidgets);
+        expect(find.textContaining('و1 غيره'), findsOneWidget, reason: 'بانر الكوبونات');
+        await tester.scrollUntilVisible(find.text('أضف').first, 80, scrollable: find.byType(Scrollable).last);
+        await tester.pumpAndSettle();
         await tester.tap(find.text('أضف').first);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('زيد').first);
         await tester.pumpAndSettle();
-        expect(find.text('2'), findsOneWidget);
+        expect(find.text('2'), findsWidgets); // الكرت وشريط السلة
 
-        await tester.tap(find.text('السلة'));
+        await tester.tap(find.text('شوف السلة'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('كمّل الطلب'));
         await tester.pumpAndSettle();

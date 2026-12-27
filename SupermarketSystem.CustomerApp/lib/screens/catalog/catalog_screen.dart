@@ -2,13 +2,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/category.dart';
+import '../../models/coupon.dart';
 import '../../models/product.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/branch_provider.dart';
+import '../../providers/cart_provider.dart';
 import '../../services/catalog_service.dart';
+import '../../services/coupon_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/formatting.dart';
 import '../../widgets/app_widgets.dart';
 import '../../widgets/product_card.dart';
 import '../auth/branch_select_screen.dart';
+import '../home_shell.dart';
+import '../profile/coupons_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key});
@@ -23,6 +30,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Timer? _searchDebounce;
 
   List<ProductCategory> _categories = [];
+  List<CustomerCoupon> _coupons = [];
   String? _selectedCategoryId;
 
   final List<Product> _products = [];
@@ -39,6 +47,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _loadCategories();
+    _loadCoupons();
     _loadPage(reset: true);
   }
 
@@ -64,6 +73,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
       if (mounted) setState(() => _categories = categories);
     } catch (_) {
       // فشل تحميل التصنيفات ما يوقف تصفّح المنتجات - يبقى الفلتر مخفي بس.
+    }
+  }
+
+  Future<void> _loadCoupons() async {
+    final customerId = context.read<AuthProvider>().customerId;
+    if (customerId == null) return;
+    try {
+      final coupons = await CouponService.instance.getMyCoupons(customerId);
+      if (mounted) setState(() => _coupons = coupons);
+    } catch (_) {
+      // البانر زيادة حلوة بس: فشله ما بيوقف التسوّق، وصفحة "كوبوناتي" بتبيّن الخطأ.
     }
   }
 
@@ -124,7 +144,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   Future<void> _refresh() async {
-    await Future.wait([_loadCategories(), _loadPage(reset: true)]);
+    await Future.wait([_loadCategories(), _loadCoupons(), _loadPage(reset: true)]);
   }
 
   @override
@@ -188,6 +208,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _buildProducts())),
         ],
       ),
+      bottomNavigationBar: const _CartBar(),
     );
   }
 
@@ -214,6 +235,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (_coupons.isNotEmpty && _searchController.text.trim().isEmpty && _selectedCategoryId == null) SliverToBoxAdapter(child: _CouponBanner(_coupons)),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           sliver: SliverGrid.builder(
@@ -237,6 +259,67 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _CouponBanner extends StatelessWidget {
+  final List<CustomerCoupon> coupons;
+  const _CouponBanner(this.coupons);
+
+  @override
+  Widget build(BuildContext context) {
+    final first = coupons.first;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: BrandCard(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CouponsScreen())),
+        child: Row(children: [
+          const Icon(Icons.local_offer, size: 34, color: Colors.white),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(first.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(coupons.length == 1 ? first.discountDescription : '${first.discountDescription} · و${coupons.length - 1} غيره',
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.white),
+        ]),
+      ),
+    );
+  }
+}
+
+/// السلة قدّام الزبون وهو بيتسوّق: كم صنف وكم صار المجموع، وكبسة وحدة لهناك.
+class _CartBar extends StatelessWidget {
+  const _CartBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final cart = context.watch<CartProvider>();
+    if (cart.items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+      child: ContentWidthRow(
+        child: FilledButton(
+          onPressed: () => HomeShell.of(context).goToCart(),
+          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8)),
+          child: Row(children: [
+            Container(
+                constraints: const BoxConstraints(minWidth: 30),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: Colors.white.withAlpha(46), borderRadius: BorderRadius.circular(9)),
+                child: Text('${cart.itemCount}')),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('شوف السلة', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            const SizedBox(width: 8),
+            Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(formatMoney(cart.estimatedTotal)))),
+          ]),
+        ),
+      ),
     );
   }
 }

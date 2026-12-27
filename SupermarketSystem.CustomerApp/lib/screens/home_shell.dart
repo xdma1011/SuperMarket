@@ -22,6 +22,7 @@ class HomeShellState extends State<HomeShell> {
 
   void goTo(int index) => setState(() => _index = index);
   void goToStore() => goTo(0);
+  void goToCart() => goTo(1);
   void goToOrders() => goTo(2);
 
   @override

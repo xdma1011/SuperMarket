@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api_client.dart';
 import 'app_theme.dart';
 import 'arabic_labels.dart';
+import 'design.dart';
 
 /// MaterialApp عربي يمين-يسار بنفس الشكل بكل التطبيقات.
 class SpktApp extends StatelessWidget {
@@ -93,8 +94,9 @@ class EmptyState extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 44, color: AppColors.accent),
-            const SizedBox(height: 12),
+            Container(
+                width: 84, height: 84, decoration: const BoxDecoration(color: AppColors.accentSoft, shape: BoxShape.circle), child: Icon(icon, size: 40, color: AppColors.accent)),
+            const SizedBox(height: 14),
             Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             if (message != null) ...[const SizedBox(height: 6), Text(message!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.ink2, height: 1.6))],
           ]),
@@ -106,7 +108,10 @@ class EmptyState extends StatelessWidget {
 class Loader<T> extends StatefulWidget {
   final Future<T> Function() load;
   final Widget Function(BuildContext context, T data, Future<void> Function() reload) builder;
-  const Loader({super.key, required this.load, required this.builder});
+
+  /// إطار حول المحتوى بكل حالاته (انتظار، خطأ، بيانات) - لشاشة عنوانها من نفس البيانات. data = null قبل ما توصل.
+  final Widget Function(BuildContext context, Widget content, T? data)? frame;
+  const Loader({super.key, required this.load, required this.builder, this.frame});
   @override
   State<Loader<T>> createState() => _LoaderState<T>();
 }
@@ -143,6 +148,11 @@ class _LoaderState<T> extends State<Loader<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final content = _content(context);
+    return widget.frame?.call(context, content, _data) ?? content;
+  }
+
+  Widget _content(BuildContext context) {
     if (_error != null) {
       return Center(
         child: Padding(
@@ -214,16 +224,28 @@ class _LoginScreenState extends State<LoginScreen> {
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: AutofillGroup(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Icon(widget.icon, size: 56, color: AppColors.accent),
-                    const SizedBox(height: 12),
-                    Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                    Center(
+                      child: Container(
+                        width: 92,
+                        height: 92,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: HeroCard.brand),
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: [BoxShadow(color: HeroCard.brand.last.withAlpha(70), blurRadius: 22, offset: const Offset(0, 10))],
+                        ),
+                        child: Icon(widget.icon, size: 46, color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                    const Text('ادخل بحسابك عشان تبلّش', textAlign: TextAlign.center, style: TextStyle(color: AppColors.ink2)),
                     const SizedBox(height: 28),
                     TextField(
                         key: const Key('username'),
                         controller: _user,
                         autofillHints: const [AutofillHints.username],
                         textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(labelText: 'اسم المستخدم')),
+                        decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.person_outline))),
                     const SizedBox(height: 12),
                     TextField(
                         key: const Key('password'),
@@ -231,7 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         obscureText: true,
                         autofillHints: const [AutofillHints.password],
                         onSubmitted: (_) => _submit(),
-                        decoration: const InputDecoration(labelText: 'كلمة السر')),
+                        decoration: const InputDecoration(labelText: 'كلمة السر', prefixIcon: Icon(Icons.lock_outline))),
                     if (_error != null) ...[const SizedBox(height: 12), MessageBanner(_error!)],
                     const SizedBox(height: 20),
                     FilledButton(key: const Key('login'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ الدخول…' : 'دخول')),

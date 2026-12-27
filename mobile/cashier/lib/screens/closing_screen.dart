@@ -101,23 +101,43 @@ class _ClosingScreenState extends State<ClosingScreen> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text('عُدّ الكاش اللي بالصندوق واكتبه. الفرق بيطلع بعد التقفيل.', style: TextStyle(color: AppColors.ink2)),
-          const SizedBox(height: 16),
-          TextField(key: const Key('countedCash'), controller: _cash, keyboardType: number, decoration: const InputDecoration(labelText: 'الكاش المعدود')),
-          for (final m in widget.store.paymentMethods.where((m) => !m.isCash)) ...[
-            const SizedBox(height: 12),
-            TextField(controller: _other.putIfAbsent(m.id, TextEditingController.new), keyboardType: number, decoration: InputDecoration(labelText: '${m.title} (اختياري)')),
-          ],
-          const SizedBox(height: 16),
-          if (_message != null) MessageBanner(_message!.$1, kind: _message!.$2),
           if (_result != null) ...[
-            AmountRow('المتوقّع', Dec.json(_result!['expectedCash']).money),
-            AmountRow('المعدود', Dec.json(_result!['countedCash']).money),
-            AmountRow(variance!.isZero ? 'مطابق' : (variance.isNegative ? 'عجز' : 'زيادة'), variance.money,
-                strong: true, color: variance.isZero ? AppColors.green : AppColors.red),
+            HeroCard(
+              label: variance!.isZero ? 'الصندوق' : (variance.isNegative ? 'عجز' : 'زيادة'),
+              value: variance.isZero ? 'مطابق' : variance.money,
+              unit: variance.isZero ? null : 'د.أ',
+              colors: variance.isNegative ? HeroCard.bad : (variance.isZero ? HeroCard.good : HeroCard.brand),
+              footer: HeroFacts([('المتوقّع', Dec.json(_result!['expectedCash']).money), ('المعدود', Dec.json(_result!['countedCash']).money)]),
+            ),
+            const SizedBox(height: 12),
           ],
-          const SizedBox(height: 16),
-          FilledButton(key: const Key('close'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ التقفيل…' : 'قفّل الصندوق')),
+          if (_message != null) ...[MessageBanner(_message!.$1, kind: _message!.$2), const SizedBox(height: 12)],
+          Panel(
+            padding: const EdgeInsets.all(20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Row(children: [
+                IconTile(Icons.point_of_sale),
+                SizedBox(width: 12),
+                Expanded(child: Text('عُدّ الكاش اللي بالصندوق واكتبه. الفرق بيطلع بعد التقفيل.', style: TextStyle(color: AppColors.ink2))),
+              ]),
+              const SizedBox(height: 20),
+              TextField(
+                  key: const Key('countedCash'),
+                  controller: _cash,
+                  keyboardType: number,
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+                  decoration: const InputDecoration(labelText: 'الكاش المعدود', suffixText: 'د.أ', prefixIcon: Icon(Icons.payments_outlined))),
+              for (final m in widget.store.paymentMethods.where((m) => !m.isCash)) ...[
+                const SizedBox(height: 12),
+                TextField(
+                    controller: _other.putIfAbsent(m.id, TextEditingController.new),
+                    keyboardType: number,
+                    decoration: InputDecoration(labelText: '${m.title} (اختياري)', suffixText: 'د.أ', prefixIcon: Icon(m.title == 'فيزا' ? Icons.credit_card : Icons.phone_iphone))),
+              ],
+              const SizedBox(height: 20),
+              FilledButton(key: const Key('close'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ التقفيل…' : 'قفّل الصندوق')),
+            ]),
+          ),
         ]),
       ),
     );

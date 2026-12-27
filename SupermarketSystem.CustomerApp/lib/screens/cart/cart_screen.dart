@@ -104,13 +104,3 @@ class CartScreen extends StatelessWidget {
     );
   }
 }
-
-/// نفس ContentWidth بس بارتفاع المحتوى (للشريط السفلي - Align العادي بياخد كل الارتفاع).
-class ContentWidthRow extends StatelessWidget {
-  final Widget child;
-  const ContentWidthRow({super.key, required this.child});
-
-  @override
-  Widget build(BuildContext context) =>
-      Align(heightFactor: 1, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 608), child: child));
-}

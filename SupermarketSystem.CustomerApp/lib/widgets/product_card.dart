@@ -6,6 +6,7 @@ import '../providers/cart_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatting.dart';
 import 'app_widgets.dart';
+import 'product_art.dart';
 
 /// صورة الصنف: الرابط ممكن يكون نسبي (/uploads/...) فبينربط بعنوان السيرفر.
 class ProductImage extends StatelessWidget {
@@ -14,10 +15,7 @@ class ProductImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const placeholder = ColoredBox(
-      color: AppColors.surface2,
-      child: Center(child: Icon(Icons.shopping_basket_outlined, size: 40, color: Color(0xFFB9AD9B))),
-    );
+    final placeholder = ProductArt(product: product);
     final url = product.primaryImageUrl;
     if (url == null || url.trim().isEmpty) return placeholder;
     return Image.network(

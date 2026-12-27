@@ -156,16 +156,30 @@ class _ReturnScreenState extends State<ReturnScreen> {
             const SizedBox(height: 12),
             if (_message != null) ...[MessageBanner(_message!.$1, kind: _message!.$2), const SizedBox(height: 12)],
             if (_busy) const LinearProgressIndicator(),
-            if (_invoice != null) ..._details() else if (_found != null) for (final s in _found!) _result(s),
+            if (_invoice != null)
+              Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _details()))
+            else if (_found != null)
+              for (final s in _found!) _result(s)
+            else if (_message == null)
+              const Padding(
+                  padding: EdgeInsets.only(top: 60),
+                  child: EmptyState(icon: Icons.assignment_return_outlined, title: 'لاقي الفاتورة أول', message: 'اكتب رقم الفاتورة أو رقم الزبون، وبعدها اختار شو بدّه يرجّع.')),
           ]),
         ),
       );
 
-  Widget _result(Map<String, dynamic> s) => ListTile(
-        title: Text('${s['invoiceNumber']} — ${s['statusTitle']}'),
-        subtitle: Text(parseUtc(s['createdAtUtc']).toLocal().toString().substring(0, 16)),
-        trailing: Text(Dec.json(s['totalAmount']).money, textDirection: TextDirection.ltr),
-        onTap: () => _open(s['id']),
+  Widget _result(Map<String, dynamic> s) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Card(
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            leading: const IconTile(Icons.receipt_long_outlined),
+            title: Text('${s['invoiceNumber']} — ${s['statusTitle']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(parseUtc(s['createdAtUtc']).toLocal().toString().substring(0, 16)),
+            trailing: Text(Dec.json(s['totalAmount']).money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            onTap: () => _open(s['id']),
+          ),
+        ),
       );
 
   List<Widget> _details() {
@@ -173,6 +187,18 @@ class _ReturnScreenState extends State<ReturnScreen> {
     final methods = {for (final r in _refundable) r.$1, if (_methodId != null) _methodId!};
     return [
       Text('فاتورة ${_invoice!['invoiceNumber']} — ${Dec.json(_invoice!['totalAmount']).money} د.أ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+              key: const Key('returnAll'),
+              icon: const Icon(Icons.done_all, size: 20),
+              label: const Text('رجّع كل الفاتورة'),
+              onPressed: () => setState(() {
+                    for (final i in _invoice!['items']) {
+                      if (_left(i).isPositive) _quantities[i['saleInvoiceItemId']]!.text = '${_left(i)}';
+                    }
+                  }))),
       for (final i in _invoice!['items'])
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),

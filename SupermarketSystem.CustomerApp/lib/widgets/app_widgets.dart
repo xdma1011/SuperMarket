@@ -202,3 +202,37 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(child: Padding(padding: padding, child: child));
 }
+
+/// نفس ContentWidth بس بارتفاع المحتوى (للشريط السفلي - Align العادي بياخد كل الارتفاع).
+class ContentWidthRow extends StatelessWidget {
+  final Widget child;
+  const ContentWidthRow({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) =>
+      Align(heightFactor: 1, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 608), child: child));
+}
+
+/// كرت بلون المحل المتدرّج: بانر العروض وبطاقة الزبون.
+class BrandCard extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const BrandCard({super.key, required this.child, this.onTap});
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(begin: AlignmentDirectional.topStart, end: AlignmentDirectional.bottomEnd, colors: [Color(0xFFC25A2E), Color(0xFF8E3515)]),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: const [BoxShadow(color: Color(0x3D8E3515), blurRadius: 16, offset: Offset(0, 7))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onTap,
+            child: Padding(padding: const EdgeInsets.all(18), child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: child)),
+          ),
+        ),
+      );
+}
