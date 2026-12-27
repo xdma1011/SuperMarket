@@ -25,10 +25,10 @@ void main() {
     return s;
   }
 
-  Future<bool> sell(CashierStore s, {String code = '1001', String quantity = '2'}) {
+  Future<bool> sell(CashierStore s, {String code = '1001', String quantity = '2'}) async {
     final (p, u) = s.findBarcode(code)!;
     final line = s.newLine(p, u, d(quantity))!;
-    return s.sell(lines: [line], method: s.paymentMethods.first, paid: line.total);
+    return (await s.sell(lines: [line], method: s.paymentMethods.first, paid: line.total)).sent;
   }
 
   test('البيعة بتنحفظ على الجهاز قبل ما تنبعت', () async {

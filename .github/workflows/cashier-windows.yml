@@ -1,0 +1,94 @@
+# كاشير ويندوز (Flutter): اختبارات، بناء SupermarketCashier.exe، وتشغيل فعلي على ويندوز. الملف الجاهز بينزل من صفحة التشغيلة (Artifacts).
+name: Cashier for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['mobile/core/**', 'mobile/cashier/**', '.github/workflows/cashier-windows.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cashier-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.5 # نفس نسخة جهاز صاحب المشروع
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  PUB_CACHE: C:\pub-cache
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            C:\flutter
+            C:\pub-cache
+          key: flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('mobile/*/pubspec.lock') }}
+
+      - name: Flutter
+        run: |
+          if (-not (Test-Path C:\flutter\bin\flutter.bat)) {
+            git clone --quiet --depth 1 -b $env:FLUTTER_VERSION https://github.com/flutter/flutter.git C:\flutter
+          }
+          git config --global --add safe.directory C:/flutter
+          'C:\flutter\bin' >> $env:GITHUB_PATH
+          C:\flutter\bin\flutter.bat --version
+
+      - name: Tests (core)
+        working-directory: mobile/core
+        run: flutter test
+
+      - name: Tests (cashier)
+        working-directory: mobile/cashier
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test
+
+      - name: Check Visual Studio has ATL (flutter_secure_storage needs it)
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
+          if (-not $vs) { throw 'Visual Studio C++ ATL component is missing' }
+          "VS_PATH=$vs" >> $env:GITHUB_ENV
+
+      - name: Build
+        working-directory: mobile/cashier
+        run: flutter build windows --release
+
+      # بلا هالملفات البرنامج ما بيفتح على كمبيوتر ما عليه Visual C++.
+      - name: Bundle the Visual C++ runtime
+        run: |
+          $crt = Get-ChildItem "$env:VS_PATH\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw 'VC++ runtime folder not found' }
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item (Join-Path $crt.FullName $dll) mobile\cashier\build\windows\x64\runner\Release -ErrorAction Stop
+          }
+
+      - name: Start it for real
+        run: |
+          $env:SPKT_DATA_DIR = Join-Path $env:RUNNER_TEMP 'cashier-data'
+          $app = Start-Process mobile\cashier\build\windows\x64\runner\Release\SupermarketCashier.exe -PassThru
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          if ($app.HasExited) { throw "The cashier closed by itself (exit code $($app.ExitCode))" }
+          if ($app.MainWindowHandle -eq 0) { throw 'The cashier runs but shows no window' }
+          if (-not (Test-Path $env:SPKT_DATA_DIR)) { throw 'The cashier did not create its data folder' }
+          Stop-Process $app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SupermarketCashier-Windows
+          path: mobile/cashier/build/windows/x64/runner/Release
+          if-no-files-found: error
+          retention-days: 30

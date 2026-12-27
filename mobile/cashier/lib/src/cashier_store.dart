@@ -5,15 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:spkt_core/spkt_core.dart';
 
 import 'models.dart';
+import 'printer.dart';
 
 /// كل بيانات الكاشير: الأصناف على الجهاز، الساعة الموثوقة، وطابور البيعات. نفس قواعد كاشير ويندوز:
 /// البيعة بتنحفظ على الجهاز قبل أي إرسال، وبتضل بالطابور لحد ما السيرفر يأكدها، ونفس المفتاح بيمنع التكرار.
 class CashierStore extends ChangeNotifier {
-  static const _salePrefix = 'sale.';
+  static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.';
   static const syncEvery = Duration(seconds: 60);
 
   final ApiClient api;
   final DeviceStore disk;
+  late final printer = ReceiptPrinter(disk);
   CashierStore(this.api, {DeviceStore? disk}) : disk = disk ?? DeviceStore();
 
   List<Product> products = [];
@@ -21,6 +23,16 @@ class CashierStore extends ChangeNotifier {
   int? catalogVersion;
   List<PaymentMethod> paymentMethods = [];
   List<PendingSale> pending = [];
+
+  /// فواتير على جنب (زبون بدّه يبدّل صنف والدور واقف). محفوظة على الجهاز، بلا علاقة بالسيرفر.
+  List<HeldCart> held = [];
+
+  /// فتحات درج لسا ما وصلت للسيرفر.
+  int waitingDrawerOpens = 0;
+
+  /// لرأس الفاتورة المطبوعة وأزرار الدولار - آخر إشي وصل من السيرفر.
+  String? shopName;
+  Dec dollarRate = Dec.parse('0.71');
   bool online = false, syncing = false;
   String? syncError;
   Timer? _timer;
@@ -52,7 +64,12 @@ class CashierStore extends ChangeNotifier {
     if (catalog != null && catalog['branchId'] == branchId) {
       _useCatalog(catalog['version'], [for (final row in catalog['products']) unpackProduct(row)]);
     }
+    final shop = await disk.readJson('shop');
+    if (shop != null) _useShop(shop);
+    await printer.load();
     await _loadPending();
+    await _loadHeld();
+    waitingDrawerOpens = (await disk.keys(_drawerPrefix)).length;
     notifyListeners();
     _timer = Timer.periodic(syncEvery, (_) => sync());
     unawaited(sync());
@@ -115,7 +132,7 @@ class CashierStore extends ChangeNotifier {
 
   /// أصناف وأسعار وساعة السيرفر القديم. البيعات المعلّقة ما بتنمسح أبدًا.
   static Future<void> forgetServer(DeviceStore disk) async {
-    for (final key in const ['catalog', 'paymentMethods', 'clock']) {
+    for (final key in const ['catalog', 'paymentMethods', 'clock', 'shop']) {
       await disk.remove(key);
     }
   }
@@ -141,12 +158,14 @@ class CashierStore extends ChangeNotifier {
       await _saveClock();
       online = true;
       await sendPending();
+      await _sendDrawerOpens();
       await _syncCatalog();
       final methods = await api.get('/payment-methods') as List;
       if (methods.isNotEmpty) {
         paymentMethods = [for (final m in methods) PaymentMethod.fromJson(m)];
         await disk.writeJson('paymentMethods', paymentMethods);
       }
+      await _syncShop();
       syncError = null;
     } on ApiException catch (e) {
       if (e.isOffline) online = false;
@@ -157,6 +176,30 @@ class CashierStore extends ChangeNotifier {
     } finally {
       syncing = false;
       notifyListeners();
+    }
+  }
+
+  void _useShop(Map<String, dynamic> j) {
+    shopName = j['name'];
+    final rate = Dec.json(j['dollarRate']);
+    if (rate.isPositive) dollarRate = rate;
+  }
+
+  DateTime? _shopSyncedAt;
+
+  /// اسم المحل وسعر الدولار نادرًا بيتغيّروا: مرة بالساعة بتكفي. وهم زينة، فما بيفشّلوا المزامنة.
+  Future<void> _syncShop() async {
+    if (_shopSyncedAt != null && DateTime.now().difference(_shopSyncedAt!) < const Duration(hours: 1)) return;
+    try {
+      final shop = {
+        'name': (await api.get('/cashier-sync/store-branding'))['storeName'],
+        'dollarRate': '${Dec.json((await api.get('/cashier-sync/payment-settings'))['usdToJodExchangeRate'])}',
+      };
+      _useShop(shop);
+      await disk.writeJson('shop', shop);
+      _shopSyncedAt = DateTime.now();
+    } on ApiException catch (e) {
+      debugPrint('shop: $e');
     }
   }
 
@@ -186,8 +229,17 @@ class CashierStore extends ChangeNotifier {
   }
 
   // ===== البيع =====
-  /// بترجّع true لو السيرفر أكدها هلق، false لو ضلت بالطابور. بترمي بس لو ما انحفظت على الجهاز (السلة لازم تضل).
-  Future<bool> sell({required List<CartLine> lines, required PaymentMethod? method, required Dec paid, String? customerId, bool credit = false}) async {
+  /// sent = السيرفر أكدها هلق (مع رقم الفاتورة)، وإلا ضلت بالطابور. بترمي بس لو ما انحفظت على الجهاز (السلة لازم تضل).
+  /// [onSaved] لحظة ما انحفظت: من بعدها السلة لازم تفضى، لأن أي تعليق إلها كان رح يخليها تنباع مرتين.
+  Future<({bool sent, String number})> sell(
+      {required List<CartLine> lines,
+      required PaymentMethod? method,
+      required Dec paid,
+      String? customerId,
+      String? customerPhone,
+      String? preparedOrderId,
+      bool credit = false,
+      void Function()? onSaved}) async {
     final soldAt = now(), id = newRequestId();
     final total = sumDec(lines.map((l) => l.total));
     final sale = PendingSale(
@@ -203,6 +255,8 @@ class CashierStore extends ChangeNotifier {
         'soldByUserId': api.session!.userId,
         'customerId': customerId,
         'allowCreditSale': credit,
+        'customerPhone': customerPhone,
+        'preparedOrderId': preparedOrderId,
         'invoiceLevelDiscountAmount': 0,
         'items': lines,
         'payments': [
@@ -213,12 +267,67 @@ class CashierStore extends ChangeNotifier {
     await disk.writeJson('$_salePrefix$id', sale);
     if (await disk.read('$_salePrefix$id') == null) throw StateError('البيعة ما انحفظت');
     pending.add(sale);
+    onSaved?.call();
     _highWater = soldAt;
     unawaited(_saveClock().catchError((_) {}));
     notifyListeners();
     // البيعة محفوظة: من هون ولا خطأ بيطلع للشاشة كأنها ما انحفظت (الكاشير بيبيع مرتين). وسيرفر بطيء ما بيوقّف الدور، بتكمّل بالخلفية.
     await sendPending().timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((Object e) => debugPrint('send: $e'));
-    return !pending.any((s) => s.id == id);
+    return (sent: !pending.any((s) => s.id == id), number: _numbers.remove(id) ?? id.substring(0, 8).toUpperCase());
+  }
+
+  /// رقم الفاتورة من رد السيرفر، للطباعة. بلا رد = أول 8 خانات من مفتاح البيعة.
+  final _numbers = <String, String>{};
+
+  // ===== الفواتير المعلّقة =====
+  Future<void> hold(HeldCart cart) async {
+    await disk.writeJson('$_heldPrefix${cart.id}', cart);
+    held = [...held, cart];
+    notifyListeners();
+  }
+
+  /// بترجع أو بتنحذف: بتنشال من الجهاز بالحالتين، فما بتضل بمكانين.
+  Future<void> release(HeldCart cart) async {
+    await disk.remove('$_heldPrefix${cart.id}');
+    held = held.where((h) => h.id != cart.id).toList();
+    notifyListeners();
+  }
+
+  Future<void> _loadHeld() async {
+    held = [
+      for (final key in await disk.keys(_heldPrefix))
+        if (await disk.readJson(key) case final Map<String, dynamic> j) HeldCart.fromJson(j)
+    ]..sort((a, b) => a.at.compareTo(b.at));
+  }
+
+  // ===== فتح الدرج بلا بيع: بينحفظ بوقته الفعلي أول، وبعدها بينبعت (نفس فكرة البيعة) =====
+  Future<void> recordDrawerOpen(String? reason) async {
+    final id = newRequestId();
+    await disk.writeJson('$_drawerPrefix$id', {'branchId': branchId, 'reason': reason, 'clientRequestId': id, 'occurredAtUtc': now().toIso8601String()});
+    waitingDrawerOpens++;
+    notifyListeners();
+    await _sendDrawerOpens().timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((Object e) => debugPrint('drawer: $e'));
+  }
+
+  Future<void>? _drawerRun;
+  Future<void> _sendDrawerOpens() => _drawerRun ??= _doSendDrawerOpens().whenComplete(() => _drawerRun = null);
+
+  Future<void> _doSendDrawerOpens() async {
+    final keys = await disk.keys(_drawerPrefix);
+    for (final key in keys) {
+      if (_disposed || api.session == null) return;
+      final open = await disk.readJson(key);
+      if (open == null) continue;
+      try {
+        await api.post('/cash-drawer/open-events', open);
+        await disk.remove(key);
+      } on ApiException catch (e) {
+        debugPrint('drawer: $e');
+        if (const [0, 401, 426, 429].contains(e.status)) break;
+      }
+    }
+    waitingDrawerOpens = (await disk.keys(_drawerPrefix)).length;
+    notifyListeners();
   }
 
   Future<void> _loadPending() async {
@@ -238,7 +347,8 @@ class CashierStore extends ChangeNotifier {
     for (final sale in [...pending]) {
       if (_disposed || api.session == null) return;
       try {
-        await api.post('/sales', sale.payload);
+        final reply = await api.post('/sales', sale.payload);
+        if (reply is Map && reply['invoiceNumber'] is String) _numbers[sale.id] = reply['invoiceNumber'];
         await disk.remove('$_salePrefix${sale.id}');
         pending.remove(sale);
         online = true;

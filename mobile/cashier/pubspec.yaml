@@ -11,6 +11,9 @@ dependencies:
     sdk: flutter
   spkt_core:
     path: ../core
+  # صورة فاتورة المورد (كاميرا أو ملف)، وطابعة USB على ويندوز.
+  image_picker: ^1.2.4
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:

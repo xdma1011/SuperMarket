@@ -30,7 +30,7 @@ class FakeServer {
   final bodies = <String, List<dynamic>>{};
   final rejectSales = <String>{};
   int salePosts = 0, refreshes = 0;
-  bool expireToken = false;
+  bool expireToken = false, rejectRefresh = false;
   void Function(http.Request r)? onRequest;
   final extra = <String, http.Response Function(http.Request r)>{};
 
@@ -48,6 +48,7 @@ class FakeServer {
     if (r.method == 'POST' && r.body.isNotEmpty) (bodies[p] ??= []).add(jsonDecode(r.body));
     if (p == '/auth/refresh') {
       refreshes++;
+      if (rejectRefresh) return reply({'detail': 'انلغت'}, 401);
       expireToken = false;
       return reply({'accessToken': 'new$refreshes', 'refreshToken': 'r$refreshes'});
     }

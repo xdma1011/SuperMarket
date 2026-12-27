@@ -6,6 +6,7 @@ rem   2 = admin in Chrome (http://localhost:5302)
 rem   3 = cashier on an Android phone (USB)   4 = admin on an Android phone (USB)
 rem   5 = tests for both apps (no server needed)
 rem   6 = build the cashier PWA for a web server (asks for the API address)
+rem   8 = cashier as a Windows program   9 = build SupermarketCashier.exe (needs Visual Studio C++ with ATL)
 rem   7 = build both APKs (the app asks for the server address on first run)
 rem The API (run\1-api.bat) must be running on port 5000 for 1-4.
 rem Flutter: from PATH, else %USERPROFILE%\flutter.
@@ -32,7 +33,9 @@ if not defined TARGET (
     echo   5 = Tests - الاختبارات
     echo   6 = Build cashier PWA - تجهيز الكاشير PWA
     echo   7 = Build APKs - ملفات تثبيت الكاشير والمدير
-    set /p "TARGET=1-7: "
+    echo   8 = Cashier, Windows - الكاشير برنامج ويندوز
+    echo   9 = Build SupermarketCashier.exe - تجهيز برنامج ويندوز
+    set /p "TARGET=1-9: "
 )
 set "API_URL=http://localhost:5000/api/v1"
 if "!TARGET!"=="1" ( cd /d "!CASHIER_MOBILE_DIR!" & set "ARGS=-d chrome --web-port 5301" & goto :chrome )
@@ -42,7 +45,9 @@ if "!TARGET!"=="4" ( cd /d "!ADMIN_MOBILE_DIR!" & set "ARGS=" & goto :phone )
 if "!TARGET!"=="5" goto :tests
 if "!TARGET!"=="6" goto :pwa
 if "!TARGET!"=="7" goto :apk
-echo [FAILED] Choose 1 to 7.
+if "!TARGET!"=="8" ( cd /d "!CASHIER_MOBILE_DIR!" & call flutter run -d windows --release & goto :end_ok )
+if "!TARGET!"=="9" goto :exe
+echo [FAILED] Choose 1 to 9.
 goto :end_fail
 
 :chrome
@@ -73,6 +78,13 @@ for %%d in ("!CASHIER_MOBILE_DIR!\..\core" "!CASHIER_MOBILE_DIR!" "!ADMIN_MOBILE
     call flutter test
     if errorlevel 1 goto :end_fail
 )
+goto :end_ok
+
+:exe
+cd /d "!CASHIER_MOBILE_DIR!"
+call flutter build windows --release
+if errorlevel 1 goto :end_fail
+echo Ready: !CASHIER_MOBILE_DIR!\build\windows\x64\runner\Release\SupermarketCashier.exe
 goto :end_ok
 
 :apk

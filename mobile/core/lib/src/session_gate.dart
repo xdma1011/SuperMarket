@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api_client.dart';
 import 'app_theme.dart';
+import 'design.dart';
 import 'server_address.dart';
 import 'widgets.dart';
 
@@ -67,6 +68,27 @@ class _ServerScreenState extends State<ServerScreen> {
   late final _address = TextEditingController(text: widget.api.baseUrl == null ? '' : displayServer(widget.api.baseUrl!));
   bool _busy = false;
   String? _error;
+  List<String> _saved = [];
+
+  /// null = لسا بيتجرّب، true = بيرد، false = ما بيرد.
+  final _alive = <String, bool?>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSaved();
+  }
+
+  Future<void> _loadSaved() async {
+    final saved = await widget.api.servers();
+    if (!mounted) return;
+    setState(() => _saved = saved);
+    for (final url in saved) {
+      widget.api.checkServer(url, timeout: const Duration(seconds: 5)).then((_) => true, onError: (Object _) => false).then((ok) {
+        if (mounted) setState(() => _alive[url] = ok);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -74,8 +96,9 @@ class _ServerScreenState extends State<ServerScreen> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit([String? saved]) async {
     if (_busy) return;
+    if (saved != null) _address.text = displayServer(saved);
     setState(() {
       _busy = true;
       _error = null;
@@ -89,7 +112,15 @@ class _ServerScreenState extends State<ServerScreen> {
         await widget.onServerChange?.call();
         await widget.api.useServer(url);
       }
-      if (mounted) widget.onDone();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: AppColors.green,
+          content: Row(children: [
+            const Icon(Icons.check_circle, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(child: Text('شبك على السيرفر \u2066${displayServer(url)}\u2069')),
+          ])));
+      widget.onDone();
     } on FormatException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -116,6 +147,34 @@ class _ServerScreenState extends State<ServerScreen> {
     return ok ?? false;
   }
 
+  Widget _savedTile(int number, String url) {
+    final alive = _alive[url];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        key: Key('saved-$number'),
+        enabled: !_busy,
+        contentPadding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+        leading: CircleAvatar(
+            radius: 16,
+            backgroundColor: number == 1 ? AppColors.accent : AppColors.accentSoft,
+            child: Text('$number', textScaler: TextScaler.noScaling, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: number == 1 ? Colors.white : AppColors.accent))),
+        title: Text(displayServer(url), textDirection: TextDirection.ltr, textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(
+            '${alive == null ? 'جارٍ التجربة…' : (alive ? 'شغّال' : 'ما بيرد')}${url == widget.api.baseUrl ? ' · الحالي' : (number == 1 ? ' · الأحدث' : '')}',
+            style: TextStyle(fontSize: 13, color: alive == null ? AppColors.ink2 : (alive ? AppColors.green : AppColors.red))),
+        trailing: IconButton(
+            tooltip: 'شيله من القائمة',
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: () async {
+              await widget.api.forgetServer(url);
+              if (mounted) setState(() => _saved = _saved.where((s) => s != url).toList());
+            }),
+        onTap: () => _submit(url),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final first = widget.api.baseUrl == null;
@@ -139,6 +198,12 @@ class _ServerScreenState extends State<ServerScreen> {
         if (_error != null) ...[const SizedBox(height: 12), MessageBanner(_error!)],
         const SizedBox(height: 20),
         FilledButton(key: const Key('connect'), onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ التجربة…' : 'اتصل')),
+        if (_saved.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          const SectionTitle('سيرفرات استعملتها'),
+          const SizedBox(height: 8),
+          for (final (i, url) in _saved.indexed) Padding(padding: const EdgeInsets.only(bottom: 8), child: _savedTile(i + 1, url)),
+        ],
         if (!first) ...[const SizedBox(height: 8), TextButton(onPressed: _busy ? null : widget.onDone, child: const Text('رجوع'))],
       ],
     );

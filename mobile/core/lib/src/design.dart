@@ -247,3 +247,35 @@ class _DayBarsState extends State<DayBars> {
     ]);
   }
 }
+
+/// اختصار الكيبورد مكتوب جنب الزر (شاشات الكمبيوتر).
+class KeyHint extends StatelessWidget {
+  final String text;
+  final Color? color;
+  const KeyHint(this.text, {super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(5), border: Border.all(color: (color ?? AppColors.ink2).withAlpha(110))),
+          child: Text(text, textDirection: TextDirection.ltr, textScaler: TextScaler.noScaling, style: TextStyle(fontSize: 11, height: 1.5, fontWeight: FontWeight.w700, color: color ?? AppColors.ink2)),
+        ),
+      );
+}
+
+/// سؤال نعم/لا. إغلاق الحوار = لا.
+Future<bool> askYesNo(BuildContext context, {required String title, String? body, required String yes, String no = 'إلغاء', Key? yesKey}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: body == null ? null : Text(body, style: const TextStyle(height: 1.6)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(no)),
+          // بلا autofocus عمدًا: Enter من قارئ الباركود ما لازم تأكّد إلغاء أو حذف.
+          FilledButton(key: yesKey, onPressed: () => Navigator.pop(context, true), child: Text(yes)),
+        ],
+      ),
+    ) ??
+    false;

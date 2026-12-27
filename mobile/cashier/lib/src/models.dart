@@ -17,6 +17,11 @@ class Promotion {
         end = parseUtc(j['endAtUtc']),
         created = parseUtc(j['createdAtUtc']);
 
+  Map<String, dynamic> toJson() => {
+        'promotionId': id, 'title': title, 'bundleQuantity': '$bundleQuantity', 'bundlePrice': '$bundlePrice', 'maxQuantityPerInvoice': maxQuantity?.toString(), //
+        'startAtUtc': start.toIso8601String(), 'endAtUtc': end.toIso8601String(), 'createdAtUtc': created.toIso8601String(),
+      };
+
   bool activeAt(DateTime now) => !start.isAfter(now) && !end.isBefore(now);
 
   /// نسخة حرفية من PromotionPricingCalculator بالسيرفر: الكمية والسعر بالوحدة الأساسية.
@@ -41,6 +46,8 @@ class ProductUnit {
         factor = Dec.json(j['conversionFactorToBase']),
         isBase = j['isBaseUnit'] == true,
         barcodes = [...?j['barcodes']];
+
+  Map<String, dynamic> toJson() => {'unitId': id, 'unitName': name, 'conversionFactorToBase': '$factor', 'isBaseUnit': isBase, 'barcodes': barcodes};
 }
 
 class Batch {
@@ -52,6 +59,8 @@ class Batch {
         number = j['batchNumber'] ?? '',
         expiry = j['expiryDate'],
         available = Dec.json(j['quantityAvailable']);
+
+  Map<String, dynamic> toJson() => {'batchId': id, 'batchNumber': number, 'expiryDate': expiry, 'quantityAvailable': '$available'};
 }
 
 class Product {
@@ -115,6 +124,24 @@ class CartLine {
   CartLine({required this.product, required this.unit, required this.quantity, required this.catalogVersion, this.batch, this.promotion})
       : basePrice = product.price;
 
+  /// سطر من فاتورة معلّقة: بيرجع بسعره ونسخة كتالوجه لحظة ما انضاف، مش بأسعار اليوم.
+  CartLine.held(Map<String, dynamic> j)
+      : this(
+          product: Product.fromJson({
+            'productId': j['productId'], 'name': j['name'], 'sellingPrice': j['basePrice'], 'isAvailableForSale': true, 'isBatchTracked': j['batch'] != null, //
+          }),
+          unit: ProductUnit.fromJson(j['unit']),
+          quantity: Dec.parse(j['quantity']),
+          catalogVersion: j['catalogVersion'],
+          batch: j['batch'] == null ? null : Batch.fromJson(j['batch']),
+          promotion: j['promotion'] == null ? null : Promotion.fromJson(j['promotion']),
+        );
+
+  Map<String, dynamic> toHeld() => {
+        'productId': product.id, 'name': product.name, 'basePrice': '$basePrice', 'unit': unit, 'quantity': '$quantity', //
+        'catalogVersion': catalogVersion, 'batch': batch, 'promotion': promotion,
+      };
+
   Dec get unitPrice => basePrice * unit.factor;
   Dec get promotionAmount => promotion?.amountFor(quantity * unit.factor, basePrice) ?? Dec.zero;
 
@@ -132,6 +159,27 @@ class CartLine {
         // العرض اللي انطبق فعلًا بس: السيرفر بيحترم قرار الكاشير.
         'promotionId': promotionAmount.isPositive ? promotion!.id : null,
       };
+}
+
+/// سلة كاملة: أصناف، ورقم الزبون، والطلب الجاهز اللي نزلت منه (لو فيه).
+class HeldCart {
+  final String id;
+  final DateTime at;
+  final List<CartLine> lines;
+  final String? customerPhone, orderId, note;
+  HeldCart({required this.id, required this.at, required this.lines, this.customerPhone, this.orderId, this.note});
+  HeldCart.fromJson(Map<String, dynamic> j)
+      : this(
+          id: j['id'],
+          at: DateTime.parse(j['at']),
+          lines: [for (final l in j['lines']) CartLine.held(l)],
+          customerPhone: j['customerPhone'],
+          orderId: j['orderId'],
+          note: j['note'],
+        );
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'at': at.toIso8601String(), 'lines': [for (final l in lines) l.toHeld()], 'customerPhone': customerPhone, 'orderId': orderId, 'note': note};
+  Dec get total => sumDec(lines.map((l) => l.total));
 }
 
 class PendingSale {

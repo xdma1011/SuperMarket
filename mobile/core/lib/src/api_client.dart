@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -35,8 +36,9 @@ class Session {
 class ApiClient extends ChangeNotifier {
   /// عنوان جاهز وقت البناء (اختياري): `--dart-define=API_BASE_URL=https://عنوان-السيرفر/api/v1`. بلاه التطبيق بيسأل أول مرة.
   static const builtInUrl = String.fromEnvironment('API_BASE_URL');
-  static const _serverKey = 'server';
+  static const _serverKey = 'server', _historyKey = 'servers';
   static const _timeout = Duration(seconds: 20);
+  static const _json = 'application/json; charset=utf-8';
 
   /// "Cashier" أو "Admin" - نوع الجلسة بالسيرفر.
   final String appType;
@@ -69,10 +71,10 @@ class ApiClient extends ChangeNotifier {
   }
 
   /// بيتأكد إن العنوان سيرفرنا فعلًا قبل ما ينحفظ. الطلب بلا توكن: ما بنعطي جلسة لعنوان لسا ما بنعرفه.
-  Future<void> checkServer(String url) async {
+  Future<void> checkServer(String url, {Duration timeout = const Duration(seconds: 8)}) async {
     final http.Response r;
     try {
-      r = await _send('GET', '/system/time-settings', const {}, null, null, server: url);
+      r = await _send('GET', '/system/time-settings', const {}, null, null, server: url, timeout: timeout);
     } on ApiException {
       throw const ApiException(0, 'ما في رد من هالعنوان. تأكد إن السيرفر شغّال ومفتوح للشبكة، وإن الجهاز على نفس الواي فاي.');
     }
@@ -89,9 +91,15 @@ class ApiClient extends ChangeNotifier {
   Future<void> useServer(String url) async {
     await _setSession(null);
     await _device.write(_serverKey, url);
+    await _device.writeJson(_historyKey, [url, ...(await servers()).where((s) => s != url)].take(10).toList());
     _baseUrl = url;
     notifyListeners();
   }
+
+  /// السيرفرات اللي شبكنا عليها قبل، الأحدث أول.
+  Future<List<String>> servers() async => [...?await _device.readJson(_historyKey) as List?];
+
+  Future<void> forgetServer(String url) async => _device.writeJson(_historyKey, (await servers()).where((s) => s != url).toList());
 
   Future<void> login(String username, String password) async {
     final j = await _request('POST', '/auth/login',
@@ -120,30 +128,41 @@ class ApiClient extends ChangeNotifier {
   Future<dynamic> get(String path, [Map<String, Object?> query = const {}]) => _request('GET', path, query: query);
   Future<dynamic> post(String path, Object? body) => _request('POST', path, body: body);
 
+  /// رفع صورة. القراءة الآلية بالسيرفر بطيئة، فالمهلة أطول.
+  Future<dynamic> upload(String path, Map<String, Object?> query, Uint8List bytes, {required String fileName, required String contentType}) {
+    const mark = 'spkt-form-7d93b1f0';
+    final body = BytesBuilder()
+      ..add(utf8.encode('--$mark\r\nContent-Disposition: form-data; name="file"; filename="${fileName.replaceAll(RegExp('["\r\n]'), '_')}"\r\nContent-Type: $contentType\r\n\r\n'))
+      ..add(bytes)
+      ..add(utf8.encode('\r\n--$mark--\r\n'));
+    return _request('POST', path, query: query, body: body.takeBytes(), contentType: 'multipart/form-data; boundary=$mark', timeout: const Duration(minutes: 2));
+  }
+
   Future<dynamic> _request(String method, String path,
-      {Map<String, Object?> query = const {}, Object? body, bool authenticated = true}) async {
+      {Map<String, Object?> query = const {}, Object? body, bool authenticated = true, String contentType = _json, Duration timeout = _timeout}) async {
     final used = authenticated ? _session?.accessToken : null;
-    var response = await _send(method, path, query, body, used);
+    var response = await _send(method, path, query, body, used, contentType: contentType, timeout: timeout);
     if (response.statusCode == 401 && used != null && await _refresh(used)) {
-      response = await _send(method, path, query, body, _session?.accessToken);
+      response = await _send(method, path, query, body, _session?.accessToken, contentType: contentType, timeout: timeout);
     }
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode >= 200 && response.statusCode < 300) return text.isEmpty ? null : jsonDecode(text);
     throw ApiException(response.statusCode, _errorText(response.statusCode, text));
   }
 
-  Future<http.Response> _send(String method, String path, Map<String, Object?> query, Object? body, String? token, {String? server}) async {
+  Future<http.Response> _send(String method, String path, Map<String, Object?> query, Object? body, String? token,
+      {String? server, String contentType = _json, Duration timeout = _timeout}) async {
     final q = {for (final e in query.entries) if (e.value != null) e.key: '${e.value}'};
     final request = http.Request(method, Uri.parse('${server ?? _baseUrl}$path').replace(queryParameters: q.isEmpty ? null : q))
       ..headers.addAll({
         'X-Client-App': clientName,
         'X-Client-Version': '1.0.0',
         if (token != null) 'Authorization': 'Bearer $token',
-        if (body != null) 'Content-Type': 'application/json; charset=utf-8',
+        if (body != null) 'Content-Type': contentType,
       });
-    if (body != null) request.bodyBytes = utf8.encode(body is String ? body : jsonEncode(body));
+    if (body != null) request.bodyBytes = body is Uint8List ? body : utf8.encode(body is String ? body : jsonEncode(body));
     try {
-      return await _http.send(request).then(http.Response.fromStream).timeout(_timeout);
+      return await _http.send(request).then(http.Response.fromStream).timeout(timeout);
     } on TimeoutException {
       throw const ApiException(0, 'السيرفر تأخر بالرد. تأكد من النت وجرّب مرة تانية.');
     } catch (_) {

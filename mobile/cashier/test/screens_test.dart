@@ -63,7 +63,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 100));
       expect(server.sales.values.single['payments'][0]['amount'], 2002.4);
       expect(find.text('السلة فاضية'), findsOneWidget);
-      for (final tab in ['إرجاع', 'المعلّقة', 'التقفيل']) {
+      for (final tab in ['إرجاع', 'بالانتظار', 'التقفيل']) {
         await t.tap(find.text(tab));
         await t.pump(const Duration(milliseconds: 400));
       }
@@ -108,6 +108,252 @@ void main() {
     await close(t);
   });
 
+  group('كاشير الكمبيوتر', () {
+    const desk = Size(1366, 768);
+    Future<void> settle(WidgetTester t) async {
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 60));
+      }
+    }
+
+    Future<void> press(WidgetTester t, LogicalKeyboardKey key) async {
+      await t.sendKeyEvent(key);
+      await settle(t);
+    }
+
+    testWidgets('F8 بيعلّق، F9 بيرجّع نفس الأصناف بنفس السعر، F12 بيبيع', (t) async {
+      await open(t, size: desk);
+      await scan(t, '3*1001');
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.f8);
+      expect(find.text('السلة فاضية'), findsOneWidget);
+      expect(find.text('المعلّقة (1)'), findsOneWidget);
+      expect(server.sales, isEmpty, reason: 'التعليق مش بيع');
+      // سعر جديد نزل وهي معلّقة: بترجع بسعرها ونسختها القديمة.
+      server.version = 2;
+      server.products[1] = product('2', 'جبنة', 9.9);
+      await t.tap(find.text('مزامنة'));
+      await settle(t);
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(const Key('held-0')));
+      await settle(t);
+      expect(find.text('2,002.400 د.أ'), findsOneWidget);
+      expect(await DeviceStore().keys('held.'), isEmpty);
+      await press(t, LogicalKeyboardKey.f12);
+      final items = server.sales.values.single['items'] as List;
+      expect(items.map((i) => i['catalogVersion']), everyElement(1));
+      expect(items.first['promotionId'], 'x');
+      expect(t.takeException(), isNull);
+      await close(t);
+    });
+
+    testWidgets('المعلّقة بتضل بعد إغلاق التطبيق، وسلة مفتوحة ما بتضيع لما ترجع غيرها', (t) async {
+      await open(t, size: desk);
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.f8);
+      await close(t);
+      await open(t, size: desk);
+      await scan(t, '2*1002');
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(const Key('held-0')));
+      await settle(t);
+      expect(find.text('2.400 د.أ'), findsOneWidget);
+      expect(find.text('المعلّقة (1)'), findsOneWidget, reason: 'السلة اللي كانت مفتوحة انعلّقت لحالها');
+      await close(t);
+    });
+
+    testWidgets('انتهت الجلسة والسلة معبّاية: بتنحفظ بالمعلّقة', (t) async {
+      await open(t, size: desk);
+      await scan(t, '1002');
+      server.expireToken = true;
+      server.rejectRefresh = true;
+      await t.tap(find.text('مزامنة'));
+      await settle(t);
+      expect(find.byKey(const Key('username')), findsOneWidget);
+      expect(await DeviceStore().keys('held.'), hasLength(1));
+      await close(t);
+    });
+
+    testWidgets('قارئ الباركود والتركيز مش على الخانة: الصنف بينضاف وEnter ما بتكبس زر', (t) async {
+      await open(t, size: desk);
+      await scan(t, '1002');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await t.pump();
+      for (final k in [LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit2, LogicalKeyboardKey.enter]) {
+        await t.sendKeyEvent(k);
+      }
+      await settle(t);
+      expect(find.text('4.800 د.أ'), findsOneWidget, reason: 'حبتين');
+      expect(server.sales, isEmpty);
+      await close(t);
+    });
+
+    testWidgets('سيرفر بطيء: الزبون الجاي بيبلّش فورًا، والبيعتين بيوصلوا مرة وحدة', (t) async {
+      await open(t, size: desk);
+      await scan(t, '1001');
+      server.delay = const Duration(seconds: 3);
+      await press(t, LogicalKeyboardKey.f12);
+      await scan(t, '1002');
+      expect(find.text('2.400 د.أ'), findsOneWidget, reason: 'المسحة ما ضاعت والسيرفر لسا ما ردّ');
+      await press(t, LogicalKeyboardKey.f12);
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      expect(server.sales, hasLength(2));
+      expect(server.salePosts, 2);
+      await close(t);
+    });
+
+    testWidgets('باركود مش معروف ما بيخرّب المسحات اللي بعده', (t) async {
+      await open(t, size: desk);
+      await scan(t, '99999');
+      await settle(t);
+      final field = t.widget<TextField>(find.byKey(const Key('search'))).controller!;
+      expect(field.selection, const TextSelection(baseOffset: 0, extentOffset: 5), reason: 'أول حرف جاي بيستبدله');
+      FocusManager.instance.primaryFocus?.unfocus();
+      field.selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+      await t.pump();
+      for (final k in [LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit2, LogicalKeyboardKey.enter]) {
+        await t.sendKeyEvent(k);
+      }
+      await settle(t);
+      expect(find.text('2.400 د.أ'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('كيبورد: أسهم وEnter بالبحث، + و Delete على آخر سطر، Esc', (t) async {
+      await open(t, size: desk);
+      await t.enterText(find.byKey(const Key('search')), 'جبنة');
+      await t.pump();
+      await press(t, LogicalKeyboardKey.arrowDown);
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await settle(t);
+      expect(find.text('2.400 د.أ'), findsOneWidget);
+      await press(t, LogicalKeyboardKey.numpadAdd);
+      expect(find.text('4.800 د.أ'), findsOneWidget);
+      await press(t, LogicalKeyboardKey.f6);
+      expect(t.widget<TextField>(find.byKey(const Key('received'))).focusNode!.hasFocus, isTrue);
+      await press(t, LogicalKeyboardKey.digit5);
+      await press(t, LogicalKeyboardKey.delete);
+      expect(t.widget<TextField>(find.byKey(const Key('search'))).controller!.text, isEmpty, reason: 'الكتابة بالمستلم ما بتنسرق للبحث');
+      expect(t.widget<TextField>(find.byKey(const Key('received'))).focusNode!.hasFocus, isTrue);
+      expect(find.text('4.800 د.أ'), findsOneWidget, reason: 'Delete جوّا المستلم ما بتشيل صنف');
+      await press(t, LogicalKeyboardKey.f2);
+      await press(t, LogicalKeyboardKey.escape);
+      expect(find.text('تفريغ السلة؟'), findsOneWidget);
+      await t.tap(find.text('إلغاء'));
+      await settle(t);
+      expect(find.text('4.800 د.أ'), findsOneWidget);
+      await press(t, LogicalKeyboardKey.delete);
+      expect(find.text('السلة فاضية'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('كل الشاشات بتفتح بلا Overflow', (t) async {
+      for (final size in const [Size(1366, 768), Size(1024, 680), Size(1920, 1080)]) {
+        await open(t, size: size);
+        await scan(t, '1001');
+        await scan(t, '1002');
+        await t.enterText(find.byKey(const Key('received')), '99999');
+        await t.pump();
+        expect(t.takeException(), isNull, reason: '$size سلة معبّاية');
+        for (var i = 0; i < 9; i++) {
+          await t.ensureVisible(find.byKey(Key('page-$i')));
+          await t.tap(find.byKey(Key('page-$i')));
+          await settle(t);
+          expect(t.takeException(), isNull, reason: '$size صفحة $i');
+        }
+        await close(t);
+      }
+    });
+  });
+
+  testWidgets('التلفون: شاشات "المزيد" بتفتح بلا Overflow', (t) async {
+    await open(t, text: 1.3);
+    for (var i = 4; i < 9; i++) {
+      await t.tap(find.text('المزيد'));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.ensureVisible(find.byKey(Key('page-$i')));
+      await t.tap(find.byKey(Key('page-$i')));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(t.takeException(), isNull, reason: 'صفحة $i');
+    }
+    await close(t);
+  });
+
+  testWidgets('طلب جاهز: بينزل بسعر الجهاز وبيتسكّر مع البيعة، والناقص بينذكر', (t) async {
+    server.extra['/prepared-orders'] = (_) => reply([
+          {
+            'id': 'o1', 'ticketNumber': 7, 'note': 'أبو أحمد', 'preparedByName': 'سامي', 'createdAtUtc': '2026-12-25T09:00:00', 'estimatedTotal': 99, //
+            'items': [
+              {'productId': '2', 'productUnitId': '2-u', 'productName': 'جبنة', 'unitName': 'حبة', 'quantity': 2, 'unitPriceSnapshot': 50},
+              {'productId': 'zz', 'productUnitId': 'zz', 'productName': 'صنف انحذف', 'unitName': 'حبة', 'quantity': 1, 'unitPriceSnapshot': 1},
+            ],
+          }
+        ]);
+    await open(t);
+    await t.ensureVisible(find.byKey(const Key('tool-orders')));
+    await t.tap(find.byKey(const Key('tool-orders')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.byKey(const Key('order-7')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text('4.800 د.أ'), findsOneWidget);
+    expect(find.textContaining('صنف انحذف'), findsOneWidget);
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(server.sales.values.single['preparedOrderId'], 'o1');
+    await scan(t, '1002');
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(server.sales.values.last['preparedOrderId'], isNull, reason: 'الطلب للبيعة تبعته بس');
+    await close(t);
+  });
+
+  testWidgets('فتح الصندوق بلا نت: بينحفظ بوقته وبسببه، وبينبعت مرة وحدة لما يرجع النت', (t) async {
+    await open(t);
+    server.offline = true;
+    await t.ensureVisible(find.byKey(const Key('tool-drawer')));
+    await t.tap(find.byKey(const Key('tool-drawer')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('صرف فكة'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('بينبعت لما يرجع النت'), findsOneWidget);
+    server.offline = false;
+    server.extra['/cash-drawer/open-events'] = (_) => reply({}, 201);
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byTooltip('مزامنة الآن'));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump(const Duration(milliseconds: 400));
+    }
+    final sent = server.bodies['/cash-drawer/open-events']!;
+    expect(sent, hasLength(1));
+    expect(sent.single['reason'], 'صرف فكة');
+    expect(sent.single['occurredAtUtc'], startsWith('2026-12-25T10:0'));
+    await close(t);
+  });
+
+  testWidgets('رقم الزبون بينبعت مع البيعة، ورقم غلط بينرفض', (t) async {
+    await open(t);
+    await scan(t, '1002');
+    await t.ensureVisible(find.byKey(const Key('tool-customer')));
+    await t.tap(find.byKey(const Key('tool-customer')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.byKey(const Key('customerPhone')), '12');
+    await t.tap(find.text('تم'));
+    await t.pump();
+    expect(find.textContaining('مش مزبوط'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('customerPhone')), '٠٧٩١٢٣٤٥٦٧');
+    await t.tap(find.text('تم'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(server.sales.values.single['customerPhone'], '0791234567');
+    await close(t);
+  });
+
   group('عنوان السيرفر', () {
     const prefix = 'http://192.168.1.20:5000/api/v1';
     late List<http.BaseRequest> asked;
@@ -142,13 +388,37 @@ void main() {
         server.offline = false;
         await connect(t, '192.168.1.20');
         expect(find.byKey(const Key('username')), findsOneWidget);
-        expect(find.textContaining('192.168.1.20:5000'), findsOneWidget);
+        expect(find.textContaining('السيرفر: '), findsOneWidget);
         expect(asked.map((r) => '${r.url}'), everyElement('$prefix/system/time-settings'));
         expect(t.takeException(), isNull);
 
         await t.pumpWidget(const SizedBox());
         await open(t, size: size, text: text);
         expect(find.byKey(const Key('username')), findsOneWidget, reason: 'ما بيسأل مرة تانية');
+
+        // قائمة المحفوظ: الأحدث رقم 1، وكبسة بترجّع القديم وبتطلّعه لفوق.
+        await t.ensureVisible(find.byKey(const Key('changeServer')));
+        await t.tap(find.byKey(const Key('changeServer')));
+        await t.pump();
+        await connect(t, '10.0.0.7');
+        expect(find.textContaining('شبك على السيرفر'), findsOneWidget);
+        expect(await ApiClient(appType: 'x', clientName: 'x').servers(), ['http://10.0.0.7:5000/api/v1', prefix]);
+        await t.pump(const Duration(seconds: 5)); // رسالة "شبك" بتغطي أسفل الشاشة كم ثانية
+        await t.pump(const Duration(seconds: 1));
+        await t.ensureVisible(find.byKey(const Key('changeServer')));
+        await t.tap(find.byKey(const Key('changeServer')));
+        for (var i = 0; i < 8; i++) {
+          await t.pump(const Duration(milliseconds: 60));
+        }
+        expect(find.textContaining('شغّال'), findsNWidgets(2));
+        await t.ensureVisible(find.byKey(const Key('saved-2')));
+        await t.tap(find.byKey(const Key('saved-2')));
+        for (var i = 0; i < 8; i++) {
+          await t.pump(const Duration(milliseconds: 60));
+        }
+        expect(await DeviceStore().read('server'), prefix);
+        expect(await ApiClient(appType: 'x', clientName: 'x').servers(), [prefix, 'http://10.0.0.7:5000/api/v1']);
+        expect(t.takeException(), isNull);
         await close(t);
       });
     }
