@@ -1,5 +1,6 @@
 package com.supermarket.supermarket_admin_mobile
 
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 
-class MainActivity : FlutterActivity()
+// نافذة البصمة بأندرويد بتشتغل على FragmentActivity بس.
+class MainActivity : FlutterFragmentActivity()

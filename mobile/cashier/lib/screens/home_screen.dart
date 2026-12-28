@@ -44,9 +44,12 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('خروج؟'),
-        content: Text(waiting == 0
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(waiting == 0
             ? 'لو في سلة مفتوحة بتنحفظ بالمعلّقة.'
             : 'فيه $waiting بيعة لسا ما وصلت للسيرفر. بتضل محفوظة على هالجهاز وبتنبعت لما حدا يدخل عليه.'),
+          FingerprintSwitch(api: widget.api),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('خروج')),

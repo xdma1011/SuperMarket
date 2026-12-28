@@ -183,7 +183,10 @@ class LoginScreen extends StatefulWidget {
   final String title;
   final IconData icon;
   final VoidCallback? onChangeServer;
-  const LoginScreen({super.key, required this.api, required this.title, required this.icon, this.onChangeServer});
+
+  /// بعد دخول ناجح بكلمة السر.
+  final VoidCallback? onPassword;
+  const LoginScreen({super.key, required this.api, required this.title, required this.icon, this.onChangeServer, this.onPassword});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -192,6 +195,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final _user = TextEditingController(), _password = TextEditingController();
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api.locked) WidgetsBinding.instance.addPostFrameCallback((_) => _fingerprint());
+  }
+
+  Future<void> _fingerprint() => _run(() async => widget.api.enterWithFingerprint());
 
   @override
   void dispose() {
@@ -203,12 +214,21 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _submit() async {
     if (_busy) return;
     if (_user.text.trim().isEmpty || _password.text.isEmpty) return setState(() => _error = 'اكتب اسم المستخدم وكلمة السر.');
+    final entered = widget.onPassword;
+    await _run(() async {
+      await widget.api.login(_user.text.trim(), _password.text);
+      entered?.call();
+    });
+  }
+
+  Future<void> _run(Future<void> Function() enter) async {
+    if (_busy || !mounted) return;
     setState(() {
           _busy = true;
           _error = null;
         });
     try {
-      await widget.api.login(_user.text.trim(), _password.text);
+      await enter();
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     } finally {
@@ -222,6 +242,16 @@ class _LoginScreenState extends State<LoginScreen> {
         title: widget.title,
         subtitle: 'ادخل بحسابك عشان تبلّش',
         children: [
+          if (widget.api.canEnterWithFingerprint) ...[
+            FilledButton.icon(
+                key: const Key('fingerprintLogin'),
+                onPressed: _busy ? null : _fingerprint,
+                icon: const Icon(Icons.fingerprint, size: 26),
+                label: Text('ادخل بالبصمة — ${widget.api.fingerprintName}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            const SizedBox(height: 16),
+            const Center(child: Text('أو بكلمة السر', style: TextStyle(fontSize: 13, color: AppColors.ink2))),
+            const SizedBox(height: 12),
+          ],
           TextField(
               key: const Key('username'),
               controller: _user,

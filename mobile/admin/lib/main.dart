@@ -19,6 +19,7 @@ class AdminMobileApp extends StatelessWidget {
           api: api,
           title: 'إدارة المحل',
           icon: Icons.storefront,
+          relockAfter: const Duration(minutes: 5),
           builder: (context, session) => HomeScreen(key: ValueKey(session.userId), api: api),
         ),
       );

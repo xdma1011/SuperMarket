@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'device_store.dart';
+import 'fingerprint.dart';
 
 /// فشل طلب برسالة عربية جاهزة. status = 0: ما وصلنا للسيرفر (نت).
 class ApiException implements Exception {
@@ -39,7 +40,7 @@ class Session {
 class ApiClient extends ChangeNotifier {
   /// عنوان جاهز وقت البناء (اختياري): `--dart-define=API_BASE_URL=https://عنوان-السيرفر/api/v1`. بلاه التطبيق بيسأل أول مرة.
   static const builtInUrl = String.fromEnvironment('API_BASE_URL');
-  static const _serverKey = 'server', _historyKey = 'servers';
+  static const _serverKey = 'server', _historyKey = 'servers', _fingerprintKey = 'fingerprint';
   static const _timeout = Duration(seconds: 20);
   static const _json = 'application/json; charset=utf-8';
 
@@ -49,15 +50,31 @@ class ApiClient extends ChangeNotifier {
   /// اسم التطبيق بترويسة X-Client-App. مش "Cashier": الحد الأدنى للنسخة بالإعدادات بيخص كاشير ويندوز.
   final String clientName;
   final http.Client _http;
+  final FingerprintReader fingerprint;
   final _store = SessionStore();
+
+  /// جلسة صاحب البصمة بعد «خروج»: بتستنى بصمته بدل ما تنلغى. كلمة السر نفسها ما بتنحفظ أبدًا.
+  final _parkedStore = SessionStore('parkedSession');
   late final _device = DeviceStore();
   String? _baseUrl;
-  Session? _session;
+  Session? _session, _parked;
+  Map<String, dynamic>? _owner;
+  bool _locked = false;
   Future<bool>? _refreshing;
 
-  ApiClient({required this.appType, required this.clientName, http.Client? httpClient}) : _http = httpClient ?? http.Client();
+  ApiClient({required this.appType, required this.clientName, this.fingerprint = const FingerprintReader(), http.Client? httpClient}) : _http = httpClient ?? http.Client();
 
   Session? get session => _session;
+
+  /// في جلسة، بس الشاشة مقفولة لحد ما يحط بصمته.
+  bool get locked => _locked;
+
+  /// البصمة مفعّلة للمستخدم الداخل هلق.
+  bool get fingerprintOn => _session != null && _owner?['userId'] == _session!.userId;
+
+  /// صاحب البصمة على هالجهاز (واحد بس)، أو null.
+  String? get fingerprintName => _owner?['fullName'];
+  bool get canEnterWithFingerprint => _owner != null && (_locked || _parked != null);
 
   /// null = لسا ما انحدّد سيرفر.
   String? get baseUrl => _baseUrl;
@@ -69,6 +86,13 @@ class ApiClient extends ChangeNotifier {
       _session = saved == null ? null : Session.fromJson(saved);
     } catch (_) {
       _session = null; // جلسة تالفة = دخول من جديد
+    }
+    try {
+      final parked = await _parkedStore.read();
+      _parked = parked == null ? null : Session.fromJson(parked);
+      _owner = await _device.readJson(_fingerprintKey);
+    } catch (_) {
+      _parked = _owner = null;
     }
     notifyListeners();
   }
@@ -93,6 +117,7 @@ class ApiClient extends ChangeNotifier {
   /// سيرفر جديد = جلسة جديدة: توكن السيرفر القديم ما بينبعت لغيره.
   Future<void> useServer(String url) async {
     await _setSession(null);
+    await _forgetFingerprint();
     await _device.write(_serverKey, url);
     await _device.writeJson(_historyKey, [url, ...(await servers()).where((s) => s != url)].take(10).toList());
     _baseUrl = url;
@@ -107,19 +132,93 @@ class ApiClient extends ChangeNotifier {
   Future<void> login(String username, String password) async {
     final j = await _request('POST', '/auth/login',
         body: {'username': username, 'password': password, 'appType': appType, 'deviceInfo': clientName}, authenticated: false);
-    await _setSession(Session.fromJson(j));
+    final next = Session.fromJson(j), before = _session;
+    if (_locked && before != null && before.userId != next.userId) await _park(before);
+    _locked = false;
+    if (_parked?.userId == next.userId) await _park(null);
+    await _setSession(next);
+  }
+
+  Future<void> _park(Session? value) async {
+    _parked = value;
+    value == null ? await _parkedStore.clear() : await _parkedStore.write(value.toJson());
+  }
+
+  /// بيقفل الشاشة لصاحب البصمة بس. غيره ما بيتأثر.
+  void lock() {
+    if (!fingerprintOn || _locked) return;
+    _locked = true;
+    notifyListeners();
+  }
+
+  Future<void> enableFingerprint() async {
+    final s = _session;
+    if (s == null || !await askFingerprint(fingerprint, 'حط بصمتك عشان تدخل فيها المرة الجاية')) return;
+    await disableFingerprint();
+    _owner = {'userId': s.userId, 'fullName': s.fullName};
+    await _device.writeJson(_fingerprintKey, _owner!);
+    notifyListeners();
+  }
+
+  /// إيقاف البصمة. جلسة كانت مستنية البصمة بتنلغى بالسيرفر كمان.
+  Future<void> disableFingerprint() async {
+    final parked = _parked;
+    if (_locked) await _setSession(null);
+    _locked = false;
+    await _forgetFingerprint();
+    notifyListeners();
+    if (parked != null) await _revoke(parked.refreshToken);
+  }
+
+  Future<void> _forgetFingerprint() async {
+    _owner = null;
+    _locked = false;
+    await _device.remove(_fingerprintKey);
+    await _park(null);
+  }
+
+  /// false = المستخدم لغى. بلا نت بيدخل على جلسته المحفوظة، والسيرفر بيفحصها مع أول طلب.
+  Future<bool> enterWithFingerprint() async {
+    if (!canEnterWithFingerprint || !await askFingerprint(fingerprint, 'ادخل على حساب $fingerprintName')) return false;
+    if (_locked) {
+      _locked = false;
+      notifyListeners();
+      return true;
+    }
+    var session = _parked!;
+    http.Response? r;
+    try {
+      r = await _send('POST', '/auth/refresh', const {}, {'refreshToken': session.refreshToken}, null);
+    } on ApiException {
+      r = null;
+    }
+    if (r != null && const [400, 401, 403].contains(r.statusCode)) {
+      await _park(null);
+      notifyListeners();
+      throw const ApiException(401, 'جلستك انتهت (مر أسبوع، أو تغيّرت كلمة السر). ادخل بكلمة السر مرة وحدة، والبصمة بترجع تشتغل.');
+    }
+    if (r != null && r.statusCode != 200) throw ApiException(r.statusCode, _errorText(r.statusCode, ''));
+    if (r != null) {
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      session = session.withTokens(j['accessToken'], j['refreshToken']);
+    }
+    await _setSession(session);
+    await _park(null);
+    return true;
   }
 
   Future<void> logout() async {
-    final refresh = _session?.refreshToken;
-    if (refresh != null) {
-      try {
-        await _request('POST', '/auth/logout', body: {'refreshToken': refresh});
-      } on ApiException {
-        // بلا نت: الجلسة بتنتهي لحالها بالسيرفر.
-      }
-    }
+    final current = _session;
+    if (current != null) fingerprintOn ? await _park(current) : await _revoke(current.refreshToken);
     await _setSession(null);
+  }
+
+  Future<void> _revoke(String refreshToken) async {
+    try {
+      await _request('POST', '/auth/logout', body: {'refreshToken': refreshToken});
+    } on ApiException {
+      // بلا نت: الجلسة بتنتهي لحالها بالسيرفر.
+    }
   }
 
   Future<void> _setSession(Session? value) async {

@@ -62,7 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _logout() async {
     final ok = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(title: const Text('خروج من الحساب؟'), actions: [
+        builder: (context) => AlertDialog(title: const Text('خروج من الحساب؟'), content: FingerprintSwitch(api: widget.api), actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('خروج')),
             ]));

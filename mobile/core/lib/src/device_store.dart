@@ -28,7 +28,8 @@ class DeviceStore {
 /// توكن الدخول: Keystore على أندرويد، وتشفير ويندوز لحساب المستخدم. المتصفح ما عنده مكان مشفّر فعلًا، فتخزينه العادي (نفس لوحة
 /// الإدارة). لينوكس للفحص بس، وبلا keyring بيوقع، فملف عادي.
 class SessionStore {
-  static const _key = 'session';
+  final String _key;
+  SessionStore([this._key = 'session']);
   static final _usePlain = kIsWeb || defaultTargetPlatform == TargetPlatform.linux;
   final _secure = const FlutterSecureStorage();
   late final _plain = DeviceStore();

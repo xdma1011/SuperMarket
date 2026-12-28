@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api_client.dart';
 import 'app_theme.dart';
 import 'design.dart';
+import 'fingerprint.dart';
 import 'server_address.dart';
 import 'widgets.dart';
 
@@ -18,14 +19,46 @@ class SessionGate extends StatefulWidget {
 
   /// مسح اللي بيخص السيرفر القديم (أصناف وأسعار) قبل الانتقال.
   final Future<void> Function()? onServerChange;
-  const SessionGate({super.key, required this.api, required this.title, required this.icon, required this.builder, this.waitingCount, this.onServerChange});
+
+  /// صاحب البصمة لازم يحطها كل ما يفتح التطبيق، أو يرجعله بعد هالمدة. null = بس بعد «خروج» (الكاشير: البيع ما بيوقف على بصمة).
+  final Duration? relockAfter;
+  const SessionGate({super.key, this.relockAfter, required this.api, required this.title, required this.icon, required this.builder, this.waitingCount, this.onServerChange});
   @override
   State<SessionGate> createState() => _SessionGateState();
 }
 
-class _SessionGateState extends State<SessionGate> {
-  late final _restored = widget.api.restore();
+class _SessionGateState extends State<SessionGate> with WidgetsBindingObserver {
+  late final _restored = widget.api.restore().then((_) {
+    if (widget.relockAfter != null) widget.api.lock();
+  });
   bool _changing = false;
+  DateTime? _left;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final after = widget.relockAfter;
+    if (after == null) return;
+    if (state == AppLifecycleState.paused) _left = DateTime.now();
+    if (state != AppLifecycleState.resumed || _left == null) return;
+    final away = DateTime.now().difference(_left!);
+    _left = null;
+    if (!widget.api.fingerprintOn || (away < after && !away.isNegative)) return;
+    // أي صفحة مفتوحة فوق الرئيسية كانت بتضل ظاهرة فوق شاشة القفل.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    widget.api.lock();
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
@@ -45,8 +78,8 @@ class _SessionGateState extends State<SessionGate> {
                       onDone: () => setState(() => _changing = false),
                     );
                   }
-                  if (session != null) return widget.builder(context, session);
-                  return LoginScreen(api: widget.api, title: widget.title, icon: widget.icon, onChangeServer: () => setState(() => _changing = true));
+                  if (session != null && !widget.api.locked) return widget.builder(context, session);
+                  return LoginScreen(api: widget.api, title: widget.title, icon: widget.icon, onChangeServer: () => setState(() => _changing = true), onPassword: () => offerFingerprint(this.context, widget.api));
                 },
               ),
       );
