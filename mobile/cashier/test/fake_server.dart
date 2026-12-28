@@ -10,9 +10,9 @@ import 'package:spkt_core/spkt_core.dart';
 http.Response reply(Object? body, [int status = 200]) =>
     http.Response.bytes(utf8.encode(body == null ? '' : jsonEncode(body)), status, headers: {'content-type': 'application/json'});
 
-Map<String, dynamic> product(String id, String name, num price, {List<dynamic>? units, List<dynamic> promotions = const [], List<dynamic> batches = const [], bool batchTracked = false, bool available = true}) => {
-      'productId': id, 'name': name, 'categoryName': 'تجربة', 'sellingPrice': price, 'isAvailableForSale': available, 'isBatchTracked': batchTracked, //
-      'units': units ?? [{'unitId': '$id-u', 'unitName': 'حبة', 'conversionFactorToBase': 1.0, 'isBaseUnit': true, 'barcodes': ['100$id']}],
+Map<String, dynamic> product(String id, String name, num price, {List<dynamic>? units, List<dynamic> promotions = const [], List<dynamic> batches = const [], bool batchTracked = false, bool available = true, String category = 'تجربة', String? barcode}) => {
+      'productId': id, 'name': name, 'categoryName': category, 'sellingPrice': price, 'isAvailableForSale': available, 'isBatchTracked': batchTracked, //
+      'units': units ?? [{'unitId': '$id-u', 'unitName': 'حبة', 'conversionFactorToBase': 1.0, 'isBaseUnit': true, 'barcodes': [barcode ?? '100$id']}],
       'batches': batches, 'promotions': promotions,
     };
 

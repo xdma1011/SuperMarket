@@ -20,7 +20,7 @@
     <div class="month-pick">
       <label>
         <span>الشهر</span>
-        <select [(ngModel)]="summaryMonthNumber" (ngModelChange)="loadSummary()" data-no-filter>
+        <select [(ngModel)]="summaryMonthNumber" (ngModelChange)="loadSummary()">
           @for (m of monthOptions; track m.value) {
             <option [ngValue]="m.value">{{ m.name }}</option>
           }
@@ -28,7 +28,7 @@
       </label>
       <label>
         <span>السنة</span>
-        <select [(ngModel)]="summaryYear" (ngModelChange)="loadSummary()" data-no-filter>
+        <select [(ngModel)]="summaryYear" (ngModelChange)="loadSummary()">
           @for (y of yearOptions; track y) {
             <option [ngValue]="y">{{ y }}</option>
           }

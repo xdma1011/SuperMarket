@@ -8,16 +8,36 @@ interface FilterOption {
   disabled: boolean;
 }
 
-/** توحيد النص العربي للبحث: بلا تشكيل، الألف/الهاء/الياء بصيغة وحدة. */
+/** توحيد النص للبحث: بلا تشكيل ولا همزات، أرقام عربية = إنجليزية، وحرف مكرّر = مرة. نفس foldForSearch بالكاشير. */
 export function normalizeArabic(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[ً-ْـ]/g, '')
-    .replace(/[أإآ]/g, 'ا')
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[ً-ْـء]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
+    .replace(/([^\d\s.])\1+/g, '$1')
     .trim();
 }
+
+/** كل الكلمات موجودة بأي ترتيب. الأصغر أقرب: 0 = النص بيبدأ باللي انكتب، 1 = بداية كلمة، 2 = جوّا كلمة، -1 = مش موجود. */
+export function matchRank(normalized: string, query: string): number {
+  if (normalized.startsWith(query)) return 0;
+  const words = normalized.split(/[\s\-_/(),،]+/);
+  let rank = 1;
+  for (const q of query.split(/\s+/)) {
+    if (words.some(w => w.startsWith(q) || (w.startsWith('ال') && w.startsWith(q, 2)))) continue;
+    if (!normalized.includes(q)) return -1;
+    rank = 2;
+  }
+  return rank;
+}
+
+/** قائمة فيها آلاف الأصناف: بنرسم أول هالعدد، والباقي بيطلع بالبحث. */
+const MAX_RENDERED = 200;
 
 /**
  * بحث (فلتر) لكل قائمة منسدلة بالنظام، بلا تعديل أي صفحة: بيلتقط فتح أي
@@ -26,9 +46,9 @@ export function normalizeArabic(text: string): string {
  * مصدر القيمة الوحيد: الاختيار بيغيّر selectedIndex وبيطلق حدث change،
  * فـngModel و(change) واختبارات الصفحات كلها شغّالة زي ما هي.
  *
- * مستثنى: multiple، size>1، معطّل، أو عليه data-no-filter. اللمس (موبايل)
- * بيضل بالقائمة الأصلية للجهاز - منع قائمة الجهاز الأصلية على اللمس مش
- * موثوق بكل المتصفحات.
+ * مستثنى: multiple، size>1، ومعطّل بس. باللمس (تلفون/تابلت، 28/12/2026): منع
+ * touchend بيمنع المتصفح يفتح قائمته، واللوحة بتطلع بعرض الشاشة من فوق عشان
+ * الكيبورد ما يغطيها.
  */
 @Component({
   selector: 'app-select-filter',
@@ -50,11 +70,29 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
   readonly activeIndex = signal(-1);
   readonly position = signal({ top: 0, left: 0, width: 0, maxHeight: 320 });
 
-  readonly filtered = computed(() => {
+  /** لمس: لوحة بعرض الشاشة فوق خلفية معتمة. */
+  readonly sheet = signal(false);
+
+  private readonly matches = computed(() => {
     const q = normalizeArabic(this.query());
     const all = this.options();
-    return q ? all.filter(o => o.normalized.includes(q)) : all;
+    if (!q) return all;
+    return all
+      .map(o => ({ o, rank: matchRank(o.normalized, q) }))
+      .filter(x => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.o.index - b.o.index)
+      .map(x => x.o);
   });
+
+  readonly filtered = computed(() => {
+    const all = this.matches();
+    if (all.length <= MAX_RENDERED) return all;
+    const first = all.slice(0, MAX_RENDERED);
+    // المختار حاليًا لازم يبين حتى لو ترتيبه بعيد.
+    const selected = this.query() ? undefined : all.find(o => o.index === this.selectedIndex());
+    return selected && !first.includes(selected) ? [selected, ...first] : first;
+  });
+  readonly hiddenCount = computed(() => this.matches().length - this.filtered().length);
 
   private target: HTMLSelectElement | null = null;
 
@@ -71,7 +109,7 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.open() && !this.panelRef?.nativeElement.contains(event.target as Node)) {
+    if (this.open() && !this.sheet() && !this.panelRef?.nativeElement.contains(event.target as Node)) {
       this.close(false);
     }
   };
@@ -84,8 +122,22 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
   };
 
   private isTouchMouse = false;
-  private readonly onTouchStart = () => { this.isTouchMouse = true; };
-  private readonly onTouchEnd = () => { setTimeout(() => (this.isTouchMouse = false), 800); };
+  private touchedAt: { x: number; y: number } | null = null;
+  private readonly onTouchStart = (event: TouchEvent) => {
+    this.isTouchMouse = true;
+    const t = event.touches[0];
+    this.touchedAt = t && event.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  };
+  private readonly onTouchEnd = (event: TouchEvent) => {
+    setTimeout(() => (this.isTouchMouse = false), 800);
+    const t = event.changedTouches[0], from = this.touchedAt;
+    // إصبع تحرّك = تمرير الصفحة، مش فتح القائمة.
+    if (!t || !from || Math.hypot(t.clientX - from.x, t.clientY - from.y) > 10 || !event.cancelable) return;
+    const select = this.eligibleSelect(event.target);
+    if (!select) return;
+    event.preventDefault();
+    this.openFor(select, true);
+  };
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
     const select = this.eligibleSelect(event.target);
@@ -102,7 +154,7 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
   };
 
   private readonly onScroll = (event: Event) => {
-    if (this.open() && !this.panelRef?.nativeElement.contains(event.target as Node)) {
+    if (this.open() && !this.sheet() && !this.panelRef?.nativeElement.contains(event.target as Node)) {
       this.close(false);
     }
   };
@@ -111,7 +163,7 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
     this.document.addEventListener('pointerdown', this.onPointerDown, true);
     this.document.addEventListener('mousedown', this.onMouseDown, true);
     this.document.addEventListener('touchstart', this.onTouchStart, { capture: true, passive: true });
-    this.document.addEventListener('touchend', this.onTouchEnd, { capture: true, passive: true });
+    this.document.addEventListener('touchend', this.onTouchEnd, { capture: true, passive: false });
     this.document.addEventListener('keydown', this.onKeyDown, true);
     this.document.addEventListener('scroll', this.onScroll, true);
   }
@@ -127,12 +179,21 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
 
   @HostListener('window:resize')
   onResize(): void {
-    if (this.open()) {
+    // باللمس: طلوع الكيبورد بيصغّر الشاشة، وما لازم يسكّر القائمة بنص الكتابة.
+    if (this.open() && this.sheet()) {
+      this.position.set(this.sheetPosition());
+    } else if (this.open()) {
       this.close(false);
     }
   }
 
-  openFor(select: HTMLSelectElement): void {
+  private sheetPosition() {
+    const view = this.document.defaultView;
+    const height = view?.visualViewport?.height ?? view?.innerHeight ?? 640;
+    return { top: 8, left: 8, width: (view?.innerWidth ?? 360) - 16, maxHeight: Math.min(height - 16, 560) };
+  }
+
+  openFor(select: HTMLSelectElement, touch = false): void {
     this.target = select;
     this.options.set(
       Array.from(select.options).map(o => ({
@@ -158,18 +219,20 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
     const left = Math.min(Math.max(8, rect.right - width), viewportWidth - width - 8);
     const top = openUp ? rect.top - maxHeight - 4 : rect.bottom + 4;
 
-    this.position.set({ top, left, width, maxHeight });
+    this.sheet.set(touch);
+    this.position.set(touch ? this.sheetPosition() : { top, left, width, maxHeight });
     this.open.set(true);
 
     setTimeout(() => {
-      this.searchInputRef?.nativeElement.focus();
+      // باللمس ما بنفتح الكيبورد لحالنا: القوائم القصيرة بتنختار بكبسة، والبحث بكبسة على خانته.
+      if (!touch) this.searchInputRef?.nativeElement.focus();
       this.scrollActiveIntoView();
     });
   }
 
   close(returnFocus: boolean): void {
     this.open.set(false);
-    if (returnFocus) {
+    if (returnFocus && !this.sheet()) {
       this.target?.focus();
     }
     this.target = null;
@@ -251,7 +314,7 @@ export class SelectFilterComponent implements OnInit, OnDestroy {
     if (!(target instanceof HTMLSelectElement)) {
       return null;
     }
-    if (target.multiple || target.size > 1 || target.disabled || target.hasAttribute('data-no-filter')) {
+    if (target.multiple || target.size > 1 || target.disabled) {
       return null;
     }
     return target;

@@ -6,6 +6,7 @@ import 'package:spkt_core/spkt_core.dart';
 
 import 'models.dart';
 import 'printer.dart';
+import 'product_search.dart';
 
 /// كل بيانات الكاشير: الأصناف على الجهاز، الساعة الموثوقة، وطابور البيعات. نفس قواعد كاشير ويندوز:
 /// البيعة بتنحفظ على الجهاز قبل أي إرسال، وبتضل بالطابور لحد ما السيرفر يأكدها، ونفس المفتاح بيمنع التكرار.
@@ -69,10 +70,15 @@ class CashierStore extends ChangeNotifier {
     final catalog = await disk.readJson('catalog');
     // أصناف فرع تاني (كاشير انتقل) = أسعار غلط: بنستنى مزامنة.
     if (catalog != null && catalog['branchId'] == branchId) {
+      // محفوظ من نسخة قبل التصنيف: بنشتغل عليه، وبينسحب من جديد أول ما يجي النت.
+      _refetch = (catalog['products'] as List).any((row) => unpackProduct(row)['categoryName'] == null);
       _useCatalog(catalog['version'], [for (final row in catalog['products']) unpackProduct(row)]);
     }
     final shop = await disk.readJson('shop');
     if (shop != null) _useShop(shop);
+    try {
+      _sold = Map<String, int>.from(await disk.readJson(_soldKey) ?? const {});
+    } catch (_) {}
     await printer.load();
     await _loadPending();
     await _loadHeld();
@@ -98,6 +104,7 @@ class CashierStore extends ChangeNotifier {
   void _useCatalog(int version, List<dynamic> rows) {
     products = [for (final p in rows) Product.fromJson(p)];
     catalogVersion = version;
+    _index = ProductSearch(products);
     _byBarcode.clear();
     for (final p in products) {
       for (final u in p.units) {
@@ -110,19 +117,31 @@ class CashierStore extends ChangeNotifier {
 
   (Product, ProductUnit)? findBarcode(String code) => _byBarcode[code.trim()];
 
-  static String _fold(String s) => s
-      .toLowerCase()
-      .replaceAll(RegExp('[أإآ]'), 'ا')
-      .replaceAll('ة', 'ه')
-      .replaceAll('ى', 'ي')
-      .replaceAll(RegExp('[\u064B-\u0652]'), '');
+  var _index = ProductSearch(const []);
+  ({List<Product> items, bool more}) find(String text) => _index.find(text, _sold);
+  List<Product> search(String text) => find(text).items;
 
-  List<Product> search(String text) {
-    final words = _fold(text).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    return products
-        .where((p) => p.available && words.every((w) => _fold(p.name).contains(w) || p.units.any((u) => u.barcodes.any((b) => b.startsWith(w)))))
-        .take(60)
-        .toList();
+  // ===== الأكثر بيعًا على هالجهاز: لترتيب البحث بس. بينحفظ مع المزامنة، مش مع كل بيعة =====
+  static const _soldKey = 'sold';
+  Map<String, int> _sold = {};
+  bool _soldDirty = false;
+
+  void _countSold(List<CartLine> lines) {
+    for (final l in lines) {
+      _sold[l.product.id] = (_sold[l.product.id] ?? 0) + 1;
+    }
+    if (_sold.values.any((n) => n > 1000)) _sold = _sold.map((k, n) => MapEntry(k, n ~/ 2)); // الجديد بيقدر يلحق القديم
+    _soldDirty = true;
+  }
+
+  Future<void> _saveSold() async {
+    if (!_soldDirty) return;
+    _soldDirty = false;
+    try {
+      await disk.writeJson(_soldKey, _sold);
+    } catch (e) {
+      debugPrint('sold: $e');
+    }
   }
 
   CartLine? newLine(Product p, ProductUnit u, Dec quantity) {
@@ -140,7 +159,7 @@ class CashierStore extends ChangeNotifier {
 
   /// أصناف وأسعار وساعة السيرفر القديم. البيعات المعلّقة ما بتنمسح أبدًا.
   static Future<void> forgetServer(DeviceStore disk) async {
-    for (final key in const ['catalog', 'paymentMethods', 'clock', 'shop']) {
+    for (final key in const ['catalog', 'paymentMethods', 'clock', 'shop', _soldKey]) {
       await disk.remove(key);
     }
   }
@@ -153,6 +172,7 @@ class CashierStore extends ChangeNotifier {
     if (_disposed || api.session == null) return;
     syncing = true;
     notifyListeners();
+    await _saveSold();
     try {
       final watch = Stopwatch()..start();
       final time = await api.get('/system/time-settings');
@@ -215,9 +235,10 @@ class CashierStore extends ChangeNotifier {
 
   Future<int> _remoteVersion() async => (await api.get('/cashier-sync/catalog-version'))['version'];
 
+  bool _refetch = false;
   Future<void> _syncCatalog() async {
     var version = await _remoteVersion();
-    if (version == catalogVersion) return;
+    if (version == catalogVersion && !_refetch) return;
     for (var attempt = 0; attempt < 3; attempt++) {
       final rows = <dynamic>[];
       for (var page = 1;; page++) {
@@ -230,6 +251,7 @@ class CashierStore extends ChangeNotifier {
         // مفتاح واحد = يا كله يا ولا إشي: ما بينقرا سعر جديد مع رقم نسخة قديم.
         await disk.writeJson('catalog', {'version': version, 'branchId': branchId, 'products': [for (final row in rows) packProduct(row)]});
         _useCatalog(version, rows);
+        _refetch = false;
         return;
       }
       version = after; // الأسعار تغيّرت بنص السحب: خليط نسختين، بنعيد.
@@ -277,6 +299,7 @@ class CashierStore extends ChangeNotifier {
     await disk.writeJson('$_salePrefix$id', sale);
     if (await disk.read('$_salePrefix$id') == null) throw StateError('البيعة ما انحفظت');
     pending.add(sale);
+    _countSold(lines);
     onSaved?.call();
     _highWater = soldAt;
     unawaited(_saveClock().catchError((_) {}));

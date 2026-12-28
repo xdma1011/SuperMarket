@@ -1,7 +1,11 @@
 @if (open()) {
+  @if (sheet()) {
+    <div class="sheet-backdrop" (click)="close(false)"></div>
+  }
   <div
     #panel
     class="select-filter-panel"
+    [class.sheet]="sheet()"
     role="dialog"
     aria-label="اختيار من القائمة"
     [style.top.px]="position().top"
@@ -35,6 +39,9 @@
         </div>
       } @empty {
         <div class="empty">لا نتائج مطابقة</div>
+      }
+      @if (hiddenCount() > 0) {
+        <div class="empty">و{{ hiddenCount() }} غيرهم. اكتب بالبحث لتلاقيهم.</div>
       }
     </div>
   </div>

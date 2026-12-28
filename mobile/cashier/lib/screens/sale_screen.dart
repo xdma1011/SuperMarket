@@ -24,6 +24,8 @@ class _SaleScreenState extends State<SaleScreen> {
   final _scroll = ScrollController();
   final _cart = <CartLine>[];
   List<Product> _results = [];
+  bool _more = false;
+  final _highlighted = GlobalKey();
   PaymentMethod? _method;
   bool _busy = false, _wide = false;
 
@@ -132,8 +134,8 @@ class _SaleScreenState extends State<SaleScreen> {
       LogicalKeyboardKey.delete when !typing && !inReceived && _cart.isNotEmpty => () => _remove(_cart.last),
       LogicalKeyboardKey.numpadAdd when !typing && !inReceived && _cart.isNotEmpty => () => _step(_cart.last, Dec.one),
       LogicalKeyboardKey.numpadSubtract when !typing && !inReceived && _cart.isNotEmpty && _cart.last.quantity > Dec.one => () => _step(_cart.last, -Dec.one),
-      LogicalKeyboardKey.arrowDown when _results.isNotEmpty => () => setState(() => _highlight = (_highlight + 1) % _results.length),
-      LogicalKeyboardKey.arrowUp when _results.isNotEmpty => () => setState(() => _highlight = (_highlight <= 0 ? _results.length : _highlight) - 1),
+      LogicalKeyboardKey.arrowDown when _results.isNotEmpty => () => _move((_highlight + 1) % _results.length),
+      LogicalKeyboardKey.arrowUp when _results.isNotEmpty => () => _move((_highlight <= 0 ? _results.length : _highlight) - 1),
       // بعض القارئات بتنهي المسح بـTab.
       LogicalKeyboardKey.tab when typing && _searchFocus.hasFocus => () => _submitted(_search.text),
       _ => null,
@@ -165,10 +167,23 @@ class _SaleScreenState extends State<SaleScreen> {
     return KeyEventResult.handled;
   }
 
-  void _typed(String t) => setState(() {
-        _results = _split(t).$2.trim().length < 2 ? [] : _store.search(_split(t).$2);
-        _highlight = -1;
-      });
+  void _typed(String t) => setState(() => _look(_split(t).$2));
+
+  void _look(String text) {
+    final found = text.trim().length < 2 ? (items: <Product>[], more: false) : _store.find(text);
+    _results = found.items;
+    _more = found.more;
+    _highlight = -1;
+  }
+
+  /// السطر المختار لازم يضل ظاهر: كان ينزل تحت الشاشة والكاشير يضيف صنف ما بيشوفه.
+  void _move(int to) {
+    setState(() => _highlight = to);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = _highlighted.currentContext;
+      if (row != null && row.mounted) Scrollable.ensureVisible(row, alignment: .5);
+    });
+  }
 
   Future<void> _escape() async {
     if (_search.text.isNotEmpty || _results.isNotEmpty) {
@@ -302,7 +317,12 @@ class _SaleScreenState extends State<SaleScreen> {
     if (hit != null) {
       hit.$1.available ? _add(hit.$1, hit.$2, quantity) : _notFound('"${hit.$1.name}" مش متوفر للبيع حاليًا.');
     } else {
-      setState(() => _results = _store.search(code));
+      setState(() => _look(code));
+      // نتيجة وحدة = Enter بيضيفها. أرقام بس لأ: باركود مقروء ناقص كان بيبيع صنف غلط.
+      if (_results.length == 1 && !RegExp(r'^[\d٠-٩\s]+$').hasMatch(code)) {
+        _pick(_results.single);
+        return;
+      }
       if (_results.isEmpty) _notFound('ما في صنف بهالاسم أو الباركود: $code');
     }
     _searchFocus.requestFocus();
@@ -585,7 +605,7 @@ class _SaleScreenState extends State<SaleScreen> {
           style: wide ? const TextStyle(fontSize: 19) : null,
           decoration: InputDecoration(
             prefixIcon: const Icon(Icons.search),
-            hintText: wide ? 'امسح الباركود أو اكتب اسم الصنف. ‏3* قبله = تلت حبات' : 'باركود أو اسم الصنف',
+            hintText: wide ? 'باركود، اسم، أو تصنيف. ‏3* قبله = تلت حبات' : 'باركود أو اسم أو تصنيف',
             suffixIcon: wide ? const Padding(padding: EdgeInsets.all(14), child: KeyHint('F2')) : null,
             contentPadding: wide ? const EdgeInsets.symmetric(vertical: 19, horizontal: 16) : null,
           ),
@@ -685,11 +705,14 @@ class _SaleScreenState extends State<SaleScreen> {
 
   static Tone _toneOf(Product p) => const [Tone.accent, Tone.green, Tone.blue, Tone.amber][p.name.hashCode.abs() % 4];
 
-  Widget _resultsList(double side) => ListView.separated(
+  Widget _resultsList(double side) => SingleChildScrollView(
+        key: const Key('results'),
         padding: EdgeInsets.fromLTRB(side, 0, side, 12),
-        itemCount: _results.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (context, i) => _productTile(_results[i], selected: i == _highlight),
+        child: Column(children: [
+          for (final (i, p) in _results.indexed)
+            Padding(key: i == _highlight ? _highlighted : null, padding: const EdgeInsets.only(bottom: 8), child: _productTile(p, selected: i == _highlight)),
+          if (_more) const Padding(padding: EdgeInsets.all(8), child: Text('في نتائج أكثر. كمّل الكتابة لتضيق.', style: TextStyle(color: AppColors.ink2))),
+        ]),
       );
 
   Widget _productTile(Product p, {bool selected = false}) {
@@ -707,6 +730,7 @@ class _SaleScreenState extends State<SaleScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (_results.isNotEmpty && p.category.isNotEmpty) Text(p.category, style: const TextStyle(fontSize: 13, color: AppColors.ink2)),
                 if (promo != null) Padding(padding: const EdgeInsets.only(top: 4), child: Pill(promo.title, tone: Tone.green, icon: Icons.local_offer_outlined)),
               ]),
             ),

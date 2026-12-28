@@ -62,15 +62,57 @@ describe('SelectFilterComponent', () => {
     expect(component.open()).toBeFalse();
   });
 
-  it('ما بيفتح على قائمة معطّلة أو عليها data-no-filter', () => {
+  it('ما بيفتح على قائمة معطّلة', () => {
     select.disabled = true;
     select.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
     expect(component.open()).toBeFalse();
+  });
 
-    select.disabled = false;
-    select.setAttribute('data-no-filter', '');
-    select.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
+  function fill(labels: string[]): void {
+    select.replaceChildren(...labels.map(label => new Option(label, label)));
+  }
+  function tap(dy = 0): TouchEvent {
+    const at = (y: number) => new Touch({ identifier: 1, target: select, clientX: 50, clientY: y });
+    select.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [at(50)], changedTouches: [at(50)] }));
+    const end = new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [at(50 + dy)] });
+    select.dispatchEvent(end);
+    return end;
+  }
+
+  it('كلمات بأي ترتيب، همزات وأرقام عربية وحرف مكرّر، والأقرب أول', () => {
+    fill(['شوكولاتة بالحليب', 'حليب المراعي ١ لتر', 'جبنة بيضا', 'مؤونة']);
+    component.openFor(select);
+    const search = (q: string) => { component.onQueryInput(q); return component.filtered().map(o => o.label); };
+    expect(search('حليب')).toEqual(['حليب المراعي ١ لتر', 'شوكولاتة بالحليب']);
+    expect(search('مراعي حلييب 1')).toEqual(['حليب المراعي ١ لتر']);
+    expect(search('جبنه بيضاء')).toEqual(['جبنة بيضا']);
+    expect(search('مونة')).toEqual(['مؤونة']);
+    expect(search('سمك')).toEqual([]);
+  });
+
+  it('اللمس: بيفتح لوحة البحث بدل قائمة الجهاز، والتمرير ما بيفتحها، وطلوع الكيبورد ما بيسكّرها', () => {
+    expect(tap(60).defaultPrevented).toBeFalse();
     expect(component.open()).toBeFalse();
+
+    expect(tap().defaultPrevented).toBeTrue();
+    expect(component.open()).toBeTrue();
+    expect(component.sheet()).toBeTrue();
+    component.onResize();
+    expect(component.open()).toBeTrue();
+    component.choose(component.filtered()[2]);
+    expect(select.value).toBe('فرع إربد');
+    expect(component.open()).toBeFalse();
+  });
+
+  it('آلاف الأصناف: بيرسم أول 200 والمختار، والبحث بيوصل للكل', () => {
+    fill(Array.from({ length: 5000 }, (_, i) => `صنف ${i}`));
+    select.selectedIndex = 4321;
+    component.openFor(select);
+    expect(component.filtered().length).toBe(201);
+    expect(component.filtered()[0].label).toBe('صنف 4321');
+    expect(component.hiddenCount()).toBe(4799);
+    component.onQueryInput('4999');
+    expect(component.filtered().map(o => o.label)).toEqual(['صنف 4999']);
   });
 
   it('Escape بيسكّر بلا تغيير القيمة', () => {

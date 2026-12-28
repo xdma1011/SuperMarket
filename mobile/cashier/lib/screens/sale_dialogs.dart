@@ -148,7 +148,7 @@ class _PriceCheckState extends State<_PriceCheck> {
               onChanged: (t) => setState(() => _found = t.trim().length < 2 ? [] : widget.store.search(t)),
               onEditingComplete: () {},
               onSubmitted: _submit,
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'امسح الباركود أو اكتب الاسم')),
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'باركود، اسم، أو تصنيف')),
           const SizedBox(height: 12),
           Expanded(
             child: ListView(children: [

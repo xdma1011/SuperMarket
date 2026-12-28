@@ -64,7 +64,7 @@ class Batch {
 }
 
 class Product {
-  final String id, name;
+  final String id, name, category;
   final Dec price;
   final bool available, batchTracked;
   final List<ProductUnit> units;
@@ -73,6 +73,7 @@ class Product {
   Product.fromJson(Map<String, dynamic> j)
       : id = j['productId'],
         name = j['name'],
+        category = j['categoryName'] ?? '',
         price = Dec.json(j['sellingPrice']),
         available = j['isAvailableForSale'] == true,
         batchTracked = j['isBatchTracked'] == true,
@@ -94,12 +95,14 @@ const _lists = {'units': _unitKeys, 'batches': _batchKeys, 'promotions': _promot
 List<dynamic> packProduct(Map<String, dynamic> j) => [
       for (final k in _productKeys) j[k],
       for (final e in _lists.entries) [for (final row in j[e.key] ?? const []) [for (final k in e.value) row[k]]],
+      j['categoryName'], // بالآخر: كتالوج محفوظ من نسخة أقدم بلاه بينقرأ عادي
     ];
 
 Map<String, dynamic> unpackProduct(List<dynamic> row) => {
       for (final (i, k) in _productKeys.indexed) k: row[i],
       for (final (n, e) in _lists.entries.indexed)
         e.key: [for (final r in row[_productKeys.length + n]) {for (final (i, k) in e.value.indexed) k: r[i]}],
+      if (row.length > _productKeys.length + _lists.length) 'categoryName': row.last,
     };
 
 class PaymentMethod {
