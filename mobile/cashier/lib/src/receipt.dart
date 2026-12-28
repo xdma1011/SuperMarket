@@ -18,6 +18,14 @@ class Receipt {
       : lines = [for (final l in cart) (l.product.name, '${l.quantity} ${l.unit.name} × ${l.unitPrice.money}', l.total.money)],
         total = sumDec(cart.map((l) => l.total)),
         saved = sumDec(cart.map((l) => l.promotionAmount)).round(3);
+
+  /// فاتورة طلب من تطبيق الزبائن: الإجمالي من السيرفر، والفرق عن أسعار الأصناف (كوبون أو عرض) بيبين كتوفير.
+  Receipt.order({required this.number, required this.cashier, required this.payment, required this.at, required this.total, required List<(String, Dec, String, Dec)> items, this.shop, this.customer})
+      : lines = [for (final (name, quantity, unit, price) in items) (name, '$quantity $unit × ${price.money}', (quantity * price).round(3).money)],
+        saved = _positive(sumDec(items.map((i) => (i.$2 * i.$4).round(3))) - total),
+        received = null,
+        debt = null;
+  static Dec _positive(Dec v) => v.isPositive ? v : Dec.zero;
 }
 
 /// الفاتورة بتنرسم **صورة** وبتنبعت للطابعة نقط، مش نص: العربي بيطلع صح ومشبوك على أي طابعة، بلا صفحات ترميز

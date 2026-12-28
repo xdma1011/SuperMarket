@@ -4,6 +4,7 @@ import 'package:spkt_core/spkt_core.dart';
 import '../src/cashier_store.dart';
 import 'closing_screen.dart';
 import 'invoice_search_screen.dart';
+import 'orders_screen.dart';
 import 'partner_screen.dart';
 import 'payment_change_screen.dart';
 import 'pending_screen.dart';
@@ -66,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ('إرجاع', Icons.assignment_return_outlined, Icons.assignment_return),
     ('بالانتظار', Icons.cloud_upload_outlined, Icons.cloud_upload),
     ('التقفيل', Icons.lock_outline, Icons.lock),
+    ('طلبات الزباين', Icons.shopping_bag_outlined, Icons.shopping_bag),
     ('إلغاء فاتورة', Icons.block_outlined, Icons.block),
     ('تغيير الدفع', Icons.swap_horiz, Icons.swap_horiz),
     ('بحث بالوقت', Icons.manage_search, Icons.manage_search),
@@ -73,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ('فاتورة مورد', Icons.document_scanner_outlined, Icons.document_scanner),
     ('الطابعة', Icons.print_outlined, Icons.print),
   ];
-  static const _onBar = 4;
+  static const _onBar = 4, _orders = 4;
   static final _more = _pages.length;
 
   /// الشاشة بتنبني أول ما تنفتح، وبتضل: التنقل ما بيفضّي سلة ولا نموذج نص معبّى.
@@ -89,12 +91,13 @@ class _HomeScreenState extends State<HomeScreen> {
         1 => ReturnScreen(store: _store),
         2 => PendingScreen(store: _store),
         3 => ClosingScreen(store: _store),
-        4 => VoidScreen(store: _store),
-        5 => PaymentChangeScreen(store: _store),
-        6 => InvoiceSearchScreen(store: _store),
-        7 => PartnerScreen(store: _store),
-        8 => UploadScreen(store: _store),
-        9 => SettingsScreen(store: _store),
+        _orders => OrdersScreen(store: _store),
+        5 => VoidScreen(store: _store),
+        6 => PaymentChangeScreen(store: _store),
+        7 => InvoiceSearchScreen(store: _store),
+        8 => PartnerScreen(store: _store),
+        9 => UploadScreen(store: _store),
+        10 => SettingsScreen(store: _store),
         _ => _moreGrid(),
       };
 
@@ -110,6 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (wide && _tab == _more) _tab = 0;
           final body = Column(children: [
             if (_startError != null) Padding(padding: const EdgeInsets.all(12), child: MessageBanner(_startError!)),
+            if (_store.newOrders.isNotEmpty && _tab != _orders) _newOrderBar(),
             Expanded(child: IndexedStack(index: _tab, children: [for (var i = 0; i <= _more; i++) _opened.contains(i) || i == _tab ? _page(i) : const SizedBox()])),
           ]);
           if (wide) return Scaffold(body: SafeArea(child: Row(children: [_rail(name, short: box.maxHeight < 760, slim: box.maxWidth < 1200), Expanded(child: body)])));
@@ -128,14 +132,41 @@ class _HomeScreenState extends State<HomeScreen> {
               onDestinationSelected: (i) => _go(i < _onBar ? i : _more),
               destinations: [
                 for (final (i, p) in _pages.take(_onBar).indexed) NavigationDestination(icon: _badge(i, Icon(p.$2)), selectedIcon: _badge(i, Icon(p.$3)), label: p.$1),
-                const NavigationDestination(icon: Icon(Icons.apps), label: 'المزيد'),
+                NavigationDestination(icon: _badge(_orders, const Icon(Icons.apps)), label: 'المزيد'),
               ],
             ),
           );
         }),
       );
 
-  Widget _badge(int page, Widget icon) => Badge(isLabelVisible: page == 2 && _store.pending.isNotEmpty, label: Text('${_store.pending.length}'), child: icon);
+  Widget _badge(int page, Widget icon) {
+    final count = switch (page) { 2 => _store.pending.length, _orders => _store.newOrders.length, _ => 0 };
+    return Badge(isLabelVisible: count > 0, label: Text('$count'), child: icon);
+  }
+
+  /// فوق أي شاشة: طلب الزبون ما بيستنى الكاشير يفتح القائمة.
+  Widget _newOrderBar() {
+    final waiting = _store.newOrders;
+    return Material(
+      color: AppColors.red,
+      child: InkWell(
+        key: const Key('newOrders'),
+        onTap: () => _go(_orders),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            const Icon(Icons.notifications_active, color: Colors.white),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Text(waiting.length == 1 ? 'طلب جديد من ${waiting.single['customerName']}' : '${waiting.length} طلبات جديدة بتستنى',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+            const Text('افتح', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            const Icon(Icons.chevron_right, color: Colors.white),
+          ]),
+        ),
+      ),
+    );
+  }
 
   Widget _moreGrid() => GridView(
         padding: const EdgeInsets.all(16),
@@ -148,7 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 key: Key('page-$i'),
                 onTap: () => _go(i),
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  IconTile(_pages[i].$2, size: 50),
+                  _badge(i, IconTile(_pages[i].$2, size: 50)),
                   const SizedBox(height: 10),
                   Text(_pages[i].$1, style: const TextStyle(fontWeight: FontWeight.w700)),
                 ]),

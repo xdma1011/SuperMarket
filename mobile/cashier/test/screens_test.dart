@@ -34,7 +34,7 @@ void main() {
     addTearDown(t.view.reset);
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await t.pumpWidget(CashierMobileApp(api: ApiClient(appType: 'Cashier', clientName: 'CashierMobile', httpClient: server.client)));
-    for (var i = 0; i < 10; i++) {
+    for (var i = 0; i < 11; i++) {
       await t.pump(const Duration(milliseconds: 50));
     }
   }
@@ -362,7 +362,7 @@ void main() {
       await scan(t, '1002');
       expect(find.text('2.400 د.أ'), findsOneWidget, reason: 'المسحة ما ضاعت والسيرفر لسا ما ردّ');
       await press(t, LogicalKeyboardKey.f12);
-      for (var i = 0; i < 10; i++) {
+      for (var i = 0; i < 11; i++) {
         await t.pump(const Duration(seconds: 1));
       }
       expect(server.sales, hasLength(2));
@@ -423,7 +423,7 @@ void main() {
         await t.enterText(find.byKey(const Key('received')), '99999');
         await t.pump();
         expect(t.takeException(), isNull, reason: '$size سلة معبّاية');
-        for (var i = 0; i < 10; i++) {
+        for (var i = 0; i < 11; i++) {
           await t.ensureVisible(find.byKey(Key('page-$i')));
           await t.tap(find.byKey(Key('page-$i')));
           await settle(t);
@@ -436,7 +436,7 @@ void main() {
 
   testWidgets('التلفون: شاشات "المزيد" بتفتح بلا Overflow', (t) async {
     await open(t, text: 1.3);
-    for (var i = 4; i < 10; i++) {
+    for (var i = 4; i < 11; i++) {
       await t.tap(find.text('المزيد'));
       await t.pump(const Duration(milliseconds: 300));
       await t.ensureVisible(find.byKey(Key('page-$i')));
@@ -444,6 +444,29 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       expect(t.takeException(), isNull, reason: 'صفحة $i');
     }
+    await close(t);
+  });
+
+  testWidgets('طلب زبون جديد: شريط أحمر فوق شاشة البيع، وكبسة بتفتحه، والمقبول ما بيضل ينبّه', (t) async {
+    var orders = <dynamic>[];
+    server.extra['/orders'] = (_) => reply({'items': orders, 'totalCount': orders.length});
+    await open(t);
+    expect(find.byKey(const Key('newOrders')), findsNothing);
+    Map<String, dynamic> order(int status) => {'id': 'o1', 'customerName': 'أبو علي', 'status': status, 'itemCount': 1, 'createdAtUtc': '2026-12-25T09:59:00', 'estimatedTotal': 3};
+    orders = [order(1)];
+    await t.pump(const Duration(seconds: 21)); // بلا ما حدا يكبس إشي
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('طلب جديد من أبو علي'), findsOneWidget);
+    await t.tap(find.byKey(const Key('newOrders')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('order-o1')), findsOneWidget);
+    expect(find.byKey(const Key('newOrders')), findsNothing, reason: 'هو على الشاشة نفسها');
+    orders = [order(2)];
+    await t.pump(const Duration(seconds: 21));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(find.text('بيع'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('newOrders')), findsNothing);
     await close(t);
   });
 

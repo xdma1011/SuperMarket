@@ -2,10 +2,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SupermarketSystem.Application.Common.Notifications;
+using SupermarketSystem.Application.Ordering.UnansweredOrders;
 
 namespace SupermarketSystem.Infrastructure.Services;
 
-/// <summary>كل دقيقة: ملخّص التنبيهات اللي بتستنى + التذكير بالخطير اللي ما انقرأ. المنطق كله بـ<see cref="AlertDigest"/>.</summary>
+/// <summary>كل دقيقة: طلبات الزبائن اللي بلا رد (<see cref="UnansweredOrderAlert"/>) + ملخّص التنبيهات اللي بتستنى + التذكير بالخطير اللي ما انقرأ. المنطق كله بـ<see cref="AlertDigest"/>.</summary>
 public sealed class AlertDigestBackgroundService : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
@@ -24,15 +25,22 @@ public sealed class AlertDigestBackgroundService : BackgroundService
         using var timer = new PeriodicTimer(Interval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try
-            {
-                using var scope = _scopeFactory.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<AlertDigest>().RunAsync(stoppingToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex, "فشل إرسال ملخّص التنبيهات.");
-            }
+            await RunAsync(services => services.GetRequiredService<UnansweredOrderAlert>().RunAsync(stoppingToken), "فشل فحص طلبات الزبائن اللي بلا رد.");
+            await RunAsync(services => services.GetRequiredService<AlertDigest>().RunAsync(stoppingToken), "فشل إرسال ملخّص التنبيهات.");
+        }
+    }
+
+    /// <summary>كل شغلة بـscope لحالها: فشل وحدة ما بيوقف التانية ولا الدورات الجاية.</summary>
+    private async Task RunAsync(Func<IServiceProvider, Task> work, string failure)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            await work(scope.ServiceProvider);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "{Failure}", failure);
         }
     }
 }

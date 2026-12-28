@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:spkt_core/spkt_core.dart';
 
 import 'models.dart';
+import 'order_bell.dart';
 import 'printer.dart';
 import 'product_search.dart';
 
@@ -12,14 +13,16 @@ import 'product_search.dart';
 /// البيعة بتنحفظ على الجهاز قبل أي إرسال، وبتضل بالطابور لحد ما السيرفر يأكدها، ونفس المفتاح بيمنع التكرار.
 class CashierStore extends ChangeNotifier {
   static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.', _reportPrefix = 'cartReport.', _cartKey = 'cart';
-  static const syncEvery = Duration(seconds: 60);
+  static const syncEvery = Duration(seconds: 60), ordersEvery = Duration(seconds: 20);
 
   final ApiClient api;
   final DeviceStore disk;
   late final printer = ReceiptPrinter(disk);
   final DateTime Function() _deviceClock;
-  CashierStore(this.api, {DeviceStore? disk, DateTime Function()? deviceClock})
-      : disk = disk ?? DeviceStore(),
+  final Future<void> Function() _ring;
+  CashierStore(this.api, {DeviceStore? disk, DateTime Function()? deviceClock, Future<void> Function()? ring})
+      : _ring = ring ?? ringNewOrder,
+        disk = disk ?? DeviceStore(),
         _deviceClock = deviceClock ?? DateTime.now;
 
   List<Product> products = [];
@@ -39,8 +42,35 @@ class CashierStore extends ChangeNotifier {
   Dec dollarRate = Dec.parse('0.71');
   bool online = false, syncing = false;
   String? syncError;
-  Timer? _timer;
+  Timer? _timer, _ordersTimer;
   bool _disposed = false;
+
+  // ===== طلبات تطبيق الزبائن: بنت بس، وبنسأل السيرفر كل شوي =====
+  List<dynamic> orders = [];
+  List<dynamic> get newOrders => [for (final o in orders) if (o['status'] == 1) o];
+  final _rung = <String>{};
+  DateTime _lastRing = DateTime(2000);
+  Future<void>? _ordersRun;
+
+  Future<void> refreshOrders() => _ordersRun ??= _loadOrders().whenComplete(() => _ordersRun = null);
+
+  Future<void> _loadOrders() async {
+    if (_disposed || api.session?.branchId == null) return;
+    try {
+      orders = (await api.get('/orders', {'branchId': branchId, 'pageNumber': 1, 'pageSize': 100}))['items'];
+    } on ApiException catch (e) {
+      return debugPrint('orders: $e'); // بلا نت: آخر قائمة بتضل
+    }
+    if (_disposed) return;
+    // بيرن لما يوصل طلب، وبيرجع يرن كل دقيقة لحد ما حدا يرد عليه.
+    final waiting = [for (final o in newOrders) o['id'] as String], fresh = waiting.where((id) => !_rung.contains(id)).isNotEmpty;
+    _rung.addAll(waiting);
+    if (waiting.isNotEmpty && (fresh || DateTime.now().difference(_lastRing) >= const Duration(minutes: 1))) {
+      _lastRing = DateTime.now();
+      unawaited(_ring());
+    }
+    notifyListeners();
+  }
 
   // ===== الساعة: وقت السيرفر + الوقت اللي مضى، مش ساعة الجهاز (ممكن تكون غلط، وهي بتحدد شهر الربح) =====
   Duration _offset = Duration.zero;
@@ -86,6 +116,8 @@ class CashierStore extends ChangeNotifier {
     waitingDrawerOpens = (await disk.keys(_drawerPrefix)).length;
     notifyListeners();
     _timer = Timer.periodic(syncEvery, (_) => sync());
+    _ordersTimer = Timer.periodic(ordersEvery, (_) => refreshOrders());
+    unawaited(refreshOrders());
     unawaited(sync());
   }
 
@@ -93,6 +125,7 @@ class CashierStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _ordersTimer?.cancel();
     super.dispose();
   }
 

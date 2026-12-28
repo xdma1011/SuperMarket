@@ -422,6 +422,7 @@ public static class DependencyInjection
 
         services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
         services.AddScoped<AlertDigest>();
+        services.AddScoped<Ordering.UnansweredOrders.UnansweredOrderAlert>();
         services.AddScoped<ICustomerPushNotifier, CustomerPushNotifier>();
         services.AddScoped<RegisterCustomerDeviceTokenHandler>();
 

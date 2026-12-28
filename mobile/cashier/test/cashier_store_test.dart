@@ -327,6 +327,27 @@ void main() {
       store.dispose();
     }
   });
+
+  test('جرس الطلبات: بيرن للجديد، ونفس الطلب ما بيرن كل 20 ثانية، وبلا نت القائمة بتضل', () async {
+    var orders = <dynamic>[], rings = 0;
+    final server = FakeServer();
+    freshDevice();
+    server.extra['/orders'] = (_) => reply({'items': orders});
+    final store = CashierStore(await signedInClient(server.client), ring: () async => rings++);
+    await store.refreshOrders();
+    expect(rings, 0);
+    orders = [{'id': 'a', 'status': 1}, {'id': 'b', 'status': 2}];
+    await store.refreshOrders();
+    await store.refreshOrders();
+    expect(rings, 1);
+    orders = [...orders, {'id': 'c', 'status': 1}];
+    await store.refreshOrders();
+    expect((rings, store.newOrders.length), (2, 2));
+    server.offline = true;
+    await store.refreshOrders();
+    expect((rings, store.orders.length), (2, 3));
+    store.dispose();
+  });
 }
 
 class _FailingDisk extends DeviceStore {

@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:spkt_core/spkt_core.dart';
 import 'package:supermarket_cashier_mobile/screens/invoice_search_screen.dart';
+import 'package:supermarket_cashier_mobile/screens/orders_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/partner_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/payment_change_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/upload_screen.dart';
@@ -185,6 +186,82 @@ void main() {
       await tap(const Key('submitChange'));
       expect((sent()[2]['paymentMethodId'], sent()[2]['externalReference']), ('cash', null));
       expect(sent()[2]['clientRequestId'], isNot(sent()[1]['clientRequestId']));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('طلب زبون $w: قبول، تجهيز، والسعر لو تغيّر بيوقف القبض، وبعدها فاتورة', (t) async {
+      var status = 1, total = 12.5, coupon = 2.0, rejectAccept = false;
+      Map<String, dynamic> row() => {'id': 'o1', 'customerName': 'أبو علي', 'customerPhone': '0791234567', 'status': status, 'itemCount': 2, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': total, 'estimatedCouponDiscount': coupon, 'driverName': null};
+      server.extra['/orders/drivers'] = (_) => reply([{'id': 'd1', 'fullName': 'سائق'}]);
+      server.extra['/orders/o1/accept'] = (_) {
+        status = 2;
+        return rejectAccept ? reply({'detail': 'حالته تغيّرت'}, 409) : reply(null, 204);
+      };
+      server.extra['/orders/o1/complete'] = (_) {
+        status = 3;
+        return reply({'saleInvoiceId': 's', 'invoiceNumber': 'SI-5', 'totalAmount': total - coupon}, 201);
+      };
+      server.extra['/orders/o1'] = (_) => reply({
+            ...row(), 'couponDiscount': coupon, 'deliveryNote': 'الطابق الثاني', 'deliveryLatitude': 31.95, 'deliveryLongitude': 35.91, 'rejectionReason': null, //
+            'items': [
+              {'productName': 'زيت زيتون بلدي اسمه طويل', 'unitName': 'حبة', 'quantity': 1, 'estimatedUnitPrice': 8.5},
+              {'productName': 'خبز', 'unitName': 'ربطة', 'quantity': 4, 'estimatedUnitPrice': 1},
+            ],
+          });
+      server.extra['/orders'] = (_) => reply({'items': [if (status < 3) row()], 'totalCount': 1});
+      late CashierStore store;
+      await mount(t, (s) => ListenableBuilder(listenable: store = s, builder: (_, __) => OrdersScreen(store: s)), size);
+      await store.refreshOrders();
+      await settle(t);
+      Future<void> tap(Key key) async {
+        await t.ensureVisible(find.byKey(key));
+        await t.pump();
+        await t.tap(find.byKey(key));
+        await settle(t);
+      }
+
+      expect(find.text('10.500'), findsOneWidget, reason: 'بعد الكوبون');
+      await tap(const Key('order-o1'));
+      expect(find.byKey(const Key('deliverOrder')), findsNothing, reason: 'لازم ينقبل أول');
+      rejectAccept = true; // كاشير تاني قبله بنفس اللحظة
+      await tap(const Key('acceptOrder'));
+      expect(find.byKey(const Key('acceptOrder')), findsNothing);
+      await tap(const Key('pack-0'));
+      expect(find.text('1 / 2'), findsOneWidget);
+
+      total = 13; // السعر تغيّر وهو عم يجهّز
+      await tap(const Key('deliverOrder'));
+      await tap(const Key('confirmDeliver'));
+      expect(server.bodies['/orders/o1/complete'], isNull);
+      expect(find.textContaining('المبلغ تغيّر من 10.500 لـ11.000'), findsOneWidget);
+      await tap(const Key('deliverOrder'));
+      await tap(const Key('confirmDeliver'));
+      final sent = server.bodies['/orders/o1/complete']!.single;
+      expect((sent['payments'][0]['paymentMethodId'], sent['payments'][0]['amount']), ('cash', 11));
+      expect(find.textContaining('SI-5'), findsOneWidget);
+      expect(store.orders, isEmpty);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('طلب زبون $w: الرفض بدّه سبب', (t) async {
+      server.extra['/orders/o1/reject'] = (_) => reply(null, 204);
+      server.extra['/orders/o1'] = (_) => reply({'id': 'o1', 'customerName': 'س', 'status': 1, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': 1, 'couponDiscount': 0, 'items': [{'productName': 'خبز', 'unitName': 'حبة', 'quantity': 1, 'estimatedUnitPrice': 1}]});
+      server.extra['/orders'] = (_) => reply({'items': [{'id': 'o1', 'customerName': 'س', 'status': 1, 'itemCount': 1, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': 1}]});
+      late CashierStore store;
+      await mount(t, (s) => ListenableBuilder(listenable: store = s, builder: (_, __) => OrdersScreen(store: s)), size);
+      await store.refreshOrders();
+      await settle(t);
+      await t.tap(find.byKey(const Key('order-o1')));
+      await settle(t);
+      await t.ensureVisible(find.byKey(const Key('rejectOrder')));
+      await t.tap(find.byKey(const Key('rejectOrder')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('confirmReject')));
+      await settle(t);
+      expect(server.bodies['/orders/o1/reject'], isNull);
+      await t.tap(find.text('الأصناف مش متوفرة'));
+      await settle(t);
+      expect(server.bodies['/orders/o1/reject'], [{'reason': 'الأصناف مش متوفرة'}]);
       expect(t.takeException(), isNull);
     });
 

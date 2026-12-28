@@ -53,6 +53,7 @@ public sealed class GetAdminSettingsHandler
         ("PendingReview.EscalationThresholdDays", "عدد الأيام قبل تصعيد عنصر بانتظار المراجعة", AdminSettingDataType.Decimal),
         (PurchasingPolicyKeys.PriceIncreaseWarningThresholdPercent, "نسبة ارتفاع سعر الشراء (%) قبل التعليم للمراجعة (مقارنة بمتوسط آخر 5 عمليات شراء)", AdminSettingDataType.Decimal),
         (OrderingPolicyKeys.Enabled, "استقبال طلبات تطبيق الزبائن مفعَّل", AdminSettingDataType.Boolean),
+        (OrderingPolicyKeys.UnansweredAlertMinutes, "بعد كم دقيقة بيوصلك تنبيه خطير على طلب زبون ما حدا قبله ولا رفضه (0 = تعطيل). الافتراضي 5", AdminSettingDataType.Decimal),
         (OrderingPolicyKeys.MinimumOrderAmount, "أقل مبلغ إجمالي مسموح للطلب (0 = بلا حد أدنى)", AdminSettingDataType.Decimal),
         (OrderingPolicyKeys.LoyaltyEnabled, "إظهار وتفعيل نقاط الولاء بتطبيق الزبائن", AdminSettingDataType.Boolean),
         (OrderingPolicyKeys.LoyaltyPointsPerCurrencyUnit, "عدد نقاط الولاء لكل دينار من قيمة الطلب المكتمل (0 = بلا اكتساب)", AdminSettingDataType.Decimal),
@@ -77,6 +78,7 @@ public sealed class GetAdminSettingsHandler
         [Common.Notifications.AlertDigestSettingsKeys.DigestIntervalMinutes] = Common.Notifications.AlertDigestSettingsKeys.DefaultDigestIntervalMinutes.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [Common.Notifications.AlertDigestSettingsKeys.CriticalReminderMinutes] = Common.Notifications.AlertDigestSettingsKeys.DefaultCriticalReminderMinutes.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [CashManagement.CompleteCashClosing.CashClosingSettingsKeys.RecountWarningAmount] = CashManagement.CompleteCashClosing.CashClosingSettingsKeys.DefaultRecountWarningAmount.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
+        [OrderingPolicyKeys.UnansweredAlertMinutes] = OrderingPolicyKeys.DefaultUnansweredAlertMinutes.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [InventorySettingsKeys.StocktakeSurplusCriticalValue] = InventorySettingsKeys.DefaultStocktakeSurplusCriticalValue.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
         [CostingSettingsKeys.EstimatedMarginPercent] = CostingSettingsKeys.DefaultEstimatedMarginPercent.ToString(global::System.Globalization.CultureInfo.InvariantCulture)
     };

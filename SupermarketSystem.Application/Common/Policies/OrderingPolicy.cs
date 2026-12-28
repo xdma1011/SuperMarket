@@ -6,6 +6,10 @@ public static class OrderingPolicyKeys
     /// <summary>إيقاف/تشغيل استقبال طلبات جديدة بالكامل من عندك (صاحب المشروع) - PlaceOrderHandler بيرفض أي طلب جديد لو false.</summary>
     public const string Enabled = "Ordering.Enabled";
 
+    /// <summary>بعد كم دقيقة طلب ما حدا قبله ولا رفضه بيصير تنبيه خطير. 0 = تعطيل.</summary>
+    public const string UnansweredAlertMinutes = "Ordering.UnansweredAlertMinutes";
+    public const decimal DefaultUnansweredAlertMinutes = 5m;
+
     /// <summary>أقل مبلغ إجمالي تقديري مسموح بيه الطلب - 0 يعطّل الحد الأدنى كليًا.</summary>
     public const string MinimumOrderAmount = "Ordering.MinimumOrderAmount";
 
