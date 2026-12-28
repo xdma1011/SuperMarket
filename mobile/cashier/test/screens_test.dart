@@ -110,6 +110,23 @@ void main() {
     await close(t);
   });
 
+  Future<void> pressClose(WidgetTester t) async {
+    await t.pump(const Duration(milliseconds: 400)); // حركة إظهار الخانة المركّز عليها
+    await t.ensureVisible(find.byKey(const Key('close')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('close')));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 400));
+  }
+
+  Future<void> count(WidgetTester t, Map<String, String> fields) async {
+    for (final e in fields.entries) {
+      await t.ensureVisible(find.byKey(Key(e.key)));
+      await t.enterText(find.byKey(Key(e.key)), e.value);
+    }
+    await t.pump();
+  }
+
   group('كاشير الكمبيوتر', () {
     const desk = Size(1366, 768);
     Future<void> settle(WidgetTester t) async {
@@ -146,6 +163,110 @@ void main() {
       expect(items.map((i) => i['catalogVersion']), everyElement(1));
       expect(items.first['promotionId'], 'x');
       expect(t.takeException(), isNull);
+      await close(t);
+    });
+
+    List<dynamic> reports() => [for (final b in server.bodies['/cashier-sync/held-carts'] ?? const []) (b['outcome'], b['total'], b['soldTotal'], b['note'])];
+    Future<void> resume(WidgetTester t, [int i = 0]) async {
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(Key('held-$i')));
+      await settle(t);
+    }
+
+    Future<void> scanAndHold(WidgetTester t, String code) async {
+      await scan(t, code);
+      await press(t, LogicalKeyboardKey.f8);
+    }
+
+    testWidgets('معلّقة: الملاحظة بتضل، والحذف أو التفريغ أو البيع بأقل بيوصل للسيرفر، والبيع الكامل لأ', (t) async {
+      server.extra['/cashier-sync/held-carts'] = (_) => reply({'wasReplay': false});
+      await open(t, size: desk);
+      await scanAndHold(t, '3*1002'); // 7.200
+      await t.tap(find.byKey(const Key('labelHeld')));
+      await settle(t);
+      await t.enterText(find.byKey(const Key('heldLabel')), 'أبو أحمد');
+      await t.tap(find.byKey(const Key('saveLabel')));
+      await settle(t);
+      // رجعت وانباعت كاملة: ولا بلاغ.
+      await press(t, LogicalKeyboardKey.f9);
+      expect(find.textContaining('أبو أحمد'), findsOneWidget);
+      await t.tap(find.byKey(const Key('held-0')));
+      await settle(t);
+      await press(t, LogicalKeyboardKey.f12);
+      expect(server.sales, hasLength(1));
+      expect(reports(), isEmpty);
+
+      // انحذفت من القائمة.
+      await scanAndHold(t, '3*1002');
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(const Key('delete-0')));
+      await settle(t);
+      await t.tap(find.text('احذف'));
+      await settle(t);
+      await t.tap(find.byTooltip('إغلاق'));
+      await settle(t);
+      expect(reports(), [('Discarded', 7.2, null, null)]);
+      expect(server.bodies['/cashier-sync/held-carts']!.last['items'], 'جبنة ×3');
+
+      // رجّعها ونقّصها وعلّقها مرة تانية وباعها: المقارنة مع اللي كان أول مرة.
+      await scanAndHold(t, '3*1002');
+      await resume(t);
+      await press(t, LogicalKeyboardKey.numpadSubtract);
+      await press(t, LogicalKeyboardKey.f8);
+      await resume(t);
+      await press(t, LogicalKeyboardKey.f12);
+      expect(server.sales, hasLength(2));
+      expect(reports().last, ('SoldForLess', 7.2, 4.8, null));
+
+      // رجّعها وشال أصنافها وحدة وحدة، أو فرّغها بـEsc.
+      await scanAndHold(t, '1002');
+      await resume(t);
+      await press(t, LogicalKeyboardKey.delete);
+      await scanAndHold(t, '2*1002');
+      await resume(t);
+      await press(t, LogicalKeyboardKey.escape);
+      await t.tap(find.text('فرّغها'));
+      await settle(t);
+      expect(reports().skip(2), [('Discarded', 2.4, null, null), ('Discarded', 4.8, null, null)]);
+      final ids = [for (final b in server.bodies['/cashier-sync/held-carts']!) b['cartId']];
+      expect(ids.toSet(), hasLength(4));
+
+      // سلة عادية ما انعلّقت: تفريغها مش بلاغ.
+      await scan(t, '1002');
+      await press(t, LogicalKeyboardKey.delete);
+      expect(reports(), hasLength(4));
+      expect(t.takeException(), isNull);
+      await close(t);
+    });
+
+    testWidgets('بلا نت: البلاغ بيستنى على الجهاز، واللي ضل معلّق بيوصل قبل التقفيل', (t) async {
+      server.extra['/cashier-sync/held-carts'] = (_) => reply({'wasReplay': false});
+      server.extra['/cash-closings'] = (_) => reply({'countedCash': 5});
+      await open(t, size: desk);
+      await scanAndHold(t, '1002');
+      await scanAndHold(t, '1001');
+      server.offline = true;
+      await press(t, LogicalKeyboardKey.f9);
+      await t.tap(find.byKey(const Key('delete-0')));
+      await settle(t);
+      await t.tap(find.text('احذف'));
+      await settle(t);
+      await t.tap(find.byTooltip('إغلاق'));
+      await settle(t);
+      expect(await DeviceStore().keys('cartReport.'), hasLength(1));
+      expect(reports(), isEmpty);
+      server.offline = false;
+      await t.tap(find.text('التقفيل'));
+      await settle(t);
+      await count(t, {'coins': '5'});
+      await pressClose(t);
+      expect(find.text('فيه فواتير معلّقة'), findsOneWidget);
+      await t.tap(find.byKey(const Key('dialogYes')));
+      await settle(t);
+      expect(reports().map((r) => r.$1).toSet(), {'Discarded', 'LeftAtClosing'});
+      expect(server.bodies['/cash-closings'], hasLength(1));
+      expect(await DeviceStore().keys('cartReport.'), isEmpty);
+      expect(await DeviceStore().keys('held.'), hasLength(1), reason: 'التقفيل ما بيمحي المعلّقة');
       await close(t);
     });
 
@@ -302,7 +423,7 @@ void main() {
         await t.enterText(find.byKey(const Key('received')), '99999');
         await t.pump();
         expect(t.takeException(), isNull, reason: '$size سلة معبّاية');
-        for (var i = 0; i < 9; i++) {
+        for (var i = 0; i < 10; i++) {
           await t.ensureVisible(find.byKey(Key('page-$i')));
           await t.tap(find.byKey(Key('page-$i')));
           await settle(t);
@@ -315,7 +436,7 @@ void main() {
 
   testWidgets('التلفون: شاشات "المزيد" بتفتح بلا Overflow', (t) async {
     await open(t, text: 1.3);
-    for (var i = 4; i < 9; i++) {
+    for (var i = 4; i < 10; i++) {
       await t.tap(find.text('المزيد'));
       await t.pump(const Duration(milliseconds: 300));
       await t.ensureVisible(find.byKey(Key('page-$i')));
@@ -538,23 +659,6 @@ void main() {
     expect(find.textContaining('RI-1'), findsOneWidget);
     await close(t);
   });
-
-  Future<void> pressClose(WidgetTester t) async {
-    await t.pump(const Duration(milliseconds: 400)); // حركة إظهار الخانة المركّز عليها
-    await t.ensureVisible(find.byKey(const Key('close')));
-    await t.pump();
-    await t.tap(find.byKey(const Key('close')));
-    await t.pump(const Duration(milliseconds: 100));
-    await t.pump(const Duration(milliseconds: 400));
-  }
-
-  Future<void> count(WidgetTester t, Map<String, String> fields) async {
-    for (final e in fields.entries) {
-      await t.ensureVisible(find.byKey(Key(e.key)));
-      await t.enterText(find.byKey(Key(e.key)), e.value);
-    }
-    await t.pump();
-  }
 
   String total(WidgetTester t) => t.widget<Text>(find.byKey(const Key('countedTotal'))).data!;
 

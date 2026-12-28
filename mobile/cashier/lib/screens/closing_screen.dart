@@ -110,6 +110,13 @@ class _ClosingScreenState extends State<ClosingScreen> {
             'كمّل التقفيل');
         if (!ok || !mounted) return;
       }
+      if (store.held.isNotEmpty) {
+        final ok = await _ask('فيه فواتير معلّقة', 'عندك ${store.held.length} فاتورة معلّقة ما انباعت. إذا الزبون دفع، ارجع بيعها أول. إذا كمّلت بتطلع للإدارة بملخّص الوردية.', 'إلغاء', 'كمّل التقفيل');
+        if (!ok || !mounted) return;
+      }
+      // البلاغات لازم توصل قبل التقفيل، وإلا بتنحسب على الوردية الجاية. تأخيرها ما بيوقّف التقفيل.
+      await store.reportLeftHeld().timeout(const Duration(seconds: 10), onTimeout: () {}).catchError((Object e) => debugPrint('held: $e'));
+      if (!mounted) return;
       final day = store.now().toLocal();
       Future<dynamic> send() => store.api.post('/cash-closings', {
         'branchId': store.branchId,

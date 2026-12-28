@@ -1,6 +1,7 @@
 using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
+using SupermarketSystem.Application.Sales.ChangePaymentMethod;
 using SupermarketSystem.Application.Sales.CompleteSale;
 using SupermarketSystem.Application.Sales.GetCustomerDebts;
 using SupermarketSystem.Application.Sales.GetSaleInvoiceById;
@@ -143,6 +144,27 @@ public static class SalesEndpoints
         .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapPost("/{saleInvoiceId:guid}/payments/{paymentId:guid}/change-method", async (
+            Guid saleInvoiceId,
+            Guid paymentId,
+            ChangePaymentMethodRequest request,
+            ChangePaymentMethodHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await handler.HandleAsync(
+                new ChangePaymentMethodCommand(saleInvoiceId, paymentId, request.PaymentMethodId, request.ExternalReference, request.ClientRequestId), cancellationToken);
+            return result.ToHttpResult();
+        })
+        .WithName("ChangePaymentMethod")
+        .RequirePermission(PermissionCodes.SalesCreate)
+        .WithSummary("يصلّح طريقة دفع انكتبت غلط قبل التقفيل. من كاش لغيره: رقم العملية إلزامي وبيوصل تنبيه.")
+        .Produces<ChangePaymentMethodResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+
         app.MapGet("/api/v1/sales/customer-debts", async (
             GetCustomerDebtsHandler handler,
             CancellationToken cancellationToken) =>
@@ -212,6 +234,8 @@ public static class SalesEndpoints
     public sealed record VoidSaleRequest(VoidReason Reason, string? Notes);
 
     /// <summary>SaleInvoiceId يجي من المسار لا من الجسم.</summary>
+    public sealed record ChangePaymentMethodRequest(Guid PaymentMethodId, string? ExternalReference, Guid ClientRequestId);
+
     public sealed record RecordSaleInvoicePaymentRequest(
         Guid PaymentMethodId, decimal Amount, string? ExternalReference, Guid ClientRequestId);
 }

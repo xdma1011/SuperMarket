@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:spkt_core/spkt_core.dart';
 import 'package:supermarket_cashier_mobile/screens/invoice_search_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/partner_screen.dart';
+import 'package:supermarket_cashier_mobile/screens/payment_change_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/upload_screen.dart';
 import 'package:supermarket_cashier_mobile/screens/void_screen.dart';
 import 'package:supermarket_cashier_mobile/src/cashier_store.dart';
@@ -135,6 +136,55 @@ void main() {
         expect(find.textContaining(message), findsOneWidget);
         expect(asked, hasLength(before));
       }
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('تغيير الدفع $w: من كاش بدّه رقم عملية، ونفس المفتاح بعد فشل، والمعكوس بلا رقم', (t) async {
+      final asked = <Uri>[];
+      var fail = true, method = 'Cash';
+      server.onRequest = (r) => asked.add(r.url);
+      server.extra['/sales/i1/payments/p1/change-method'] =
+          (_) => fail ? reply({'detail': 'السيرفر وقع'}, 500) : reply({'paymentId': 'p2', 'invoiceNumber': 'SI-9', 'fromMethod': 'كاش', 'toMethod': 'فيزا', 'amount': 4.5, 'wasReplay': false});
+      server.extra['/sales/i1'] = (_) => reply({
+            'id': 'i1', 'invoiceNumber': 'SI-9', 'statusTitle': 'مكتملة', 'totalAmount': 4.5, 'totalReturnedAmount': 0, 'createdAtUtc': '2026-12-25T09:00:00', //
+            'items': [{'productName': 'لبن', 'quantity': 1, 'unitPriceSnapshot': 4.5, 'lineTotal': 4.5}],
+            'payments': [{'id': 'p1', 'paymentMethodId': method == 'Cash' ? 'cash' : 'visa', 'paymentMethodName': method, 'amount': 4.5, 'externalReference': null}],
+          });
+      server.extra['/sales'] = (_) => reply({'items': [{'id': 'i1', 'invoiceNumber': 'SI-9', 'statusTitle': 'مكتملة', 'totalAmount': 4.5, 'createdAtUtc': '2026-12-25T09:00:00'}], 'totalCount': 1});
+      await mount(t, (s) => PaymentChangeScreen(store: s), size);
+      expect(asked.last.queryParameters, containsPair('cashierUserId', 'u1'));
+      expect(asked.last.queryParameters, containsPair('sortDirection', 'desc'));
+      Future<void> tap(Key key) async {
+        await t.ensureVisible(find.byKey(key));
+        await t.pump();
+        await t.tap(find.byKey(key));
+        await settle(t);
+      }
+
+      List<dynamic> sent() => server.bodies['/sales/i1/payments/p1/change-method'] ?? const [];
+      await t.tap(find.text('SI-9').first);
+      await settle(t);
+      expect(find.byKey(const Key('to-cash')), findsNothing, reason: 'هي أصلًا كاش');
+      await tap(const Key('to-visa'));
+      await tap(const Key('submitChange'));
+      expect(sent(), isEmpty, reason: 'بلا رقم عملية ما بينبعت');
+      await t.enterText(find.byKey(const Key('changeReference')), ' 7788 ');
+      await tap(const Key('submitChange'));
+      fail = false;
+      await tap(const Key('submitChange'));
+      expect(sent(), hasLength(2));
+      expect(sent()[0]['clientRequestId'], sent()[1]['clientRequestId']);
+      expect((sent()[1]['paymentMethodId'], sent()[1]['externalReference']), ('visa', '7788'));
+      expect(find.textContaining('صارت فيزا بدل كاش'), findsOneWidget);
+
+      method = 'Visa';
+      await t.tap(find.text('SI-9').first);
+      await settle(t);
+      await tap(const Key('to-cash'));
+      expect(find.byKey(const Key('changeReference')), findsNothing);
+      await tap(const Key('submitChange'));
+      expect((sent()[2]['paymentMethodId'], sent()[2]['externalReference']), ('cash', null));
+      expect(sent()[2]['clientRequestId'], isNot(sent()[1]['clientRequestId']));
       expect(t.takeException(), isNull);
     });
 

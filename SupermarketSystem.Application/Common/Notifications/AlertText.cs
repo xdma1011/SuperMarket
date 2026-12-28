@@ -20,6 +20,15 @@ public static class AlertText
         _ => "أخرى"
     };
 
+    /// <summary>أسماء طرق الدفع بالقاعدة إنجليزي؛ طريقة ضافها صاحب المحل بتبين زي ما هي.</summary>
+    public static string PaymentMethod(string name) => name.ToLowerInvariant() switch
+    {
+        "cash" => "كاش",
+        "visa" => "فيزا",
+        "cliq" or "click" => "كليك",
+        _ => name
+    };
+
     public static string ReturnReason(ReturnReason reason) => reason switch
     {
         Domain.Sales.ReturnReason.Defective => "تالف/معيب",

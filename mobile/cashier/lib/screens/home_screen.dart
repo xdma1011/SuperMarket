@@ -5,6 +5,7 @@ import '../src/cashier_store.dart';
 import 'closing_screen.dart';
 import 'invoice_search_screen.dart';
 import 'partner_screen.dart';
+import 'payment_change_screen.dart';
 import 'pending_screen.dart';
 import 'return_screen.dart';
 import 'sale_screen.dart';
@@ -66,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ('بالانتظار', Icons.cloud_upload_outlined, Icons.cloud_upload),
     ('التقفيل', Icons.lock_outline, Icons.lock),
     ('إلغاء فاتورة', Icons.block_outlined, Icons.block),
+    ('تغيير الدفع', Icons.swap_horiz, Icons.swap_horiz),
     ('بحث بالوقت', Icons.manage_search, Icons.manage_search),
     ('سحب شريك', Icons.handshake_outlined, Icons.handshake),
     ('فاتورة مورد', Icons.document_scanner_outlined, Icons.document_scanner),
@@ -88,10 +90,11 @@ class _HomeScreenState extends State<HomeScreen> {
         2 => PendingScreen(store: _store),
         3 => ClosingScreen(store: _store),
         4 => VoidScreen(store: _store),
-        5 => InvoiceSearchScreen(store: _store),
-        6 => PartnerScreen(store: _store),
-        7 => UploadScreen(store: _store),
-        8 => SettingsScreen(store: _store),
+        5 => PaymentChangeScreen(store: _store),
+        6 => InvoiceSearchScreen(store: _store),
+        7 => PartnerScreen(store: _store),
+        8 => UploadScreen(store: _store),
+        9 => SettingsScreen(store: _store),
         _ => _moreGrid(),
       };
 

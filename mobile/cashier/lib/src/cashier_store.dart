@@ -11,7 +11,7 @@ import 'product_search.dart';
 /// كل بيانات الكاشير: الأصناف على الجهاز، الساعة الموثوقة، وطابور البيعات. نفس قواعد كاشير ويندوز:
 /// البيعة بتنحفظ على الجهاز قبل أي إرسال، وبتضل بالطابور لحد ما السيرفر يأكدها، ونفس المفتاح بيمنع التكرار.
 class CashierStore extends ChangeNotifier {
-  static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.', _cartKey = 'cart';
+  static const _salePrefix = 'sale.', _heldPrefix = 'held.', _drawerPrefix = 'drawer.', _reportPrefix = 'cartReport.', _cartKey = 'cart';
   static const syncEvery = Duration(seconds: 60);
 
   final ApiClient api;
@@ -187,6 +187,7 @@ class CashierStore extends ChangeNotifier {
       online = true;
       await sendPending();
       await _sendDrawerOpens();
+      await _sendReports();
       await _syncCatalog();
       final methods = await api.get('/payment-methods') as List;
       if (methods.isNotEmpty) {
@@ -369,7 +370,8 @@ class CashierStore extends ChangeNotifier {
   }
 
   // ===== الفواتير المعلّقة =====
-  Future<void> hold(HeldCart cart) async {
+  Future<void> hold(HeldCart open) async {
+    final cart = HeldCart(id: open.id, at: open.at, lines: open.lines, customerPhone: open.customerPhone, orderId: open.orderId, note: open.note, label: open.label, held: open.snapshot);
     await disk.writeJson('$_heldPrefix${cart.id}', cart);
     held = [...held, cart];
     await saveCart(null);
@@ -382,6 +384,40 @@ class CashierStore extends ChangeNotifier {
     held = held.where((h) => h.id != cart.id).toList();
     notifyListeners();
   }
+
+  Future<void> labelHeld(HeldCart cart, String text) async {
+    final named = cart.withLabel(text.trim().isEmpty ? null : text.trim());
+    await disk.writeJson('$_heldPrefix${cart.id}', named);
+    held = [for (final h in held) h.id == cart.id ? named : h];
+    notifyListeners();
+  }
+
+  /// حذف من القائمة: البلاغ بينحفظ على الجهاز قبل ما تختفي.
+  Future<void> discardHeld(HeldCart cart) async {
+    await reportHeld(cart.id, cart.snapshot, 'Discarded', label: cart.label);
+    await release(cart);
+  }
+
+  /// معلّقة ما انتهت ببيع كامل ([outcome] زي HeldCartOutcome بالسيرفر). بينحفظ أول وبينبعت لما يجي النت، زي فتح الدرج.
+  Future<void> reportHeld(String cartId, HeldSnapshot was, String outcome, {String? label, Dec? soldTotal}) async {
+    await disk.writeJson('$_reportPrefix${newRequestId()}', {
+      'cartId': cartId, 'branchId': branchId, 'outcome': outcome, 'total': was.total.toJson(), 'soldTotal': soldTotal?.toJson(), 'items': was.items, //
+      'note': label, 'cashierUserId': api.session!.userId, 'heldAtUtc': was.at.toIso8601String(), 'occurredAtUtc': now().toIso8601String(),
+    });
+    unawaited(_sendReports().catchError((Object e) => debugPrint('held: $e')));
+  }
+
+  /// قبل التقفيل: اللي لسا معلّق بيتبلّغ عنه، وكل البلاغات بتوصل قبل ما تتسكّر الوردية.
+  Future<void> reportLeftHeld() async {
+    for (final h in [...held]) {
+      await reportHeld(h.id, h.snapshot, 'LeftAtClosing', label: h.label);
+    }
+    await _sendReports();
+    await _sendReports(); // اللي كان شغّال ممكن بلّش قبل آخر بلاغ
+  }
+
+  Future<void>? _reportRun;
+  Future<void> _sendReports() => _reportRun ??= _sendQueued(_reportPrefix, '/cashier-sync/held-carts').whenComplete(() => _reportRun = null);
 
   Future<void> _loadHeld() async {
     held = [
@@ -407,21 +443,25 @@ class CashierStore extends ChangeNotifier {
   Future<void> _sendDrawerOpens() => _drawerRun ??= _doSendDrawerOpens().whenComplete(() => _drawerRun = null);
 
   Future<void> _doSendDrawerOpens() async {
-    final keys = await disk.keys(_drawerPrefix);
-    for (final key in keys) {
-      if (_disposed || api.session == null) return;
-      final open = await disk.readJson(key);
-      if (open == null) continue;
-      try {
-        await api.post('/cash-drawer/open-events', open);
-        await disk.remove(key);
-      } on ApiException catch (e) {
-        debugPrint('drawer: $e');
-        if (const [0, 401, 426, 429].contains(e.status)) break;
-      }
-    }
+    await _sendQueued(_drawerPrefix, '/cash-drawer/open-events');
     waitingDrawerOpens = (await disk.keys(_drawerPrefix)).length;
     notifyListeners();
+  }
+
+  /// بلاغات محفوظة على الجهاز: كل واحد بينشال بس لما السيرفر يأكده.
+  Future<void> _sendQueued(String prefix, String path) async {
+    for (final key in await disk.keys(prefix)) {
+      if (_disposed || api.session == null) return;
+      final body = await disk.readJson(key);
+      if (body == null) continue;
+      try {
+        await api.post(path, body);
+        await disk.remove(key);
+      } on ApiException catch (e) {
+        debugPrint('$path: $e');
+        if (const [0, 401, 426, 429].contains(e.status)) return;
+      }
+    }
   }
 
   Future<void> _loadPending() async {

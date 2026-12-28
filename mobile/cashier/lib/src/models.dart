@@ -170,7 +170,14 @@ class HeldCart {
   final DateTime at;
   final List<CartLine> lines;
   final String? customerPhone, orderId, note;
-  HeldCart({required this.id, required this.at, required this.lines, this.customerPhone, this.orderId, this.note});
+
+  /// كلمة الكاشير عشان يميّزها ("أبو أحمد، علبة زيت").
+  final String? label;
+
+  /// اللي كان فيها لما انعلّقت، وبيضل معها بعد ما ترجع للسلة: لو انحذفت أو انباعت بأقل بتطلع للإدارة بملخّص الوردية.
+  final HeldSnapshot? held;
+  HeldCart({required this.id, required this.at, required this.lines, this.customerPhone, this.orderId, this.note, this.label, this.held});
+  HeldCart withLabel(String? text) => HeldCart(id: id, at: at, lines: lines, customerPhone: customerPhone, orderId: orderId, note: note, label: text, held: held);
   HeldCart.fromJson(Map<String, dynamic> j)
       : this(
           id: j['id'],
@@ -179,10 +186,29 @@ class HeldCart {
           customerPhone: j['customerPhone'],
           orderId: j['orderId'],
           note: j['note'],
+          label: j['label'],
+          held: j['held'] == null ? null : HeldSnapshot.fromJson(j['held']),
         );
   Map<String, dynamic> toJson() =>
-      {'id': id, 'at': at.toIso8601String(), 'lines': [for (final l in lines) l.toHeld()], 'customerPhone': customerPhone, 'orderId': orderId, 'note': note};
+      {'id': id, 'at': at.toIso8601String(), 'lines': [for (final l in lines) l.toHeld()], 'customerPhone': customerPhone, 'orderId': orderId, 'note': note, 'label': label, 'held': held?.toJson()};
   Dec get total => sumDec(lines.map((l) => l.total));
+
+  /// تعليق تاني لنفس السلة: بيضل الأكبر، عشان إنقاصها وإعادة تعليقها ما يمحي اللي كان.
+  HeldSnapshot get snapshot => held != null && held!.total >= total ? held! : HeldSnapshot.of(this);
+}
+
+class HeldSnapshot {
+  static const _maxItems = 300;
+  final Dec total;
+  final String items;
+  final DateTime at;
+  const HeldSnapshot(this.total, this.items, this.at);
+  factory HeldSnapshot.of(HeldCart c) {
+    final items = c.lines.map((l) => '${l.product.name} ×${l.quantity}').join('، ');
+    return HeldSnapshot(c.total, items.length > _maxItems ? '${items.substring(0, _maxItems)}…' : items, c.at);
+  }
+  HeldSnapshot.fromJson(Map<String, dynamic> j) : this(Dec.parse(j['total']), j['items'], DateTime.parse(j['at']));
+  Map<String, dynamic> toJson() => {'total': '$total', 'items': items, 'at': at.toIso8601String()};
 }
 
 class PendingSale {

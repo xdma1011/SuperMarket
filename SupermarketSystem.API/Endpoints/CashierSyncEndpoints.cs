@@ -2,6 +2,7 @@ using SupermarketSystem.API.Common;
 using SupermarketSystem.Application.CashierSync.GetCatalogSyncPage;
 using SupermarketSystem.Application.CashierSync.GetCatalogVersion;
 using SupermarketSystem.Application.CashierSync.ReportDiscardedPendingSale;
+using SupermarketSystem.Application.CashierSync.ReportHeldCart;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Pagination;
 
@@ -75,6 +76,17 @@ public static class CashierSyncEndpoints
         .WithName("ReportDiscardedPendingSale")
         .WithSummary("إشعار فقط - كاشير حذف فاتورة أوفلاين معلَّقة محليًا نهائيًا قبل ما توصل السيرفر، بلا أي سجل بزنس حقيقي لها.")
         .Produces<ReportDiscardedPendingSaleResponse>(StatusCodes.Status200OK);
+
+        group.MapPost("/held-carts", async (
+            ReportHeldCartCommand command,
+            ReportHeldCartHandler handler,
+            CancellationToken cancellationToken) =>
+            (await handler.HandleAsync(command, cancellationToken)).ToHttpResult())
+        .WithName("ReportHeldCart")
+        .WithSummary("فاتورة معلّقة بالكاشير انحذفت، أو انباعت بأقل، أو ضلت لآخر الوردية - بتطلع بملخّص رقابة الوردية.")
+        .Produces<ReportHeldCartResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status403Forbidden);
 
         return app;
     }

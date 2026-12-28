@@ -309,6 +309,7 @@ public static class DependencyInjection
         services.AddScoped<VerifyCustomerOtpHandler>();
         services.AddScoped<LinkTelegramContactHandler>();
         services.AddScoped<VoidSaleHandler>();
+        services.AddScoped<Sales.ChangePaymentMethod.ChangePaymentMethodHandler>();
         services.AddScoped<GetSaleInvoicesHandler>();
         services.AddScoped<GetSaleFilterOptionsHandler>();
         services.AddScoped<GetSaleInvoiceByIdHandler>();
@@ -401,6 +402,7 @@ public static class DependencyInjection
         services.AddScoped<GetCatalogVersionHandler>();
         services.AddScoped<GetCatalogSyncPageHandler>();
         services.AddScoped<ReportDiscardedPendingSaleHandler>();
+        services.AddScoped<CashierSync.ReportHeldCart.ReportHeldCartHandler>();
         services.AddScoped<GetReorderNeededProductsHandler>();
         services.AddScoped<GetSupplierPriceComparisonHandler>();
         services.AddScoped<GetRecentReturnedItemsHandler>();

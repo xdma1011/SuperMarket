@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Sales.Common;
+using SupermarketSystem.Domain.Payments;
 using SupermarketSystem.Domain.Sales;
 
 namespace SupermarketSystem.Application.Sales.GetSaleInvoiceById;
@@ -30,7 +31,11 @@ public sealed record SaleInvoiceDetailDto(
     IReadOnlyList<SaleInvoiceItemDetailDto> Items,
     IReadOnlyList<RefundableMethodDto> RefundableByMethod,
     // المرتجع بينقّص الدين أول - شاشات الإرجاع بترجّع للزبون بس اللي زاد عنه.
-    decimal RemainingDebt);
+    decimal RemainingDebt,
+    // الدفعات السارية (بلا المعكوسة) - شاشة تغيير طريقة الدفع بالكاشير.
+    IReadOnlyList<SaleInvoicePaymentDto>? Payments = null);
+
+public sealed record SaleInvoicePaymentDto(Guid Id, Guid PaymentMethodId, string PaymentMethodName, decimal Amount, string? ExternalReference);
 
 /// <summary>أقصى مبلغ بيترجّع بكل طريقة دفع - شاشات الإرجاع بتوزّع المبلغ عليها لو الفاتورة مدفوعة بأكتر من طريقة.</summary>
 public sealed record RefundableMethodDto(Guid PaymentMethodId, string PaymentMethodName, decimal Amount);
@@ -75,7 +80,8 @@ public sealed class GetSaleInvoiceByIdHandler
             .ToList();
 
         var refundable = await SaleRefundability.LoadAsync(_context, invoice, cancellationToken);
-        var methodIds = refundable.Keys.ToList();
+        var payments = invoice.Payments.Where(p => p.Status == PaymentStatus.Completed).OrderBy(p => p.CreatedAtUtc).ToList();
+        var methodIds = refundable.Keys.Concat(payments.Select(p => p.PaymentMethodId)).Distinct().ToList();
         var methodNames = await _context.PaymentMethods.AsNoTracking()
             .Where(m => methodIds.Contains(m.Id))
             .ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
@@ -85,7 +91,8 @@ public sealed class GetSaleInvoiceByIdHandler
             invoice.TotalAmount, invoice.TotalReturnedAmount, invoice.CreatedAtUtc, items,
             refundable.OrderByDescending(r => r.Value)
                 .Select(r => new RefundableMethodDto(r.Key, methodNames.GetValueOrDefault(r.Key, "—"), r.Value)).ToList(),
-            invoice.RemainingDebt);
+            invoice.RemainingDebt,
+            payments.Select(p => new SaleInvoicePaymentDto(p.Id, p.PaymentMethodId, methodNames.GetValueOrDefault(p.PaymentMethodId, "—"), p.Amount, p.ExternalReference)).ToList());
 
         return Result.Success(dto);
     }

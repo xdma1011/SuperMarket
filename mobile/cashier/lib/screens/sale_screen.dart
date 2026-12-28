@@ -55,6 +55,13 @@ class _SaleScreenState extends State<SaleScreen> {
   /// رقم السلة: نفسه بالحفظ والتعليق والاسترجاع، وبيصير رقم البيعة.
   String _cartId = newRequestId(), _savedCart = '';
 
+  /// السلة كانت معلّقة: شو كان فيها، واسمها.
+  HeldSnapshot? _held;
+  String? _label;
+
+  /// آخر وحدة انعلّقت، لزر "اكتب ملاحظة" تحت الرسالة.
+  HeldCart? _justHeld;
+
   /// كل تغيير بالشاشة بيمر من هون، فما في طريقة سطر ينضاف وينتسى حفظه.
   @override
   void setState(VoidCallback fn) {
@@ -63,13 +70,24 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   void _persist() {
+    if (_cart.isEmpty && _held != null) _dropHeld();
     final now = _cart.isEmpty ? '' : '$_cartId|$_phone|$_orderId|${_cart.map((l) => '${l.unit.id}:${l.quantity}').join(',')}';
     if (now == _savedCart) return;
     _savedCart = now;
     _store.saveCart(_cart.isEmpty ? null : _asHeld());
   }
 
+  /// معلّقة رجعت للسلة وتفرّغت بلا بيع = زي ما انحذفت من القائمة. رقم جديد: الزبون الجاي ما إله علاقة ببلاغها.
+  void _dropHeld() {
+    final was = _held!, id = _cartId, label = _label;
+    _held = _label = null;
+    _cartId = newRequestId();
+    _store.reportHeld(id, was, 'Discarded', label: label).catchError((Object e) => debugPrint('held: $e'));
+  }
+
   void _load(HeldCart cart) {
+    _held = cart.held;
+    _label = cart.label;
     _cart.addAll(cart.lines);
     _phone = cart.customerPhone ?? '';
     _orderId = cart.orderId;
@@ -101,9 +119,10 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   HeldCart _asHeld() =>
-      HeldCart(id: _cartId, at: _store.now(), lines: [..._cart], customerPhone: _phone.isEmpty ? null : _phone, orderId: _orderId, note: _orderNote);
+      HeldCart(id: _cartId, at: _store.now(), lines: [..._cart], customerPhone: _phone.isEmpty ? null : _phone, orderId: _orderId, note: _orderNote, label: _label, held: _held);
 
   void _emptyCart() {
+    _held = _label = null;
     _cart.clear();
     _cartId = newRequestId();
     _received.clear();
@@ -193,7 +212,12 @@ class _SaleScreenState extends State<SaleScreen> {
       });
     }
     if (_cart.isEmpty) return;
-    if (await askYesNo(context, title: 'تفريغ السلة؟', body: 'الأصناف بتنشال وما بينسجّل إشي.', yes: 'فرّغها') && mounted) setState(_emptyCart);
+    if (await askYesNo(context, title: 'تفريغ السلة؟', body: 'الأصناف بتنشال وما بينسجّل إشي.', yes: 'فرّغها') && mounted) {
+      setState(() {
+        if (_held != null) _dropHeld();
+        _emptyCart();
+      });
+    }
     _back();
   }
 
@@ -207,6 +231,7 @@ class _SaleScreenState extends State<SaleScreen> {
       await _store.hold(cart);
       if (!mounted) return;
       _emptyCart();
+      _justHeld = cart;
       _lastChange = null;
       _message = ('انعلّقت الفاتورة (${cart.total.money} د.أ). بترجع من "المعلّقة".', BannerKind.success);
     } catch (e) {
@@ -216,6 +241,12 @@ class _SaleScreenState extends State<SaleScreen> {
       if (mounted) setState(() => _busy = false);
       _back();
     }
+  }
+
+  Future<void> _labelJustHeld() async {
+    final cart = _store.held.where((h) => h.id == _justHeld?.id).firstOrNull;
+    if (cart != null && await askHeldLabel(context, _store, cart) && mounted) setState(() => _justHeld = null);
+    _back();
   }
 
   /// قبل ما تنزل سلة تانية: المفتوحة بتتعلّق لحالها، فما في طريقة تضيع بالغلط.
@@ -424,7 +455,7 @@ class _SaleScreenState extends State<SaleScreen> {
     final paid = credit ? paidNow! : total;
     if (method == null && paid.isPositive) return _say('طرق الدفع لسا ما وصلت من السيرفر. اعمل مزامنة مرة وحدة.', BannerKind.error);
     setState(() => _busy = true);
-    final lines = [..._cart], received = Dec.tryParseInput(_received.text), phone = _phone;
+    final lines = [..._cart], received = Dec.tryParseInput(_received.text), phone = _phone, cartId = _cartId;
     final cash = method?.isCash ?? false;
     final what = credit ? 'تم البيع بالدين لـ$customerName' : 'تم البيع';
     var saved = false;
@@ -437,8 +468,10 @@ class _SaleScreenState extends State<SaleScreen> {
         customerPhone: phone.isEmpty ? null : phone,
         preparedOrderId: _orderId,
         credit: credit,
-        cartId: _cartId,
+        cartId: cartId,
         onSaved: () {
+          final was = _held;
+          if (was != null && total < was.total) _store.reportHeld(cartId, was, 'SoldForLess', label: _label, soldTotal: total).catchError((Object e) => debugPrint('held: $e'));
           // محفوظة = الزبون الجاي بيبلّش هلق. سيرفر بطيء بيكمّل بالخلفية بدل ما يوقّف الدور ويضيّع مسحات.
           saved = true;
           if (!mounted) return _cart.clear();
@@ -628,6 +661,12 @@ class _SaleScreenState extends State<SaleScreen> {
               child: SingleChildScrollView(
                 child: Column(children: [
                   if (_message != null) Padding(padding: banner, child: MessageBanner(_message!.$1, kind: _message!.$2)),
+                  if (_message != null && _justHeld != null && _cart.isEmpty && _message!.$1.startsWith('انعلّقت'))
+                    Padding(
+                        padding: banner,
+                        child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(key: const Key('labelHeld'), onPressed: _labelJustHeld, icon: const Icon(Icons.edit_note), label: const Text('اكتب ملاحظة عليها')))),
                   if (_lastChange != null && !wide) Padding(padding: banner, child: _changeCard(_lastChange!)),
                   if (_store.syncError != null && _store.products.isEmpty) Padding(padding: banner, child: MessageBanner(_store.syncError!, kind: BannerKind.warning)),
                 ]),

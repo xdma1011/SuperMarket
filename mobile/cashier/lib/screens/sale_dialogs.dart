@@ -42,14 +42,18 @@ Future<HeldCart?> pickHeld(BuildContext context, CashierStore store) => showDial
                           Expanded(child: Text('${clockText(h.at)} · ${h.lines.length} صنف', style: const TextStyle(fontWeight: FontWeight.w700))),
                           Text(h.total.money, textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         ]),
-                        subtitle: Text([if (h.note != null) h.note!, if (h.customerPhone != null) h.customerPhone!, h.lines.map((l) => '${l.product.name} × ${l.quantity}').join('، ')].join(' · '),
+                        subtitle: Text([if (h.label != null) '📝 ${h.label}', if (h.note != null) h.note!, if (h.customerPhone != null) h.customerPhone!, h.lines.map((l) => '${l.product.name} × ${l.quantity}').join('، ')].join(' · '),
                             maxLines: 2, overflow: TextOverflow.ellipsis),
-                        trailing: IconButton(
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(key: Key('label-$i'), tooltip: 'ملاحظة', icon: const Icon(Icons.edit_note, color: AppColors.ink2), onPressed: () => askHeldLabel(context, store, h)),
+                          IconButton(
+                            key: Key('delete-$i'),
                             tooltip: 'احذفها',
                             icon: const Icon(Icons.delete_outline, color: AppColors.red),
                             onPressed: () async {
-                              if (await askYesNo(context, title: 'حذف الفاتورة المعلّقة؟', body: '${h.lines.length} صنف بقيمة ${h.total.money} د.أ.', yes: 'احذف')) await store.release(h);
+                              if (await askYesNo(context, title: 'حذف الفاتورة المعلّقة؟', body: '${h.lines.length} صنف بقيمة ${h.total.money} د.أ.\nبتطلع للإدارة بملخّص الوردية.', yes: 'احذف')) await store.discardHeld(h);
                             }),
+                        ]),
                         onTap: () => Navigator.pop(context, h),
                       ),
                     );
@@ -57,6 +61,26 @@ Future<HeldCart?> pickHeld(BuildContext context, CashierStore store) => showDial
         ),
       ),
     );
+
+/// كلمة بتميّز المعلّقة. true = انحفظت.
+Future<bool> askHeldLabel(BuildContext context, CashierStore store, HeldCart cart) async {
+  final text = TextEditingController(text: cart.label);
+  final label = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('ملاحظة على المعلّقة'),
+      content: TextField(
+          key: const Key('heldLabel'), controller: text, autofocus: true, maxLength: 80, onSubmitted: (t) => Navigator.pop(context, t), decoration: const InputDecoration(labelText: 'مثلًا: أبو أحمد، بدّه علبة زيت سليمة')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(key: const Key('saveLabel'), onPressed: () => Navigator.pop(context, text.text), child: const Text('احفظ')),
+      ],
+    ),
+  );
+  if (label == null) return false;
+  await store.labelHeld(cart, label);
+  return true;
+}
 
 /// طلبات جهّزها مساعد الكاشير من تلفونه. بدها نت.
 Future<Map<String, dynamic>?> pickPreparedOrder(BuildContext context, CashierStore store) => showDialog<Map<String, dynamic>>(
