@@ -18,6 +18,10 @@ interface MyDeliveryDto {
   estimatedTotal: number;
   itemCount: number;
   createdAtUtc: string;
+  changeFloat?: number;
+  reportedAtUtc?: string | null;
+  /** حق الطلب (لو كاش) + الفكة. */
+  cashToHandOver?: number;
 }
 
 interface PaymentMethodDto {
@@ -121,7 +125,7 @@ export class DriverComponent implements OnInit {
           { orderId: this.targetDelivery.orderId }
         )
       );
-      this.actionMessage.set('تم تسجيل التسليم والدفعة بنجاح.');
+      this.actionMessage.set('انسجّل التسليم. سلّم المصاري للكاشير.');
       this.closePayModal();
       await this.loadAll();
     } catch (err: unknown) {

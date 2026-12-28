@@ -50,6 +50,11 @@ public static class OrderAmounts
                 select new { r.OrderId, Coupon = c })
             .ToDictionaryAsync(x => x.OrderId, x => x.Coupon, cancellationToken);
 
+        // مع السائق: المبلغ اللي طلع فيه، مش سعر هلق - هو قبضه من الزبون.
+        var outside = await context.OrderDeliveries.IgnoreQueryFilters().AsNoTracking()
+            .Where(d => orderIds.Contains(d.OrderId) && d.Status == OrderDeliveryStatus.Out)
+            .ToDictionaryAsync(d => d.OrderId, d => new OrderAmount(d.GoodsTotal, d.CouponDiscount), cancellationToken);
+
         var open = orders.Where(o => o.Status is OrderStatus.Pending or OrderStatus.Accepted).ToList();
         var openTotals = await TotalsAsync(
             context,
@@ -62,6 +67,12 @@ public static class OrderAmounts
             if (order.ResultingSaleInvoiceId is { } invoiceId && invoices.TryGetValue(invoiceId, out var invoice))
             {
                 result[order.Id] = new OrderAmount(invoice.TotalAmount + invoice.DiscountAmountSnapshot, invoice.DiscountAmountSnapshot);
+                continue;
+            }
+
+            if (order.Status == OrderStatus.Accepted && outside.TryGetValue(order.Id, out var dispatched))
+            {
+                result[order.Id] = dispatched;
                 continue;
             }
 
@@ -97,17 +108,7 @@ public static class OrderAmounts
             .Where(u => unitIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.ConversionFactorToBase, cancellationToken);
 
-        // نفس اختيار CompleteSale: الأقدم إنشاءً لو في أكتر من عرض شغّال لنفس الصنف والفرع.
-        var promotions = (await context.Promotions.IgnoreQueryFilters().AsNoTracking()
-                .Where(p => productIds.Contains(p.ProductId) && p.StartAtUtc <= nowUtc && p.EndAtUtc >= nowUtc)
-                .Join(context.PromotionBranches.IgnoreQueryFilters().AsNoTracking().Where(pb => branchIds.Contains(pb.BranchId) && pb.IsActive),
-                    p => p.Id, pb => pb.PromotionId,
-                    (p, pb) => new { p.ProductId, pb.BranchId, p.BundleQuantity, p.BundlePrice, p.MaxQuantityPerInvoice, p.CreatedAtUtc })
-                .OrderBy(x => x.CreatedAtUtc)
-                .ToListAsync(cancellationToken))
-            .GroupBy(x => (x.ProductId, x.BranchId))
-            .ToDictionary(g => g.Key, g => g.First());
-
+        var promotions = await ActivePromotionsAsync(context, productIds, branchIds, nowUtc, cancellationToken);
         return lines.GroupBy(l => l.OrderId).ToDictionary(g => g.Key, g => g.Sum(line =>
         {
             var factor = factors.GetValueOrDefault(line.ProductUnitId, 1m);
@@ -118,5 +119,23 @@ public static class OrderAmounts
                 : 0m;
             return SaleInvoiceItem.LineTotalOf(line.Quantity, hasPrice ? basePrice * factor : line.EstimatedUnitPrice, 0m, saving);
         }));
+    }
+
+    public sealed record ActivePromotion(Guid PromotionId, int BundleQuantity, decimal BundlePrice, decimal? MaxQuantityPerInvoice);
+
+    /// <summary>العرض الشغّال هلق لكل (صنف، فرع).</summary>
+    public static async Task<Dictionary<(Guid ProductId, Guid BranchId), ActivePromotion>> ActivePromotionsAsync(
+        IApplicationDbContext context, IReadOnlyCollection<Guid> productIds, IReadOnlyCollection<Guid> branchIds, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        // نفس اختيار CompleteSale: الأقدم إنشاءً لو في أكتر من عرض شغّال لنفس الصنف والفرع.
+        return (await context.Promotions.IgnoreQueryFilters().AsNoTracking()
+                .Where(p => productIds.Contains(p.ProductId) && p.StartAtUtc <= nowUtc && p.EndAtUtc >= nowUtc)
+                .Join(context.PromotionBranches.IgnoreQueryFilters().AsNoTracking().Where(pb => branchIds.Contains(pb.BranchId) && pb.IsActive),
+                    p => p.Id, pb => pb.PromotionId,
+                    (p, pb) => new { Key = new { p.ProductId, pb.BranchId }, Value = new ActivePromotion(p.Id, p.BundleQuantity, p.BundlePrice, p.MaxQuantityPerInvoice), p.CreatedAtUtc })
+                .OrderBy(x => x.CreatedAtUtc)
+                .ToListAsync(cancellationToken))
+            .GroupBy(x => (x.Key.ProductId, x.Key.BranchId))
+            .ToDictionary(g => g.Key, g => g.First().Value);
     }
 }

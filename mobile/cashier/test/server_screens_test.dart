@@ -243,6 +243,92 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('طلب مع السائق $w: الفكة، نفس المفتاح بعد فشل، رجوع، نقص، وسداد', (t) async {
+      Map<String, dynamic>? delivery;
+      var status = 2, failDispatch = true, shortages = <dynamic>[];
+      Map<String, dynamic> row() => {'id': 'o1', 'customerName': 'أبو علي', 'status': status, 'itemCount': 1, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': 20, 'estimatedCouponDiscount': 0, 'driverName': delivery?['driverName'], 'delivery': delivery};
+      server.extra['/orders/driver-shortages/x/repay'] = (_) {
+        shortages = [];
+        return reply(null, 204);
+      };
+      server.extra['/orders/driver-shortages'] = (_) => reply(shortages);
+      server.extra['/orders/drivers'] = (_) => reply([{'id': 'd1', 'fullName': 'خالد السائق اللي اسمه طويل'}]);
+      server.extra['/orders/o1/dispatch'] = (_) {
+        if (failDispatch) return reply({'detail': 'السيرفر وقع'}, 500);
+        delivery = {'driverName': 'خالد', 'changeFloat': 10, 'amountDue': 20, 'dispatchedAtUtc': '2026-12-25T09:55:00', 'reportedAtUtc': null, 'reportedPaymentMethodId': null};
+        return reply(delivery);
+      };
+      server.extra['/orders/o1/return-delivery'] = (_) {
+        delivery = null;
+        return reply({'shortage': 0, 'wasReplay': false});
+      };
+      server.extra['/orders/o1/complete'] = (_) {
+        status = 3;
+        shortages = [{'deliveryId': 'x', 'driverName': 'خالد', 'customerName': 'أبو علي', 'shortage': 5, 'remaining': 5}];
+        return reply({'saleInvoiceId': 's', 'invoiceNumber': 'SI-5', 'totalAmount': 20}, 201);
+      };
+      server.extra['/orders/o1'] = (_) => reply({...row(), 'couponDiscount': 0, 'items': [{'productName': 'زيت', 'unitName': 'حبة', 'quantity': 2, 'estimatedUnitPrice': 10}]});
+      server.extra['/orders'] = (_) => reply({'items': [if (status < 3) row()], 'totalCount': 1});
+      late CashierStore store;
+      await mount(t, (s) => ListenableBuilder(listenable: store = s, builder: (_, __) => OrdersScreen(store: s)), size);
+      await store.refreshOrders();
+      await settle(t);
+      Future<void> tap(Key key) async {
+        await t.ensureVisible(find.byKey(key));
+        await t.pump();
+        await t.tap(find.byKey(key));
+        await settle(t);
+      }
+
+      Future<void> dispatch() async {
+        await tap(const Key('dispatchOrder'));
+        await tap(const Key('driver-d1'));
+        await t.enterText(find.byKey(const Key('changeFloat')), '10');
+        await tap(const Key('confirmDispatch'));
+      }
+
+      await tap(const Key('order-o1'));
+      await tap(const Key('dispatchOrder'));
+      await tap(const Key('confirmDispatch'));
+      expect(find.text('اختار السائق أو اكتب اسمه.'), findsOneWidget);
+      await t.tap(find.text('رجوع'));
+      await settle(t);
+      await dispatch();
+      failDispatch = false;
+      await dispatch();
+      final sent = server.bodies['/orders/o1/dispatch']!;
+      expect(sent[0], sent[1], reason: 'نفس المفتاح');
+      expect((sent[1]['driverId'], sent[1]['driverName'], sent[1]['changeFloat']), ('d1', null, 10));
+      expect(find.byKey(const Key('rejectOrder')), findsNothing);
+      expect(find.text('استلمت من السائق 30.000'), findsOneWidget);
+
+      await tap(const Key('returnDelivery'));
+      await tap(const Key('confirmCash'));
+      expect(server.bodies['/orders/o1/return-delivery'], [{'receivedCash': 10}]);
+      await dispatch();
+      expect(server.bodies['/orders/o1/dispatch']![2]['clientRequestId'], isNot(sent[1]['clientRequestId']), reason: 'طلعة جديدة');
+
+      await tap(const Key('pay-visa'));
+      expect(find.text('استلمت من السائق 10.000'), findsOneWidget);
+      await tap(const Key('pay-cash'));
+      await tap(const Key('deliverOrder'));
+      await t.enterText(find.byKey(const Key('receivedCash')), '31');
+      await tap(const Key('confirmCash'));
+      expect(server.bodies['/orders/o1/complete'], isNull, reason: 'أكثر من المطلوب');
+      await t.enterText(find.byKey(const Key('receivedCash')), '25');
+      await settle(t);
+      expect(find.textContaining('ناقص 5.000'), findsOneWidget);
+      await tap(const Key('confirmCash'));
+      final done = server.bodies['/orders/o1/complete']!.single;
+      expect((done['receivedCash'], done['payments'][0]['amount']), (25, 20));
+
+      await tap(const Key('repay-x'));
+      await tap(const Key('confirmCash'));
+      expect(server.bodies['/orders/driver-shortages/x/repay'], [{'amount': 5, 'remaining': 5}]);
+      expect(find.byKey(const Key('repay-x')), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('طلب زبون $w: الرفض بدّه سبب', (t) async {
       server.extra['/orders/o1/reject'] = (_) => reply(null, 204);
       server.extra['/orders/o1'] = (_) => reply({'id': 'o1', 'customerName': 'س', 'status': 1, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': 1, 'couponDiscount': 0, 'items': [{'productName': 'خبز', 'unitName': 'حبة', 'quantity': 1, 'estimatedUnitPrice': 1}]});

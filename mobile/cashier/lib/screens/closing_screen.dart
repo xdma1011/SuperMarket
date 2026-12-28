@@ -114,6 +114,17 @@ class _ClosingScreenState extends State<ClosingScreen> {
         final ok = await _ask('فيه فواتير معلّقة', 'عندك ${store.held.length} فاتورة معلّقة ما انباعت. إذا الزبون دفع، ارجع بيعها أول. إذا كمّلت بتطلع للإدارة بملخّص الوردية.', 'إلغاء', 'كمّل التقفيل');
         if (!ok || !mounted) return;
       }
+      await store.refreshOrders().timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (!mounted) return;
+      final outside = [for (final o in store.orders) if (o['delivery'] != null) o['delivery']];
+      if (outside.isNotEmpty) {
+        final ok = await _ask(
+            'السائق لسا برّا',
+            '${[for (final d in outside) '${d['driverName']}: لازم يرجّع ${(Dec.json(d['amountDue']) + Dec.json(d['changeFloat'])).money} د.أ'].join('\n')}\n\nمصاريه مش بالصندوق هلق، فما بتعمل عجز. اللي بيستلمها بتنحسب على ورديته.',
+            'بستنّاه',
+            'كمّل التقفيل');
+        if (!ok || !mounted) return;
+      }
       // البلاغات لازم توصل قبل التقفيل، وإلا بتنحسب على الوردية الجاية. تأخيرها ما بيوقّف التقفيل.
       await store.reportLeftHeld().timeout(const Duration(seconds: 10), onTimeout: () {}).catchError((Object e) => debugPrint('held: $e'));
       if (!mounted) return;

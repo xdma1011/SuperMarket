@@ -143,6 +143,7 @@ public class AppDbContext : DbContext, IApplicationDbContext
     // Ordering
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<OrderDelivery> OrderDeliveries => Set<OrderDelivery>();
     public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
 

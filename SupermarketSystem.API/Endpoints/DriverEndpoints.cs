@@ -39,8 +39,8 @@ public static class DriverEndpoints
             return result.ToHttpResult();
         })
         .WithName("CompleteDelivery")
-        .WithSummary("يؤكد تسليم الطلب واستلام الدفعة - ينشئ الفاتورة الحقيقية ويسجّل الكاش (نفس CompleteOrder، راجع CompleteDeliveryHandler).")
-        .Produces(StatusCodes.Status200OK)
+        .WithSummary("السائق بيقول إنه سلّم وقبض. إعلام بس - الفاتورة والكاش بينكتبوا لما الكاشير يستلم المصاري منه.")
+        .Produces(StatusCodes.Status204NoContent)
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status404NotFound);

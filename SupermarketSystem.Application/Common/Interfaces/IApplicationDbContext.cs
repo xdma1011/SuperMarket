@@ -126,6 +126,7 @@ public interface IApplicationDbContext
     // Ordering (تطبيق الزبائن - أساس، راجع نقاش صاحب المشروع)
     DbSet<Order> Orders { get; }
     DbSet<OrderItem> OrderItems { get; }
+    DbSet<OrderDelivery> OrderDeliveries { get; }
     DbSet<Coupon> Coupons { get; }
     DbSet<CouponRedemption> CouponRedemptions { get; }
 

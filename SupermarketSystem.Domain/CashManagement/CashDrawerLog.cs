@@ -75,7 +75,10 @@ public enum CashDrawerReferenceType
     Expense = 9,
 
     /// <summary>راتب أو سلفة موظف انصرفت من كاش الصندوق (EmployeePayment.PaidFromDrawer، 29/9/2026) - PayOut.</summary>
-    EmployeePayment = 10
+    EmployeePayment = 10,
+
+    /// <summary>فكة طلعت مع سائق أو رجعت، أو نقص عليه وسداده (OrderDelivery، 28/12/2026) - PayOut/PayIn.</summary>
+    OrderDelivery = 11
 }
 
 /// <summary>

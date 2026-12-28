@@ -212,4 +212,12 @@ describe('OrdersComponent', () => {
       expect(component.errorMessage()).toBe('تعذّر إسناد السائق.');
     });
   });
+
+  it('طلب مع السائق: حالته واضحة، وطريقة الدفع من كلام السائق', () => {
+    const order = { status: 2, estimatedTotal: 20, delivery: { driverName: 'خالد', changeFloat: 10, amountDue: 20, reportedAtUtc: null, reportedPaymentMethodId: 'visa' } } as never;
+    expect(component.orderStatus(order)).toBe('مع السائق');
+    component.openCompleteModal(order);
+    expect(component.completePaymentMethodId).toBe('visa');
+    expect(component.completeAmount).toBe(20);
+  });
 });

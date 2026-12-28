@@ -60,6 +60,17 @@ describe('DriverComponent', () => {
     expect(component.errorMessage()).toBe('تعذّر تحميل طلباتك.');
   });
 
+  it('طلب انبلّغ تسليمه: بيبين كم لازم يسلّم الكاشير، وبلا زر دفع', async () => {
+    apiClientSpy.get.and.callFake(((controller: string) =>
+      of(controller === 'driver' ? [{ ...delivery, changeFloat: 10, reportedAtUtc: '2026-12-28T10:00:00', cashToHandOver: 35 }] : [])) as unknown as typeof apiClientSpy.get);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('35.000');
+    expect(fixture.nativeElement.querySelector('.delivery-card .btn-primary')).toBeNull();
+  });
+
   describe('mapUrl', () => {
     it('يبني رابط OpenStreetMap صحيح لو الإحداثيات متوفرة', () => {
       const url = component.mapUrl(delivery);
@@ -114,7 +125,7 @@ describe('DriverComponent', () => {
       expect((body as Record<string, unknown>)['amountCollected']).toBe(25);
       expect((body as Record<string, unknown>)['paymentMethodId']).toBe('pm1');
       expect(routeParams).toEqual({ orderId: 'o1' });
-      expect(component.actionMessage()).toBe('تم تسجيل التسليم والدفعة بنجاح.');
+      expect(component.actionMessage()).toBe('انسجّل التسليم. سلّم المصاري للكاشير.');
       expect(component.payModalOpen()).toBeFalse();
     });
 

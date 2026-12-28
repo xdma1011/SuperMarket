@@ -42,6 +42,43 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
     }
 }
 
+public class OrderDeliveryConfiguration : IEntityTypeConfiguration<OrderDelivery>
+{
+    public void Configure(EntityTypeBuilder<OrderDelivery> builder)
+    {
+        builder.ToTable("OrderDeliveries");
+        builder.HasKey(d => d.Id);
+
+        // توكن تزامن: استلام ورجوع لنفس الطلعة بنفس اللحظة = 409.
+        builder.Property(d => d.Status).HasConversion<int>().IsRequired().IsConcurrencyToken();
+        builder.Property(d => d.DriverName).IsRequired().HasMaxLength(OrderDelivery.MaxDriverNameLength);
+        builder.Property(d => d.AppliedPromotions).HasColumnType("nvarchar(max)");
+        builder.Property(d => d.DispatchedAtUtc).HasColumnType("datetime2").IsRequired();
+        builder.Property(d => d.ReportedAtUtc).HasColumnType("datetime2");
+        builder.Property(d => d.ClosedAtUtc).HasColumnType("datetime2");
+        builder.Property(d => d.ChangeFloat).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(d => d.GoodsTotal).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(d => d.CouponDiscount).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(d => d.ExpectedCash).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(d => d.ReceivedCash).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Property(d => d.RepaidAmount).HasColumnType("decimal(18,4)").IsRequired();
+        builder.Ignore(d => d.AmountDue);
+        builder.Ignore(d => d.Shortage);
+
+        builder.HasIndex(d => d.ClientRequestId).IsUnique();
+        // طلعة وحدة مفتوحة لكل طلب.
+        builder.HasIndex(d => d.OrderId).IsUnique().HasFilter("[Status] = 1");
+        builder.HasIndex(d => new { d.BranchId, d.Status, d.DispatchedAtUtc });
+        builder.HasIndex(d => new { d.BranchId, d.ClosedAtUtc });
+
+        builder.HasOne<Order>().WithMany().HasForeignKey(d => d.OrderId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<SupermarketSystem.Domain.Branches.Branch>().WithMany().HasForeignKey(d => d.BranchId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(d => d.DriverId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(d => d.DispatchedByUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(d => d.ClosedByUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 public class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
 {
     public void Configure(EntityTypeBuilder<OrderItem> builder)

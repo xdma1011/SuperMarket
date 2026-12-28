@@ -14,7 +14,11 @@ public sealed record MyDeliveryDto(
     // المطلوب تحصيله: بعد خصم الكوبون (كان بدونه، فالسائق بيطلب من الزبون أكتر من الفاتورة).
     decimal EstimatedTotal,
     int ItemCount,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    decimal ChangeFloat = 0m,
+    // كبس "سلّمته": ضل يسلّم المصاري للكاشير.
+    DateTime? ReportedAtUtc = null,
+    decimal CashToHandOver = 0m);
 
 /// <summary>
 /// صفحة السائق الوحيدة - طلباته هو فقط، بحالة Accepted (لسا ما وصلت،
@@ -59,6 +63,23 @@ public sealed class GetMyDeliveriesHandler
 
         // نفس مبلغ الفاتورة اللي رح تطلع (عروض + كوبون)، عشان اللي بيتحصّل من الزبون يطابقها.
         var amounts = await OrderAmounts.LoadAsync(_context, deliveries.Select(d => d.OrderId).ToList(), _dateTimeProvider.UtcNow, cancellationToken);
-        return deliveries.Select(d => d with { EstimatedTotal = amounts[d.OrderId].Total - amounts[d.OrderId].CouponDiscount }).ToList();
+        var ids = deliveries.Select(d => d.OrderId).ToList();
+        var outside = await _context.OrderDeliveries.AsNoTracking()
+            .Where(d => ids.Contains(d.OrderId) && d.Status == OrderDeliveryStatus.Out)
+            .ToDictionaryAsync(d => d.OrderId, cancellationToken);
+        var reportedMethods = outside.Values.Select(d => d.ReportedPaymentMethodId).OfType<Guid>().ToList();
+        var cash = await _context.PaymentMethods.AsNoTracking()
+            .Where(m => reportedMethods.Contains(m.Id) && m.AffectsCashDrawer).Select(m => m.Id).ToListAsync(cancellationToken);
+        return deliveries.Select(d =>
+        {
+            var due = amounts[d.OrderId].Total - amounts[d.OrderId].CouponDiscount;
+            return outside.TryGetValue(d.OrderId, out var o)
+                ? d with
+                {
+                    EstimatedTotal = due, ChangeFloat = o.ChangeFloat, ReportedAtUtc = o.ReportedAtUtc,
+                    CashToHandOver = o.ChangeFloat + (o.ReportedPaymentMethodId is { } m && !cash.Contains(m) ? 0m : due)
+                }
+                : d with { EstimatedTotal = due, CashToHandOver = due };
+        }).ToList();
     }
 }

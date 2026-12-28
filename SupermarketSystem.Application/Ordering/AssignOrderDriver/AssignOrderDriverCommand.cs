@@ -26,6 +26,11 @@ public sealed class AssignOrderDriverHandler
             return Result.Failure(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));
         }
 
+        if (await Deliveries.DeliveryCash.OpenAsync(_context, order.Id, cancellationToken) is { } outside)
+        {
+            return Result.Failure(Error.Conflict("Delivery.AlreadyOut", $"الطلب مع {outside.DriverName}. سجّل رجوعه من الكاشير أول."));
+        }
+
         var driverExists = await _context.Users.AsNoTracking()
             .AnyAsync(u => u.Id == command.DriverId && u.IsActive && !u.IsDeleted, cancellationToken);
 

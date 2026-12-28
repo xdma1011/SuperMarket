@@ -37,7 +37,7 @@ public sealed class DriverEndpointTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task سائق_يشوف_طلبه_المسند_فقط_ويكمل_تسليمه_وتُنشأ_فاتورة_فعلية()
+    public async Task سائق_يشوف_طلبه_المسند_فقط_وتسليمه_إعلام_والفاتورة_لما_الكاشير_يستلم()
     {
         await BranchDocumentSequenceHelper.EnsureProvisionedAsync(Fixture.Factory.Services, Fixture.TestBranchId);
 
@@ -101,7 +101,16 @@ public sealed class DriverEndpointTests : IntegrationTestBase
         });
 
         var body = await completeResponse.Content.ReadAsStringAsync();
-        Assert.True(completeResponse.StatusCode == HttpStatusCode.OK, $"توقعنا 200 ورجع {completeResponse.StatusCode}: {body}");
+        Assert.True(completeResponse.StatusCode == HttpStatusCode.NoContent, $"توقعنا 204 ورجع {completeResponse.StatusCode}: {body}");
+
+        // المصاري لسا مع السائق: الطلب بيضل عنده "بانتظار التسليم للكاشير".
+        var pending = JsonDocument.Parse(await (await driverClient.GetAsync("/api/v1/driver/my-deliveries")).Content.ReadAsStringAsync()).RootElement;
+        Assert.NotEqual(JsonValueKind.Null, Assert.Single(pending.EnumerateArray()).GetProperty("reportedAtUtc").ValueKind);
+        var received = await adminClient.PostAsJsonAsync($"/api/v1/orders/{orderId}/complete", new
+        {
+            Payments = new[] { new { PaymentMethodId = paymentMethodId, Amount = price } }, ClientRequestId = orderId
+        });
+        Assert.Equal(HttpStatusCode.Created, received.StatusCode);
 
         var afterResponse = await driverClient.GetAsync("/api/v1/driver/my-deliveries");
         var afterDeliveries = JsonDocument.Parse(await afterResponse.Content.ReadAsStringAsync()).RootElement;

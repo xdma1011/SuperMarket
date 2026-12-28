@@ -423,9 +423,13 @@ public sealed class FinancePoliceTests : IntegrationTestBase
 
         await JsonAsync(await driver.PostAsJsonAsync($"/api/v1/driver/deliveries/{orderId}/complete",
             new { paymentMethodId = Cash, amountCollected = due, clientRequestId = Guid.NewGuid() }));
-        // الرد ضاع والسائق أعاد: نفس الفاتورة، مش "اقبل الطلب أولًا".
+        // الرد ضاع والسائق أعاد: نفس الطلعة.
         await JsonAsync(await driver.PostAsJsonAsync($"/api/v1/driver/deliveries/{orderId}/complete",
             new { paymentMethodId = Cash, amountCollected = due, clientRequestId = Guid.NewGuid() }));
+        // العرض خلص والسائق بالطريق: الفاتورة بالسعر اللي قبض عليه.
+        await db.Promotions.Where(p => p.ProductId == productId).ExecuteUpdateAsync(x => x.SetProperty(p => p.EndAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+        await JsonAsync(await admin.PostAsJsonAsync($"/api/v1/orders/{orderId}/complete",
+            new { payments = new[] { new { paymentMethodId = Cash, amount = due } }, clientRequestId = orderId }));
         Assert.Equal(1m, (await db.SaleInvoices.AsNoTracking().SingleAsync(s => s.ClientRequestId == orderId)).TotalPaidAmount);
     }
 
@@ -471,6 +475,7 @@ public sealed class FinancePoliceTests : IntegrationTestBase
 
         await JsonAsync(await driver.PostAsJsonAsync($"/api/v1/driver/deliveries/{orderId}/complete",
             new { paymentMethodId = Cash, amountCollected = 0m, clientRequestId = Guid.NewGuid() }));
+        await JsonAsync(await admin.PostAsJsonAsync($"/api/v1/orders/{orderId}/complete", new { payments = Array.Empty<object>(), clientRequestId = orderId }));
         var free = await db.SaleInvoices.AsNoTracking().SingleAsync(s => s.ClientRequestId == orderId);
         Assert.Equal(0m, free.TotalAmount);
 

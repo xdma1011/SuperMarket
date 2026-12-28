@@ -33,7 +33,9 @@ public sealed record OrderDetailDto(
     string? CouponCode = null,
     decimal CouponDiscount = 0m,
     // المجموع بعد عروض الكمية وقبل الكوبون - ممكن يكون أقل من مجموع الأسطر.
-    decimal EstimatedTotal = 0m);
+    decimal EstimatedTotal = 0m,
+    // للموظفين بس، الزبون ما بيشوف الفكة.
+    Deliveries.OrderDeliveryDto? Delivery = null);
 
 public sealed class GetOrderByIdHandler
 {
@@ -121,6 +123,9 @@ public sealed class GetOrderByIdHandler
             order.RatingComment,
             coupon?.Code,
             amount.CouponDiscount,
-            amount.Total));
+            amount.Total,
+            query.ForCustomerId is null && await Deliveries.DeliveryCash.OpenAsync(_context, order.Id, cancellationToken) is { } delivery
+                ? Deliveries.OrderDeliveryDto.From(delivery)
+                : null));
     }
 }

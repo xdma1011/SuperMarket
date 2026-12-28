@@ -1,59 +1,83 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
-using SupermarketSystem.Application.Ordering.CompleteOrder;
-using SupermarketSystem.Application.Sales.CompleteSale;
+using SupermarketSystem.Application.Ordering.Deliveries;
+using SupermarketSystem.Domain.Ordering;
 
 namespace SupermarketSystem.Application.Ordering.CompleteDelivery;
 
 public sealed record CompleteDeliveryCommand(Guid OrderId, Guid PaymentMethodId, decimal AmountCollected, Guid ClientRequestId);
 
 /// <summary>
-/// زر "دفع" بصفحة السائق - يتحقق إنه هو فعلًا السائق المسنَد لهاي
-/// الطلبية (مو أي سائق ثاني بس يعرف رقمها، الهوية تجي من ICurrentUserContext
-/// لا من الطلب - نفس نمط GetMyDeliveriesHandler)، وبعدين يفوّض بالكامل
-/// لنفس CompleteOrderHandler المستخدَم من شاشة الكاشير - صفر تكرار منطق
-/// إنشاء الفاتورة/خصم المخزون/تسجيل الكاش (نفس مبدأ CompleteOrderCommand
-/// نفسه اللي بيعيد استخدام CompleteSaleHandler).
+/// السائق بيقول "سلّمته وقبضت" (28/12/2026). إعلام بس: المصاري لسا معه، فالفاتورة والكاش بينكتبوا لما الكاشير يستلم منه
+/// (CompleteOrder). قبل كانت تنحسب بالصندوق وهي بجيبته، وتقفيل بهالوقت بيطلع عجز على الكاشير.
 /// </summary>
 public sealed class CompleteDeliveryHandler
 {
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserContext _currentUser;
-    private readonly CompleteOrderHandler _completeOrderHandler;
+    private readonly IDateTimeProvider _clock;
+    private readonly DispatchOrderHandler _dispatch;
 
-    public CompleteDeliveryHandler(IApplicationDbContext context, ICurrentUserContext currentUser, CompleteOrderHandler completeOrderHandler)
+    public CompleteDeliveryHandler(IApplicationDbContext context, ICurrentUserContext currentUser, IDateTimeProvider clock, DispatchOrderHandler dispatch)
     {
         _context = context;
         _currentUser = currentUser;
-        _completeOrderHandler = completeOrderHandler;
+        _clock = clock;
+        _dispatch = dispatch;
     }
 
-    public async Task<Result<CompleteSaleResponse>> HandleAsync(CompleteDeliveryCommand command, CancellationToken cancellationToken)
+    public async Task<Result> HandleAsync(CompleteDeliveryCommand command, CancellationToken cancellationToken)
     {
         var driverId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن إكمال توصيل بلا هوية مستخدم مصادَق عليها.");
 
-        var order = await _context.Orders.AsNoTracking()
-            .FirstOrDefaultAsync(o => o.Id == command.OrderId, cancellationToken);
-
+        var order = await _context.Orders.AsNoTracking().Where(o => o.Id == command.OrderId)
+            .Select(o => new { o.DriverId, o.Status }).FirstOrDefaultAsync(cancellationToken);
         if (order is null)
         {
-            return Result.Failure<CompleteSaleResponse>(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));
+            return Result.Failure(Error.NotFound("Order.NotFound", $"الطلب '{command.OrderId}' غير موجود."));
         }
 
         if (order.DriverId != driverId)
         {
-            return Result.Failure<CompleteSaleResponse>(
-                Error.Forbidden("Order.NotAssignedToDriver", "هذا الطلب غير مسنَد لك."));
+            return Result.Failure(Error.Forbidden("Order.NotAssignedToDriver", "هذا الطلب غير مسنَد لك."));
         }
 
-        // كوبون غطّى الطلب كله = ما في مبلغ يتحصّل، فبلا دفعة (دفعة بصفر بتنرفض).
-        var payments = command.AmountCollected == 0
-            ? Array.Empty<CompleteOrderPaymentDto>()
-            : new[] { new CompleteOrderPaymentDto(command.PaymentMethodId, command.AmountCollected, ExternalReference: null) };
-        var completeOrderCommand = new CompleteOrderCommand(command.OrderId, payments, command.ClientRequestId);
+        if (order.Status == OrderStatus.Completed)
+        {
+            return Result.Success(); // الكاشير استلم منه وسكّره قبل ما يوصل الرد
+        }
 
-        return await _completeOrderHandler.HandleAsync(completeOrderCommand, cancellationToken);
+        if (!await _context.PaymentMethods.AsNoTracking().AnyAsync(m => m.Id == command.PaymentMethodId && m.IsActive, cancellationToken))
+        {
+            return Result.Failure(Error.Validation("Delivery.PaymentMethodInvalid", "طريقة الدفع غير موجودة أو موقّفة."));
+        }
+
+        // انسند إله من اللوحة بلا "طلع مع السائق": طلعة بلا فكة.
+        if (await DeliveryCash.OpenAsync(_context, command.OrderId, cancellationToken) is null)
+        {
+            var dispatched = await _dispatch.HandleAsync(
+                new DispatchOrderCommand(command.OrderId, driverId, DriverName: null, ChangeFloat: 0m, command.ClientRequestId), cancellationToken);
+            if (dispatched.IsFailure)
+            {
+                return Result.Failure(dispatched.Error!);
+            }
+        }
+
+        var delivery = await DeliveryCash.OpenAsync(_context, command.OrderId, cancellationToken);
+        if (delivery is null)
+        {
+            return Result.Failure(Error.Conflict("Delivery.NotOut", "حالة الطلب تغيّرت. حدّث الصفحة."));
+        }
+
+        if (command.AmountCollected != delivery.AmountDue)
+        {
+            return Result.Failure(Error.Validation("Delivery.AmountMismatch", $"المطلوب من الزبون {delivery.AmountDue:0.000} د.أ."));
+        }
+
+        delivery.Report(command.PaymentMethodId, _clock.UtcNow);
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
     }
 }

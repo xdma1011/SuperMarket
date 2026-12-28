@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using SupermarketSystem.Application.Ordering.Deliveries;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Policies;
 using SupermarketSystem.Application.Common.Results;
@@ -22,7 +24,9 @@ public sealed record CompleteOrderPaymentDto(Guid PaymentMethodId, decimal Amoun
 /// طلب واحد = فاتورة وحدة: مفتاح البيعة هو رقم الطلب نفسه (مش ClientRequestId اللي بيولّده كل جهاز)، فالسائق والكاشير لو سكّروا نفس
 /// الطلب سوا التاني بياخد نفس الفاتورة. وتسكير الطلب نفسه UPDATE شرطي (Accepted ← Completed): اللي بيسبق بس بيصرف الكوبون وبيضيف النقاط.
 /// </summary>
-public sealed record CompleteOrderCommand(Guid OrderId, IReadOnlyList<CompleteOrderPaymentDto> Payments, Guid ClientRequestId);
+public sealed record CompleteOrderCommand(Guid OrderId, IReadOnlyList<CompleteOrderPaymentDto> Payments, Guid ClientRequestId,
+    // الكاش اللي سلّمه السائق (ثمن الطلب + الفكة). null = كامل. بلا سائق ما إلها معنى.
+    decimal? ReceivedCash = null);
 
 public sealed class CompleteOrderHandler
 {
@@ -32,6 +36,8 @@ public sealed class CompleteOrderHandler
     private readonly ISettingsProvider _settingsProvider;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly ITransactionalExecutor _transactionalExecutor;
+    private readonly ICurrentUserContext _currentUser;
+    private readonly INotificationDispatcher _notificationDispatcher;
 
     public CompleteOrderHandler(
         IApplicationDbContext context,
@@ -39,8 +45,12 @@ public sealed class CompleteOrderHandler
         ICustomerPushNotifier pushNotifier,
         ISettingsProvider settingsProvider,
         IDateTimeProvider dateTimeProvider,
-        ITransactionalExecutor transactionalExecutor)
+        ITransactionalExecutor transactionalExecutor,
+        ICurrentUserContext currentUser,
+        INotificationDispatcher notificationDispatcher)
     {
+        _currentUser = currentUser;
+        _notificationDispatcher = notificationDispatcher;
         _transactionalExecutor = transactionalExecutor;
         _context = context;
         _completeSaleHandler = completeSaleHandler;
@@ -108,6 +118,32 @@ public sealed class CompleteOrderHandler
             }
         }
 
+        var delivery = await DeliveryCash.OpenAsync(_context, order.Id, cancellationToken);
+        var promotions = delivery?.AppliedPromotions is { } json ? JsonSerializer.Deserialize<Dictionary<Guid, Guid>>(json)! : new Dictionary<Guid, Guid>();
+        if (delivery is not null)
+        {
+            var paid = command.Payments.Sum(p => p.Amount);
+            if (paid != delivery.AmountDue)
+            {
+                return Result.Failure<CompleteSaleResponse>(Error.Validation(
+                    "Delivery.AmountMismatch", $"الطلب طلع مع {delivery.DriverName} بمبلغ {delivery.AmountDue:0.000} د.أ. حدّث الصفحة."));
+            }
+
+            var methodIds = command.Payments.Select(p => p.PaymentMethodId).ToList();
+            var cashIds = await _context.PaymentMethods.AsNoTracking().Where(m => methodIds.Contains(m.Id) && m.AffectsCashDrawer).Select(m => m.Id).ToListAsync(cancellationToken);
+            var expected = command.Payments.Where(p => cashIds.Contains(p.PaymentMethodId)).Sum(p => p.Amount) + delivery.ChangeFloat;
+            try
+            {
+                delivery.Settle(
+                    _currentUser.UserId ?? throw new InvalidOperationException("لا يمكن استلام مصاري سائق بلا هوية مستخدم مصادَق عليها."),
+                    _dateTimeProvider.UtcNow, expected, command.ReceivedCash is { } received ? MoneyInputPolicy.Round(received) : expected);
+            }
+            catch (Domain.Common.DomainException ex)
+            {
+                return Result.Failure<CompleteSaleResponse>(Error.Validation("Delivery.ReceivedInvalid", ex.Message));
+            }
+        }
+
         var saleItems = new List<CompleteSaleItemDto>();
         foreach (var item in order.Items)
         {
@@ -137,7 +173,9 @@ public sealed class CompleteOrderHandler
                 productBatchId = earliestBatch;
             }
 
-            saleItems.Add(new CompleteSaleItemDto(item.ProductId, item.ProductUnitId, item.Quantity, ManualDiscountAmount: 0, productBatchId));
+            saleItems.Add(new CompleteSaleItemDto(
+                item.ProductId, item.ProductUnitId, item.Quantity, ManualDiscountAmount: 0, productBatchId,
+                CatalogVersion: delivery?.CatalogVersion, PromotionId: promotions.TryGetValue(item.ProductId, out var promotionId) ? promotionId : null));
         }
 
         var salePayments = command.Payments
@@ -177,6 +215,12 @@ public sealed class CompleteOrderHandler
                     "Order.AlreadyClosed", "الطلب تسكّر أو انرفض من جهاز تاني بنفس اللحظة - حدّث القائمة."));
             }
 
+            // طلع مع سائق بعد ما بلّشنا: لا بنسكّره وطلعته مفتوحة.
+            if (delivery is null && await _context.OrderDeliveries.AnyAsync(d => d.OrderId == order.Id && d.Status == OrderDeliveryStatus.Out, ct))
+            {
+                return Result.Failure(Error.Conflict("Delivery.AlreadyOut", "الطلب طلع مع سائق بنفس اللحظة. حدّث الصفحة."));
+            }
+
             if (couponRedemption is not null && couponDiscount is not null)
             {
                 // إعادة إرسال (البيعة انسجّلت قبل وانقطع الطلب قبل ما يتسكّر): الخصم = خصم الفاتورة المحفوظ.
@@ -192,6 +236,11 @@ public sealed class CompleteOrderHandler
             {
                 _context.CustomerLoyaltyPointsEntries.Add(new CustomerLoyaltyPointsEntry(
                     order.CustomerId, earnedPoints, LoyaltyPointsReason.EarnedFromOrder, order.Id, _dateTimeProvider.UtcNow));
+            }
+
+            if (delivery is not null)
+            {
+                DeliveryCash.LogClosing(_context, delivery, delivery.ClosedByUserId!.Value, delivery.ClosedAtUtc!.Value);
             }
 
             await _context.SaveChangesAsync(ct);
@@ -218,6 +267,11 @@ public sealed class CompleteOrderHandler
                     .AnyAsync(o => o.Id == order.Id && o.Status == OrderStatus.Completed, cancellationToken);
                 return completed ? saleResult : Result.Failure<CompleteSaleResponse>(closed.Error!);
             }
+        }
+
+        if (delivery is not null)
+        {
+            await DeliveryCash.NotifyShortageAsync(_context, _notificationDispatcher, delivery, cancellationToken);
         }
 
         await _pushNotifier.NotifyOrderStatusChangedAsync(

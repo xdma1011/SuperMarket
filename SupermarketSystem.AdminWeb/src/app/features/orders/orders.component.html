@@ -42,9 +42,14 @@
               }
             </td>
             <td>
-              <span class="status-chip" [class.inactive]="o.status === 4">{{ statusLabel(o.status) }}</span>
+              <span class="status-chip" [class.inactive]="o.status === 4">{{ orderStatus(o) }}</span>
             </td>
-            <td>{{ o.driverName || '—' }}</td>
+            <td>
+              {{ o.driverName || '—' }}
+              @if (o.delivery) {
+                <small class="coupon-note">معه فكة {{ o.delivery.changeFloat | number: '1.3-3' }}</small>
+              }
+            </td>
             <td>{{ o.deliveryNote || '—' }}</td>
             <td class="mono">{{ o.createdAtUtc | date: 'yyyy-MM-dd HH:mm' }}</td>
             <td>
@@ -52,7 +57,10 @@
                 <button type="button" class="link-btn" [disabled]="processingId() === o.id" (click)="accept(o)">قبول</button>
                 <button type="button" class="link-btn danger" [disabled]="processingId() === o.id" (click)="openRejectModal(o)">رفض</button>
               }
-              @if (o.status === 2) {
+              @if (o.status === 2 && o.delivery) {
+                <button type="button" class="link-btn" [disabled]="processingId() === o.id" (click)="openCompleteModal(o)">استلمت من السائق</button>
+              }
+              @if (o.status === 2 && !o.delivery) {
                 <button type="button" class="link-btn" [disabled]="processingId() === o.id" (click)="openAssignDriverModal(o)">{{ o.driverName ? 'تغيير السائق' : 'إسناد سائق' }}</button>
                 <button type="button" class="link-btn" [disabled]="processingId() === o.id" (click)="openCompleteModal(o)">إكمال (تم التسليم)</button>
                 <button type="button" class="link-btn danger" [disabled]="processingId() === o.id" (click)="openRejectModal(o)">رفض</button>
@@ -110,7 +118,13 @@
         <label class="field">
           <span>المبلغ المستلَم</span>
           <input type="number" min="0" step="0.001" [(ngModel)]="completeAmount" />
-          @if (targetOrder?.couponCode) {
+          @if (targetOrder?.delivery; as d) {
+            <small class="coupon-note">
+              حق الطلب بس. خُد من {{ d.driverName }} كمان الفكة اللي معه: {{ d.changeFloat | number: '1.3-3' }} د.أ.
+              لو سلّم ناقص، سجّلها من شاشة الكاشير مش من هون.
+            </small>
+          }
+          @if (targetOrder?.couponCode && !targetOrder?.delivery) {
             <small class="coupon-note">
               بعد كوبون <span dir="ltr">{{ targetOrder?.couponCode }}</span> (تقديري) - الخصم الفعلي بينحسب على أسعار هلق،
               فلو المبلغ ما طابق السيرفر بيقلك المبلغ الصح.

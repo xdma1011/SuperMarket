@@ -8,6 +8,7 @@ using SupermarketSystem.Application.Sales.ChangePaymentMethod;
 using SupermarketSystem.Domain.Audit;
 using SupermarketSystem.Domain.CashManagement;
 using SupermarketSystem.Domain.Notifications;
+using SupermarketSystem.Domain.Ordering;
 using SupermarketSystem.Domain.Payments;
 using SupermarketSystem.Domain.Sales;
 
@@ -94,9 +95,17 @@ internal static class ShiftWatchSummary
             .GroupBy(c => c.Cart.CartId).Select(g => g.Last())
             .Select(c => (c.Cart, UserId: c.Cart.CashierUserId ?? c.UserId)).ToList();
 
+        // الوضع هلق مش بس هالوردية: مصاري برّا المحل لحد ما ترجع.
+        var outside = await context.OrderDeliveries.AsNoTracking()
+            .Where(d => d.BranchId == branchId && d.Status == OrderDeliveryStatus.Out).OrderBy(d => d.DispatchedAtUtc).ToListAsync(cancellationToken);
+        var shortages = await context.OrderDeliveries.AsNoTracking()
+            .Where(d => d.BranchId == branchId && d.Status != OrderDeliveryStatus.Out && d.ExpectedCash - d.ReceivedCash - d.RepaidAmount > 0)
+            .OrderBy(d => d.ClosedAtUtc).ToListAsync(cancellationToken);
+
         var userIds = debts.Select(d => d.CreatedByUserId).Concat(invoiceDiscounts.Select(d => d.CreatedByUserId)).Concat(lineDiscounts.Select(d => d.CreatedByUserId))
             .Concat(cards.Select(c => c.UserId)).Concat(drawerOpens.Select(o => o.UserId)).Concat(supplierCash.Select(c => c.UserId))
             .Concat(methodChanges.Select(m => m.ReversedByUserId)).Concat(heldCarts.Select(h => h.UserId))
+            .Concat(outside.Select(d => (Guid?)d.DispatchedByUserId)).Concat(shortages.Select(d => d.ClosedByUserId))
             .Concat(otherNames.SelectMany(o => new[] { o.Seller, o.Sender }))
             .OfType<Guid>().Distinct().ToList();
         var names = await context.Users.IgnoreQueryFilters().AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
@@ -138,6 +147,10 @@ internal static class ShiftWatchSummary
         Section("فواتير ضلت معلّقة لآخر الوردية:", heldCarts.Where(h => h.Cart.Outcome == HeldCartOutcome.LeftAtClosing).Select(Cart));
         Section("تغيير طريقة الدفع:", methodChanges.Select(m =>
             $"{Name(m.ReversedByUserId)}: {Money(m.Amount)} {m.ReversedReason![ChangePaymentMethodHandler.ReasonPrefix.Length..]} - {m.InvoiceNumber}"));
+        Section("طلبات لسا مع السائق وقت التقفيل (الفكة طالعة من الصندوق):", outside.Select(d =>
+            $"{d.DriverName}: طلب بـ{Money(d.AmountDue)}، وفكة {Money(d.ChangeFloat)} سجّلها {Name(d.DispatchedByUserId)}"));
+        Section("نقص على السائقين ما انسدّ:", shortages.Select(d =>
+            $"{d.DriverName}: {Money(d.Shortage - d.RepaidAmount)} - استلم منه {Name(d.ClosedByUserId)}"));
         var suspicious = lines.Count > 0;
 
         Section("طابقها مع كشف البنك (كاش مسجّل فيزا ما بيبين بالصندوق):", cards.GroupBy(c => (c.UserId, c.Name))

@@ -24,6 +24,8 @@ interface OrderListItemDto {
   /** كوبون خصم الزبون (29/9/2026) - الخصم تقديري لحد التسليم (بينحسب فعليًا على أسعار لحظتها). */
   couponCode?: string | null;
   estimatedCouponDiscount?: number;
+  /** مع سائق هلق: المصاري والفكة معه لحد ما يستلمها الكاشير. */
+  delivery?: { driverName: string; changeFloat: number; amountDue: number; reportedAtUtc: string | null; reportedPaymentMethodId: string | null } | null;
 }
 
 interface DriverDto {
@@ -103,6 +105,11 @@ export class OrdersComponent implements OnInit {
     }
   }
 
+  orderStatus(order: OrderListItemDto): string {
+    if (!order.delivery) return this.statusLabel(order.status);
+    return order.delivery.reportedAtUtc ? 'سلّمه، والمصاري معه' : 'مع السائق';
+  }
+
   statusLabel(status: number): string {
     switch (status) {
       case 1: return 'بانتظار القبول';
@@ -168,6 +175,8 @@ export class OrdersComponent implements OnInit {
     // الكوبون بينطبق بالسيرفر وقت التسليم - المبلغ المتوقع = المجموع ناقص الخصم التقديري.
     this.completeAmount = Math.round((order.estimatedTotal - (order.estimatedCouponDiscount ?? 0)) * 1000) / 1000;
     this.expectedAmount = this.completeAmount;
+    const reported = order.delivery?.reportedPaymentMethodId;
+    if (reported) this.completePaymentMethodId = reported;
     this.completeModalOpen.set(true);
   }
 

@@ -21,7 +21,9 @@ public sealed record OrderListItemDto(
     Guid? DriverId,
     string? DriverName,
     string? CouponCode = null,
-    decimal EstimatedCouponDiscount = 0m);
+    decimal EstimatedCouponDiscount = 0m,
+    // مع سائق هلق (28/12/2026). null = بالمحل، أو طلع من صفحة قديمة بإسناد بس.
+    Deliveries.OrderDeliveryDto? Delivery = null);
 
 /// <summary>كوبون كل طلب بالقائمة (29/9/2026) - الخصم الفعلي بعد التسليم أو التقديري قبله؛ المرجوع مع الرفض ما بيبين.</summary>
 internal static class OrderCouponInfo
@@ -106,6 +108,11 @@ public sealed class GetPendingOrdersHandler
                 driver == null ? null : driver.FullName))
             .ToListAsync(cancellationToken);
         items = await OrderCouponInfo.AttachAsync(_context, items, _dateTimeProvider.UtcNow, cancellationToken);
+        var ids = items.Select(i => i.Id).ToList();
+        var deliveries = (await _context.OrderDeliveries.AsNoTracking()
+                .Where(d => ids.Contains(d.OrderId) && d.Status == OrderDeliveryStatus.Out).ToListAsync(cancellationToken))
+            .ToDictionary(d => d.OrderId, Deliveries.OrderDeliveryDto.From);
+        items = items.Select(i => deliveries.TryGetValue(i.Id, out var d) ? i with { Delivery = d, DriverName = d.DriverName } : i).ToList();
 
         return new PagedResult<OrderListItemDto>(items, totalCount, paging.PageNumber, paging.PageSize);
     }

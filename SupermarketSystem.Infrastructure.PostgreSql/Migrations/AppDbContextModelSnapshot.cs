@@ -3090,6 +3090,99 @@ namespace SupermarketSystem.Infrastructure.PostgreSql.Migrations
                     b.ToTable("Orders", (string)null);
                 });
 
+            modelBuilder.Entity("SupermarketSystem.Domain.Ordering.OrderDelivery", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AppliedPromotions")
+                        .HasColumnType("text")
+                        .UseCollation("case_insensitive");
+
+                    b.Property<Guid>("BranchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("CatalogVersion")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("ChangeFloat")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("ClientRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("CouponDiscount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTime>("DispatchedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid>("DispatchedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DriverId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DriverName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .UseCollation("case_insensitive");
+
+                    b.Property<decimal>("ExpectedCash")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("GoodsTotal")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("ReceivedCash")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("RepaidAmount")
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<DateTime?>("ReportedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid?>("ReportedPaymentMethodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Status")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientRequestId")
+                        .IsUnique();
+
+                    b.HasIndex("ClosedByUserId");
+
+                    b.HasIndex("DispatchedByUserId");
+
+                    b.HasIndex("DriverId");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 1");
+
+                    b.HasIndex("BranchId", "ClosedAtUtc");
+
+                    b.HasIndex("BranchId", "Status", "DispatchedAtUtc");
+
+                    b.ToTable("OrderDeliveries", (string)null);
+                });
+
             modelBuilder.Entity("SupermarketSystem.Domain.Ordering.OrderItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5807,6 +5900,37 @@ namespace SupermarketSystem.Infrastructure.PostgreSql.Migrations
                         .WithMany()
                         .HasForeignKey("ResultingSaleInvoiceId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SupermarketSystem.Domain.Ordering.OrderDelivery", b =>
+                {
+                    b.HasOne("SupermarketSystem.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SupermarketSystem.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ClosedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SupermarketSystem.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("DispatchedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SupermarketSystem.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("DriverId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SupermarketSystem.Domain.Ordering.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SupermarketSystem.Domain.Ordering.OrderItem", b =>

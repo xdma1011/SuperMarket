@@ -727,6 +727,28 @@ void main() {
     });
   }
 
+  testWidgets('تقفيل والسائق برّا: تحذير باسمه وكم معه، والتراجع ما بيقفّل', (t) async {
+    server.extra['/orders/driver-shortages'] = (_) => reply([]);
+    server.extra['/orders'] = (_) => reply({'items': [
+          {'id': 'o1', 'customerName': 'س', 'status': 2, 'itemCount': 1, 'createdAtUtc': '2026-12-25T09:50:00', 'estimatedTotal': 20, 'delivery': {'driverName': 'خالد', 'amountDue': 20, 'changeFloat': 10}}
+        ]});
+    server.extra['/cash-closings'] = (_) => reply({'countedCash': 5});
+    await open(t);
+    await t.tap(find.text('التقفيل'));
+    await t.pump(const Duration(milliseconds: 400));
+    await count(t, {'coins': '5'});
+    await pressClose(t);
+    expect(find.textContaining('خالد: لازم يرجّع 30.000'), findsOneWidget);
+    await t.tap(find.byKey(const Key('dialogNo')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(server.bodies['/cash-closings'], isNull);
+    await pressClose(t);
+    await t.tap(find.byKey(const Key('dialogYes')));
+    await t.pump(const Duration(milliseconds: 600));
+    expect(server.bodies['/cash-closings'], hasLength(1));
+    await close(t);
+  });
+
   testWidgets('تقفيل: فرق كبير بيطلب إعادة العدّ مرة وحدة، والخانات بتضل', (t) async {
     server.extra['/cash-closings'] = (request) {
       final r = jsonDecode(request.body);

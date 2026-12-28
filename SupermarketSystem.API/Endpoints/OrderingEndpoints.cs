@@ -12,6 +12,7 @@ using SupermarketSystem.Application.Ordering.GetPendingOrders;
 using SupermarketSystem.Application.Ordering.PlaceOrder;
 using SupermarketSystem.Application.Ordering.RateOrder;
 using SupermarketSystem.Application.Ordering.RejectOrder;
+using SupermarketSystem.Application.Ordering.Deliveries;
 using SupermarketSystem.Domain.Ordering;
 
 namespace SupermarketSystem.API.Endpoints;
@@ -161,7 +162,7 @@ public static class OrderingEndpoints
             CompleteOrderHandler handler,
             CancellationToken cancellationToken) =>
         {
-            var command = new CompleteOrderCommand(orderId, request.Payments, request.ClientRequestId);
+            var command = new CompleteOrderCommand(orderId, request.Payments, request.ClientRequestId, request.ReceivedCash);
             var result = await handler.HandleAsync(command, cancellationToken);
             return result.ToHttpResult(response => Results.Created($"/api/v1/sales/{response.SaleInvoiceId}", response));
         })
@@ -187,6 +188,63 @@ public static class OrderingEndpoints
         .ProducesProblem(StatusCodes.Status404NotFound)
         .ProducesProblem(StatusCodes.Status409Conflict);
 
+        cashierGroup.MapPost("/{orderId:guid}/dispatch", async (
+            Guid orderId,
+            DispatchOrderRequest request,
+            DispatchOrderHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await handler.HandleAsync(
+                new DispatchOrderCommand(orderId, request.DriverId, request.DriverName, request.ChangeFloat, request.ClientRequestId), cancellationToken);
+            return result.ToHttpResult();
+        })
+        .WithName("DispatchOrder")
+        .WithSummary("طلع مع السائق: الفكة بتطلع من الصندوق، والطلب بيضل مفتوح لحد ما يرجع.")
+        .Produces<OrderDeliveryDto>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
+        cashierGroup.MapPost("/{orderId:guid}/return-delivery", async (
+            Guid orderId,
+            ReturnDeliveryRequest request,
+            ReturnDeliveryHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await handler.HandleAsync(new ReturnDeliveryCommand(orderId, request.ReceivedCash), cancellationToken);
+            return result.ToHttpResult();
+        })
+        .WithName("ReturnDelivery")
+        .WithSummary("السائق رجع بلا تسليم: الفكة بترجع للصندوق، والطلب بيضل مقبول.")
+        .Produces<ReturnDeliveryResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
+        cashierGroup.MapGet("/driver-shortages", async (
+            Guid? branchId,
+            GetDriverShortagesHandler handler,
+            CancellationToken cancellationToken) => Results.Ok(await handler.HandleAsync(branchId, cancellationToken)))
+        .WithName("GetDriverShortages")
+        .WithSummary("السائقين اللي سلّموا ناقص ولسا ما سدّوا.")
+        .Produces<IReadOnlyList<DriverShortageDto>>(StatusCodes.Status200OK);
+
+        cashierGroup.MapPost("/driver-shortages/{deliveryId:guid}/repay", async (
+            Guid deliveryId,
+            RepayDriverShortageRequest request,
+            RepayDriverShortageHandler handler,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await handler.HandleAsync(new RepayDriverShortageCommand(deliveryId, request.Amount, request.Remaining), cancellationToken);
+            return result.ToHttpResult();
+        })
+        .WithName("RepayDriverShortage")
+        .WithSummary("السائق سدّ نقص عليه: الكاش بيدخل الصندوق.")
+        .Produces(StatusCodes.Status204NoContent)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status404NotFound)
+        .ProducesProblem(StatusCodes.Status409Conflict);
+
         cashierGroup.MapGet("/drivers", async (
             GetDriversHandler handler,
             CancellationToken cancellationToken) =>
@@ -208,7 +266,13 @@ public static class OrderingEndpoints
     public sealed record RejectOrderRequest(string Reason);
 
     public sealed record CompleteOrderRequest(
-        IReadOnlyList<Application.Ordering.CompleteOrder.CompleteOrderPaymentDto> Payments, Guid ClientRequestId);
+        IReadOnlyList<Application.Ordering.CompleteOrder.CompleteOrderPaymentDto> Payments, Guid ClientRequestId, decimal? ReceivedCash = null);
+
+    public sealed record DispatchOrderRequest(Guid? DriverId, string? DriverName, decimal ChangeFloat, Guid ClientRequestId);
+
+    public sealed record ReturnDeliveryRequest(decimal ReceivedCash);
+
+    public sealed record RepayDriverShortageRequest(decimal Amount, decimal Remaining);
 
     public sealed record RateOrderRequest(int Rating, string? Comment);
 

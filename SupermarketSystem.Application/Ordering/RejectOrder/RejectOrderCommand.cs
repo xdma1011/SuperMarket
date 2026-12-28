@@ -46,6 +46,11 @@ public sealed class RejectOrderHandler
             return Result.Failure(Error.Conflict("Order.AlreadySold", "هالطلب انسجّلت فاتورته - كمّله (أو ألغِ الفاتورة من المبيعات) بدل ما ترفضه."));
         }
 
+        if (await Deliveries.DeliveryCash.OpenAsync(_context, order.Id, cancellationToken) is { } outside)
+        {
+            return Result.Failure(Error.Conflict("Delivery.AlreadyOut", $"الطلب مع {outside.DriverName}. سجّل رجوعه بلا تسليم أول، وبعدها ارفضه."));
+        }
+
         var userId = _currentUser.UserId
             ?? throw new InvalidOperationException("لا يمكن رفض طلب بلا هوية مستخدم مصادَق عليها.");
 
