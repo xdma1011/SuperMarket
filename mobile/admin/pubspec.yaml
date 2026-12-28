@@ -14,6 +14,8 @@ dependencies:
   # تنبيه خطير والتطبيق مسكّر (alert_watch.dart). 22 مش 23: النسخة 23 بدها أدوات بناء أندرويد أحدث من اللي بالمشروع.
   flutter_local_notifications: ^22.3.3
   workmanager: ^0.10.11
+  # مسح باركود الرف بالكاميرا (shelf_scan_page.dart). القارئ جوّا التطبيق، فبيشتغل بلا خدمات غوغل ولا نت.
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:

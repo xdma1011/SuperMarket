@@ -27,7 +27,8 @@ void main() {
     if (p == '/reports/products/consumption-levels') return {'items': [{'productId': '1', 'quantitySold': 6}, {'productId': '2', 'quantitySold': 0}]};
     if (p == '/products/1/units') return [{'unitName': 'حبة', 'conversionFactorToBase': 1}, {'unitName': 'كرتونة', 'conversionFactorToBase': 12}];
     if (p.endsWith('/units')) return [{'unitName': 'حبة', 'conversionFactorToBase': 1}];
-    if (p == '/products/by-barcode/6251234') return {'productId': '2'};
+    if (p == '/products/by-barcode/6251234' || p == '/products/by-barcode/0123456789012') return {'productId': '2', 'productName': 'جبنة بيضا'};
+    if (p == '/products/by-barcode/999') return {'productId': '9', 'productName': 'طحينية'};
     return null;
   }
 
@@ -38,7 +39,8 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({'session': jsonEncode({'accessToken': 't', 'refreshToken': 'r', 'userId': 'u', 'fullName': 'م', 'branchId': 'b1'})});
   });
 
-  Future<void> open(WidgetTester t, {double text = 1}) async {
+  ValueChanged<String>? camera;
+  Future<void> open(WidgetTester t, {double text = 1, bool scan = false}) async {
     t.view
       ..physicalSize = const Size(360, 740)
       ..devicePixelRatio = 1;
@@ -54,7 +56,10 @@ void main() {
           return http.Response.bytes(utf8.encode(jsonEncode(a ?? {'detail': 'مش موجود'})), a == null ? 404 : 200);
         }));
     await t.runAsync(api.restore);
-    await t.pumpWidget(SpktApp(title: 'x', home: ShelfCheckPage(api: api, branchId: 'b1', clock: ShopClock.fromJson({'localNow': '2027-01-01T10:00:00', 'currentOffsetMinutes': 180}), random: Random(1))));
+    await t.pumpWidget(SpktApp(title: 'x', home: ShelfCheckPage(api: api, branchId: 'b1', clock: ShopClock.fromJson({'localNow': '2027-01-01T10:00:00', 'currentOffsetMinutes': 180}), random: Random(1), scan: scan, camera: (onCode) {
+      camera = onCode;
+      return const ColoredBox(color: Colors.grey);
+    })));
     await t.pumpAndSettle();
   }
 
@@ -112,5 +117,49 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('الرقم سالب'), findsOneWidget);
     expect(find.byKey(const Key('shelfOk')), findsNothing);
+  });
+
+  testWidgets('ماشي جنب الرف: مسح بيفتح العدّ فورًا، وبعد الحفظ الكاميرا جاهزة للي بعده', (t) async {
+    await open(t, scan: true);
+    expect(find.text('امسح باركود الصنف'), findsOneWidget, reason: 'زر الرئيسية بيفتح الكاميرا مباشرة');
+    camera!('6251234');
+    camera!('6251234'); // الكاميرا بتقرا نفس العلبة كذا مرة بالثانية
+    await t.pumpAndSettle();
+    expect(asked.where((r) => r.url.path.contains('by-barcode')), hasLength(1));
+    expect(find.text('جبنة بيضا'), findsOneWidget);
+    expect(find.text('7.5'), findsOneWidget);
+    camera!('999'); // إشي تاني مر قدامها وهو عم يعدّ
+    await t.pumpAndSettle();
+    expect(find.text('جبنة بيضا'), findsOneWidget);
+    await t.tap(find.byKey(const Key('shelfOk')));
+    await t.pumpAndSettle();
+    camera!('6251234'); // لسا قدام الكاميرا: ما بينفتح لحاله
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('shelfOk')), findsNothing);
+
+    // معرّف بس ما دخل المخزون أبدًا: المتوقع صفر، وبينكتب اللي لقاه.
+    camera!('999');
+    await t.pumpAndSettle();
+    expect(find.text('طحينية'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('countPieces')), '4');
+    await t.pumpAndSettle();
+    expect(find.text('زايد 4 حبة'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const Key('shelfSave')));
+    await t.tap(find.byKey(const Key('shelfSave')));
+    await t.pumpAndSettle();
+
+    camera!('55501');
+    await t.pumpAndSettle();
+    expect(find.textContaining('55501 مش معرّف'), findsOneWidget);
+    camera!('123456789012'); // UPC انحفظ بصفر بالأول
+    await t.pumpAndSettle();
+    expect(find.text('جبنة بيضا'), findsOneWidget);
+    Navigator.of(t.element(find.byKey(const Key('shelfOk')))).pop();
+    await t.pumpAndSettle();
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('زايد 4 حبة'), 150, scrollable: find.byType(Scrollable).last);
+    expect(find.text('مطابق'), findsOneWidget);
+    expect(asked.where((r) => r.method != 'GET'), isEmpty);
   });
 }

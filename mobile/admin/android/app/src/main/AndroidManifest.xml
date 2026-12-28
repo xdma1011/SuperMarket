@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- تلفون أو تابلت بلا كاميرا بيضل بيثبّت التطبيق. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- http لازم لسيرفر على شبكة المحل. الإنترنت بلا https مرفوض بـ parseServerAddress. -->
     <application
         android:label="إدارة المحل"

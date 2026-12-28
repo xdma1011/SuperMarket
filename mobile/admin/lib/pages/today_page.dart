@@ -65,7 +65,12 @@ class TodayPage extends StatelessWidget {
               leading: const IconTile(Icons.inventory_2_outlined),
               title: const Text('فحص الرف', style: TextStyle(fontWeight: FontWeight.w700)),
               subtitle: const Text('كم لازم يكون من أي صنف هلق، وعدّه وإنت واقف', style: TextStyle(fontSize: 13)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: IconButton.filled(
+                key: const Key('shelfScan'),
+                tooltip: 'امسح باركود وعدّ',
+                icon: const Icon(Icons.qr_code_scanner, color: Colors.white),
+                onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ShelfCheckPage(api: api, branchId: branchId, clock: clock, scan: true))),
+              ),
               onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ShelfCheckPage(api: api, branchId: branchId, clock: clock))),
             ),
           ),

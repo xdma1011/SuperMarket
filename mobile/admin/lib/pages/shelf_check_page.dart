@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:spkt_core/spkt_core.dart';
 
 import '../shop_clock.dart';
+import 'shelf_scan_page.dart';
 
 /// فحص الرف: كم لازم يكون من الصنف هلق، والمدير بيعدّ وهو واقف. **ما بيلمس المخزون أبدًا** (ممكن في كرتونة ما انتبه عليها):
 /// النتيجة ملاحظة على هالتلفون بس، والتعديل الحقيقي من الجرد بلوحة الإدارة.
@@ -13,7 +14,11 @@ class ShelfCheckPage extends StatefulWidget {
   final String branchId;
   final ShopClock clock;
   final Random? random;
-  const ShelfCheckPage({super.key, required this.api, required this.branchId, required this.clock, this.random});
+
+  /// بيفتح الكاميرا فورًا (زر المسح بصفحة "اليوم").
+  final bool scan;
+  final Widget Function(ValueChanged<String> onCode)? camera;
+  const ShelfCheckPage({super.key, required this.api, required this.branchId, required this.clock, this.random, this.scan = false, this.camera});
   @override
   State<ShelfCheckPage> createState() => _ShelfCheckPageState();
 }
@@ -36,6 +41,7 @@ class _ShelfCheckPageState extends State<ShelfCheckPage> {
     _notes.read().then((v) {
       if (mounted) setState(() => _saved = v);
     });
+    if (widget.scan) WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
   }
 
   @override
@@ -73,22 +79,46 @@ class _ShelfCheckPageState extends State<ShelfCheckPage> {
     final code = _query;
     _typing = Timer(const Duration(milliseconds: 400), () async {
       try {
-        final p = await widget.api.get('/products/by-barcode/$code');
-        if (mounted && _query == code) setState(() => _barcodeProduct = p['productId']);
+        final p = await _byBarcode(code);
+        if (mounted && _query == code) setState(() => _barcodeProduct = p?['productId']);
       } on ApiException catch (e) {
-        debugPrint('barcode: $e'); // مش موجود = "ما لقينا صنف"
+        debugPrint('barcode: $e');
       }
     });
   }
+
+  /// null = مش معرّف. الكاميرا بتقرا UPC بـ12 رقم، وقارئ الكاشير ممكن سجّله بصفر بالأول (أو العكس).
+  Future<Json?> _byBarcode(String code) async {
+    for (final c in [code, if (RegExp(r'^\d{12}$').hasMatch(code)) '0$code', if (RegExp(r'^0\d{12}$').hasMatch(code)) code.substring(1)]) {
+      try {
+        return await widget.api.get('/products/by-barcode/${Uri.encodeComponent(c)}');
+      } on ApiException catch (e) {
+        if (e.status != 404) rethrow;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _scan() => Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+          builder: (_) => ShelfScanPage(
+              camera: widget.camera,
+              onCode: (context, code) async {
+                final p = await _byBarcode(code);
+                if (p == null) return 'الباركود $code مش معرّف على ولا صنف. دوّر عليه بالاسم.';
+                if (context.mounted) await _open(p, context);
+                return null;
+              })));
 
   List<Json> _found(List<Json> stock) {
     final words = _query.split(RegExp(r'\s+'));
     return [for (final s in stock) if (s['productId'] == _barcodeProduct || words.every((w) => (s['fold'] as String).contains(w))) s];
   }
 
-  Future<void> _open(Json item) async {
+  Future<void> _open(Json item, [BuildContext? over]) async {
     final note = await showModalBottomSheet<Json>(
-      context: context,
+      context: over ?? context,
       showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,
@@ -112,14 +142,14 @@ class _ShelfCheckPageState extends State<ShelfCheckPage> {
       _sold(widget.clock.todayStartUtc, 100, name),
     ]);
     final now = (d[0]['items'] as List).where((i) => i['productId'] == id).firstOrNull ?? (await _stock()).where((i) => i['productId'] == id).firstOrNull;
-    if (now == null) throw const ApiException(404, 'الصنف ما عاد موجود بهالفرع.');
     final bigger = [for (final u in d[1] as List) if (Dec.json(u['conversionFactorToBase']) > Dec.one) u]
       ..sort((a, b) => Dec.json(b['conversionFactorToBase']).compareTo(Dec.json(a['conversionFactorToBase'])));
     return _Live(
       id: id,
       name: name,
-      unit: now['baseUnitName'],
-      quantity: Dec.json(now['quantityOnHand']),
+      // معرّف بس ما دخل المخزون أبدًا: المتوقع صفر، وإذا هو على الرف فهاي بحد ذاتها معلومة.
+      unit: now?['baseUnitName'] ?? (d[1] as List).where((u) => Dec.json(u['conversionFactorToBase']) == Dec.one).firstOrNull?['unitName'] ?? '',
+      quantity: Dec.json(now?['quantityOnHand']),
       soldToday: Dec.json((d[2]['items'] as List).where((i) => i['productId'] == id).firstOrNull?['quantitySold']),
       pack: bigger.isEmpty ? null : bigger.first['unitName'],
       packSize: bigger.isEmpty ? Dec.one : Dec.json(bigger.first['conversionFactorToBase']),
@@ -149,12 +179,18 @@ class _ShelfCheckPageState extends State<ShelfCheckPage> {
   Widget _content(List<Json> stock, List<dynamic> top) {
     final found = _query.isEmpty ? const <Json>[] : _found(stock);
     return page([
+      FilledButton.icon(
+          key: const Key('scan'),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
+          onPressed: _scan,
+          icon: const Icon(Icons.qr_code_scanner, size: 28),
+          label: const Text('امسح باركود وعدّ')),
       TextField(
         key: const Key('shelfSearch'),
         controller: _search,
         onChanged: _typed,
         decoration: InputDecoration(
-          hintText: 'اسم الصنف أو الباركود',
+          hintText: 'أو اكتب اسم الصنف أو الباركود',
           prefixIcon: const Icon(Icons.search),
           suffixIcon: _search.text.isEmpty
               ? null
