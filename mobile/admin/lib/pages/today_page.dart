@@ -3,6 +3,7 @@ import 'package:spkt_core/spkt_core.dart';
 
 import '../shop_clock.dart';
 import 'closings_page.dart';
+import 'shelf_check_page.dart';
 import 'watch_page.dart';
 
 class TodayPage extends StatelessWidget {
@@ -56,6 +57,18 @@ class TodayPage extends StatelessWidget {
           if (critical > 0) _criticalCard(),
           const SectionTitle('رقابة اليوم'),
           _watchGrid(context, counts, today, tomorrow),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              key: const Key('shelfCheck'),
+              leading: const IconTile(Icons.inventory_2_outlined),
+              title: const Text('فحص الرف', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('كم لازم يكون من أي صنف هلق، وعدّه وإنت واقف', style: TextStyle(fontSize: 13)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ShelfCheckPage(api: api, branchId: branchId, clock: clock))),
+            ),
+          ),
           const SectionTitle('آخر 7 أيام'),
           Panel(child: DayBars(bars)),
           SectionTitle('شهر ${monthName(clock.localNow.month)}'),
