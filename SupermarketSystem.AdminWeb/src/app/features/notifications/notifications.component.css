@@ -85,3 +85,5 @@
   font-size: 0.8rem;
   color: var(--ink-2);
 }
+
+.notif-card.nested { margin-inline-start: 28px; }

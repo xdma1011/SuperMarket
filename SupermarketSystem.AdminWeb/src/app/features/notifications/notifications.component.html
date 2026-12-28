@@ -46,8 +46,30 @@
 }
 
 <div class="notif-list">
-  @for (n of notifications(); track n.id) {
-    <div class="notif-card" [class.unread]="n.status !== 'Read'" [class.critical]="n.severity === 'Critical'"
+  @for (row of rows(); track row.id) {
+    @if (row.group; as g) {
+      <div class="notif-card unread group clickable" [class.critical]="g.items[0].severity === 'Critical'" role="button" tabindex="0"
+           [attr.aria-expanded]="openGroups().has(g.key)" (click)="toggleGroup(g.key)" (keydown.enter)="toggleGroup(g.key)">
+        <div class="notif-dot unread"></div>
+        <div class="notif-body">
+          <div class="notif-title-row">
+            <span class="notif-title">
+              <span [class]="'severity-chip ' + g.items[0].severity.toLowerCase()">{{ severityLabels[g.items[0].severity] }}</span>
+              {{ g.kind }}: {{ g.items.length }} تنبيه
+            </span>
+            <span class="notif-time">{{ g.items[0].createdAtUtc | date: 'yyyy-MM-dd HH:mm' }}</span>
+          </div>
+          <div class="notif-actions">
+            <span class="notif-link">{{ openGroups().has(g.key) ? 'اطويهم' : 'اعرضهم' }}</span>
+            @if (canMarkRead()) {
+              <button type="button" class="btn-link" (click)="markGroupRead(g.items, $event)">راجعتهم كلهم ✓</button>
+            }
+          </div>
+        </div>
+      </div>
+    }
+    @if (row.item; as n) {
+    <div class="notif-card" [class.nested]="row.nested" [class.unread]="n.status !== 'Read'" [class.critical]="n.severity === 'Critical'"
          [class.clickable]="!!n.linkRoute" (click)="open(n)" role="button" tabindex="0" (keydown.enter)="open(n)">
       <div class="notif-dot" [class.unread]="n.status !== 'Read'"></div>
       <div class="notif-body">
@@ -72,6 +94,7 @@
         </div>
       </div>
     </div>
+    }
   }
 
   @if (!loading() && notifications().length === 0) {

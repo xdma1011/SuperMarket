@@ -173,6 +173,7 @@
       <div class="data-panel">
         <div class="panel-head">
           <h2>كشف {{ st.month }}/{{ st.year }} - صافي الربح <span class="money-strong" [class.negative]="st.netProfit < 0">{{ st.netProfit | number: '1.3-3' }}</span> د.أ</h2>
+          <app-export-buttons [build]="statementExport"></app-export-buttons>
         </div>
         @if (st.staleSinceUtc) {
           <div class="alert-banner warn">

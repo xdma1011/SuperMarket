@@ -177,4 +177,23 @@ describe('NotificationsComponent', () => {
 
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('قرأه مساعد الأدمن');
   });
+
+  it('4 تنبيهات أو أكثر من نفس النوع بتنطوي ببطاقة، والمختلف بيضل لحاله، و"راجعتهم" بتعلّمهم بس', async () => {
+    listItems = [
+      ...[1, 2, 3, 4].map(i => item({ id: `r${i}`, title: `مراجعة مطلوبة — فاتورة ${i}`, severity: 'Warning' })),
+      item({ id: 'x', title: 'سحب شريك — 50', severity: 'Warning' }), item({ id: 'old', title: 'مراجعة مطلوبة — فاتورة 9', severity: 'Warning', status: 'Read' })
+    ];
+    await component.load();
+    fixture.detectChanges();
+    const cards = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.notif-card')).map(c => c.textContent ?? '');
+    expect(cards().length).toBe(3);
+    expect(cards()[0]).toContain('مراجعة مطلوبة: 4 تنبيه');
+    component.toggleGroup(component.rows()[0].id);
+    fixture.detectChanges();
+    expect(cards().length).toBe(7);
+
+    apiClientSpy.post.and.returnValue(of({ marked: 4 }));
+    await component.markGroupRead(component.rows()[0].group!.items);
+    expect(apiClientSpy.post).toHaveBeenCalledWith(jasmine.anything(), NotificationsOperation.MarkManyRead, { notificationIds: ['r1', 'r2', 'r3', 'r4'] });
+  });
 });

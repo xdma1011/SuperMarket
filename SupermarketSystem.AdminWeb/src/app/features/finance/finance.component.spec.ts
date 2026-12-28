@@ -305,4 +305,23 @@ describe('FinanceComponent', () => {
       expect(component.expenseTypeLabel({ category: 'Water' } as never)).toBe('ماء');
     });
   });
+
+  it('تصدير كشف الربح: البنود بإشارتها بتجمع لصافي الربح، والتقدير مكتوب على الورقة', async () => {
+    expect(await component.statementExport()).toBe('اعرض الكشف أول.');
+    component.branches.set([{ id: 'b1', name: 'الرئيسي' }] as never);
+    component.statement.set({
+      branchId: 'b1', year: 2026, month: 9, totalSales: 1000, totalReturnedAmount: 100, netRevenue: 900, costOfGoodsSold: 500, itemsExcludedNoCostHistory: 0,
+      grossProfit: 400, totalExpenses: 150, expensesByCategory: [], expensesByType: [{ expenseTypeId: '1', typeName: 'إيجار', amount: 100 }, { expenseTypeId: '2', typeName: 'كهربا', amount: 50 }],
+      stocktakeSurplusValue: 5, stocktakeShortageValue: 20, stocktakeMovementsExcludedNoCostHistory: 1, wasteLossValue: 10, wasteMovementsExcludedNoCostHistory: 0,
+      complimentaryCostValue: 3, negativeStockCostCorrection: -2, estimatedCostItemsCount: 4, netProfit: 224
+    } as never);
+    const table = await component.statementExport();
+    if (typeof table === 'string') return fail(table);
+    const strong = new Set(table.strongRows);
+    const items = table.rows.filter((_, i) => !strong.has(i)).reduce((sum, r) => sum + (r[1] as number), 0);
+    expect(items).toBe(224);
+    expect(table.rows[table.rows.length - 1]).toEqual(['صافي ربح الشهر', 224]);
+    expect(table.details.join(' ')).toContain('4 بند بتكلفة تقديرية');
+    expect(table.details.join(' ')).toContain('1 بند بلا تكلفة معروفة');
+  });
 });

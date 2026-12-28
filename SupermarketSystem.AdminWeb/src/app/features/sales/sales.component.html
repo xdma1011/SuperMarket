@@ -4,6 +4,7 @@
     <h1>المبيعات والفواتير</h1>
     <span class="subtitle">كل فواتير البيع مع حالتها ومجموع المرتجعات عليها.</span>
   </div>
+  <div class="head-actions"><app-export-buttons [build]="invoicesExport"></app-export-buttons></div>
 </div>
 
 @if (summary(); as s) {

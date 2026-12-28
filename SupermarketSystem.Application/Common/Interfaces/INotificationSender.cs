@@ -16,6 +16,9 @@ public interface INotificationSender
 {
     NotificationChannel Channel { get; }
 
+    /// <summary>القناة إلها إعدادات؟ غير مفعّلة = ما بنخزّن إلها تنبيهات تستنى الملخّص.</summary>
+    Task<bool> IsConfiguredAsync(CancellationToken cancellationToken) => Task.FromResult(true);
+
     Task<(bool Success, string? ErrorMessage)> SendAsync(string title, string message, CancellationToken cancellationToken);
 }
 

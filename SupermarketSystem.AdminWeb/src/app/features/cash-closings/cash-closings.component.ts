@@ -5,6 +5,8 @@ import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
 import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { ExportButtonsComponent } from '../../shared/components/export-buttons/export-buttons.component';
+import { ReportTable } from '../../core/export/report-table';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { CashClosingsOperation, BranchesOperation, PaymentMethodsOperation } from '../../core/api/operations';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
@@ -84,7 +86,7 @@ interface CountedDetailRow {
 @Component({
   selector: 'app-cash-closings',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ExportButtonsComponent],
   templateUrl: './cash-closings.component.html',
   styleUrl: './cash-closings.component.css'
 })
@@ -178,6 +180,24 @@ export class CashClosingsComponent implements OnInit {
       this.loading.set(false);
     }
   }
+
+  /** كل التقفيلات بنفس فلتر الفرع. الكبسات بتبين بس للي بيشوف المتوقع (تقفيل أعمى). */
+  readonly closingsExport = async (): Promise<ReportTable | string> => {
+    const { items } = await firstValueFrom(allPages<PagedResult<CashClosingListItemDto>>(this.apiClient, ApiController.CashClosings, CashClosingsOperation.List,
+      { sortDirection: 'desc', branchId: this.filterBranchId || undefined }));
+    return {
+      title: 'تقفيلات الصندوق',
+      details: [`الفرع: ${this.branches().find(b => b.id === this.filterBranchId)?.name ?? 'كل الفروع'}`],
+      totals: [],
+      columns: [
+        { label: 'الفرع', type: 'text' }, { label: 'اليوم', type: 'text' }, { label: 'الوردية', type: 'text' }, { label: 'وقت التقفيل', type: 'text' },
+        { label: 'المتوقع', type: 'currency', sum: true }, { label: 'المعدود', type: 'currency', sum: true }, { label: 'الفرق', type: 'currency', sum: true },
+        { label: 'غير مفسَّر', type: 'currency', sum: true }
+      ],
+      rows: items.map(c => [c.branchName, c.businessDate, String(c.shiftNumber), this.businessTime.formatDateTime(c.closedAtUtc).replace(',', ''),
+        c.expectedCash ?? null, c.countedCash, c.variance ?? null, c.unexplainedVariance ?? null])
+    };
+  };
 
   onFilterBranchChange(): void {
     this.pageNumber.set(1);

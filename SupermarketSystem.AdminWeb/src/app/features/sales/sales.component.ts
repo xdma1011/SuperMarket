@@ -7,6 +7,9 @@ import { ApiClient } from '../../core/api/api-client.service';
 import { roundMoney } from '../../shared/utils/round-money';
 import { StableRequestId } from '../../core/api/stable-request-id';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { ExportButtonsComponent } from '../../shared/components/export-buttons/export-buttons.component';
+import { ReportTable } from '../../core/export/report-table';
+import { allPages } from '../../core/api/all-pages';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { SalesOperation, ReportsOperation, PaymentMethodsOperation } from '../../core/api/operations';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
@@ -61,6 +64,9 @@ interface GetSalesSummaryResponse {
   period: SalesSummaryPeriodDto;
 }
 
+/** 500 بكل طلب: فوق هيك ملف ما حدا بيقراه وسيرفر المحل بيتعب. */
+const MAX_EXPORT_INVOICES = 20_000;
+
 /**
  * أُعيد بناؤها بالكامل لتتصل بالباك إند الفعلي — كانت بيانات ثابتة
  * (mock) تعرض كاشير/عدد أصناف/طريقة دفع، حقول غير موجودة أصلًا بـ
@@ -71,7 +77,7 @@ interface GetSalesSummaryResponse {
 @Component({
   selector: 'app-sales',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ExportButtonsComponent],
   templateUrl: './sales.component.html',
   styleUrl: './sales.component.css'
 })
@@ -196,6 +202,45 @@ export class SalesComponent implements OnInit {
     }
   }
 
+  private filters() {
+    return {
+      search: this.searchQuery() || undefined,
+      // أيام كاملة بتوقيت المحل ("إلى" لآخر اليوم مش أوله).
+      fromUtc: this.fromDate ? this.businessTime.dayStartUtc(this.fromDate) : undefined,
+      toUtc: this.toDate ? this.businessTime.dayEndUtc(this.toDate) : undefined,
+      cashierUserId: this.cashierUserId || undefined,
+      paymentMethodId: this.filterPaymentMethodId || undefined
+    };
+  }
+
+  /** كل الفواتير بنفس الفلاتر الظاهرة. الملغاة بتبين بالجدول، بس برّا المجاميع. */
+  readonly invoicesExport = async (): Promise<ReportTable | string> => {
+    if (this.totalCount() > MAX_EXPORT_INVOICES) return `${this.totalCount()} فاتورة كتير لملف واحد. ضيّق الفترة (الحد ${MAX_EXPORT_INVOICES}).`;
+    const { items } = await firstValueFrom(allPages<PagedResult<SaleInvoiceListItemDto>>(this.apiClient, ApiController.Sales, SalesOperation.List, this.filters()));
+    const counted = items.filter(i => i.statusCode !== 2);
+    const sum = (pick: (i: SaleInvoiceListItemDto) => number) => roundMoney(counted.reduce((total, i) => total + pick(i), 0));
+    const day = (value: string) => value.split('-').reverse().join('/');
+    return {
+      title: 'فواتير البيع',
+      details: [
+        `الفترة: ${this.fromDate ? day(this.fromDate) : 'من البداية'} إلى ${this.toDate ? day(this.toDate) : 'اليوم'}`,
+        ...(this.cashierUserId ? [`الكاشير: ${this.cashiers().find(c => c.id === this.cashierUserId)?.name ?? '—'}`] : []),
+        ...(this.filterPaymentMethodId ? [`طريقة الدفع: ${this.paymentMethods().find(m => m.id === this.filterPaymentMethodId)?.name ?? '—'}`] : []),
+        ...(this.searchQuery() ? [`البحث: ${this.searchQuery()}`] : [])
+      ],
+      totals: [
+        { label: 'عدد الفواتير (بلا الملغاة)', value: counted.length, type: 'number' }, { label: 'الإجمالي', value: sum(i => i.totalAmount), type: 'currency' },
+        { label: 'المرتجع', value: sum(i => i.totalReturnedAmount), type: 'currency' }, { label: 'ديون باقية', value: sum(i => i.remainingDebt), type: 'currency' }
+      ],
+      columns: [
+        { label: 'الفاتورة', type: 'text' }, { label: 'الوقت', type: 'text' }, { label: 'الحالة', type: 'text' }, { label: 'الكاشير', type: 'text' }, { label: 'الزبون', type: 'text' },
+        { label: 'الإجمالي', type: 'currency' }, { label: 'المدفوع', type: 'currency' }, { label: 'المرتجع', type: 'currency' }, { label: 'الدين', type: 'currency' }
+      ],
+      rows: items.map(i => [i.invoiceNumber, this.businessTime.formatDateTime(i.createdAtUtc).replace(',', ''), i.statusTitle, i.cashierName ?? null,
+        i.customerName ?? i.employeeName ?? null, i.totalAmount, i.totalPaidAmount, i.totalReturnedAmount, i.remainingDebt])
+    };
+  };
+
   async loadInvoices(): Promise<void> {
     this.loading.set(true);
     this.errorMessage.set(null);
@@ -205,12 +250,7 @@ export class SalesComponent implements OnInit {
         this.apiClient.get<PagedResult<SaleInvoiceListItemDto>>(ApiController.Sales, SalesOperation.List, undefined, {
           pageNumber: this.pageNumber(),
           pageSize: this.pageSize(),
-          search: this.searchQuery() || undefined,
-          // أيام كاملة بتوقيت المحل ("إلى" لآخر اليوم مش أوله).
-          fromUtc: this.fromDate ? this.businessTime.dayStartUtc(this.fromDate) : undefined,
-          toUtc: this.toDate ? this.businessTime.dayEndUtc(this.toDate) : undefined,
-          cashierUserId: this.cashierUserId || undefined,
-          paymentMethodId: this.filterPaymentMethodId || undefined
+          ...this.filters()
         })
       );
       this.invoices.set(result.items);

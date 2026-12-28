@@ -8,6 +8,8 @@ import { ApiClient } from '../../core/api/api-client.service';
 import { StableRequestId, newRequestId } from '../../core/api/stable-request-id';
 import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { ExportButtonsComponent } from '../../shared/components/export-buttons/export-buttons.component';
+import { ReportTable } from '../../core/export/report-table';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { PartnersOperation, UsersOperation } from '../../core/api/operations';
 import { AuthService, PublicBranchDto } from '../../core/services/auth.service';
@@ -176,7 +178,7 @@ interface UserOption {
 @Component({
   selector: 'app-partners',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ExportButtonsComponent],
   templateUrl: './partners.component.html',
   styleUrl: './partners.component.css'
 })
@@ -263,6 +265,27 @@ export class PartnersComponent implements OnInit {
     const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
+
+  readonly statementExport = async (): Promise<ReportTable | string> => {
+    const st = this.selectedStatement();
+    if (!st) return 'افتح كشف أول.';
+    const carried = st.lines.some(l => (l.lossCarriedIn ?? 0) > 0 || (l.lossCarriedOut ?? 0) > 0);
+    return {
+      title: `كشف الشركاء ${st.month}-${st.year}`,
+      details: [
+        `الفرع: ${st.branchName}`,
+        ...(st.staleSinceUtc ? ['تنبيه: الكشف قديم، لازم إعادة إصدار قبل السحب'] : []),
+        ...((st.uncostedItemsCount ?? 0) > 0 ? [`تنبيه: ${st.uncostedItemsCount} بند بلا تكلفة فعلية، فالربح تقدير مش حقيقة`] : [])
+      ],
+      totals: [{ label: 'صافي ربح الشهر', value: st.netProfit, type: 'currency' }, { label: 'غير موزَّع', value: st.unallocatedAmount, type: 'currency' }],
+      columns: [
+        { label: 'الشريك', type: 'text' }, { label: 'النوع', type: 'text' }, { label: 'متوسط رأس ماله بالشهر', type: 'currency', sum: true },
+        { label: 'النسبة', type: 'percent' }, { label: 'النصيب', type: 'currency', sum: true },
+        ...(carried ? [{ label: 'خسارة دخلت الشهر', type: 'currency' as const }, { label: 'خسارة بقيت للشهر الجاي', type: 'currency' as const }] : [])
+      ],
+      rows: st.lines.map(l => [l.partnerName, l.typeTitle, l.capitalBalance, l.sharePercent, l.shareAmount, ...(carried ? [l.lossCarriedIn ?? 0, l.lossCarriedOut ?? 0] : [])])
+    };
+  };
 
   async ngOnInit(): Promise<void> {
     const tab = this.route?.snapshot.queryParamMap.get('tab') as PartnersTab | null;

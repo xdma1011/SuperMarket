@@ -31,17 +31,20 @@ public sealed class NotificationDispatcher : INotificationDispatcher
     private readonly IApplicationDbContext _context;
     private readonly IEnumerable<INotificationSender> _senders;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ISettingsProvider _settingsProvider;
     private readonly ILogger<NotificationDispatcher> _logger;
 
     public NotificationDispatcher(
         IApplicationDbContext context,
         IEnumerable<INotificationSender> senders,
         IDateTimeProvider dateTimeProvider,
+        ISettingsProvider settingsProvider,
         ILogger<NotificationDispatcher> logger)
     {
         _context = context;
         _senders = senders;
         _dateTimeProvider = dateTimeProvider;
+        _settingsProvider = settingsProvider;
         _logger = logger;
     }
 
@@ -83,6 +86,15 @@ public sealed class NotificationDispatcher : INotificationDispatcher
             {
                 var channelNotification = new Notification(targetUserId: null, title, message, sender.Channel, severity);
                 _context.Notifications.Add(channelNotification);
+
+                // مش خطير = بيستنى الملخّص (AlertDigest) بحالة Pending، بدل رسالة لكل تنبيه.
+                if (severity != NotificationSeverity.Critical
+                    && await _settingsProvider.GetDecimalAsync(
+                        AlertDigestSettingsKeys.DigestIntervalMinutes, AlertDigestSettingsKeys.DefaultDigestIntervalMinutes, cancellationToken) > 0
+                    && await sender.IsConfiguredAsync(cancellationToken))
+                {
+                    continue;
+                }
 
                 bool success;
                 string? errorMessage;

@@ -25,17 +25,19 @@ public sealed class RejectedSaleRecorder : IRejectedSaleRecorder
     private readonly DbContextOptions<AppDbContext> _options;
     private readonly ICurrentUserContext _currentUser;
     private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ISettingsProvider _settingsProvider;
     private readonly IEnumerable<INotificationSender> _senders;
     private readonly ILogger<NotificationDispatcher> _dispatcherLogger;
     private readonly ILogger<RejectedSaleRecorder> _logger;
 
     public RejectedSaleRecorder(
-        DbContextOptions<AppDbContext> options, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider,
+        DbContextOptions<AppDbContext> options, ICurrentUserContext currentUser, IDateTimeProvider dateTimeProvider, ISettingsProvider settingsProvider,
         IEnumerable<INotificationSender> senders, ILogger<NotificationDispatcher> dispatcherLogger, ILogger<RejectedSaleRecorder> logger)
     {
         _options = options;
         _currentUser = currentUser;
         _dateTimeProvider = dateTimeProvider;
+        _settingsProvider = settingsProvider;
         _senders = senders;
         _dispatcherLogger = dispatcherLogger;
         _logger = logger;
@@ -87,7 +89,7 @@ public sealed class RejectedSaleRecorder : IRejectedSaleRecorder
             // تنبيه خطير عند أول رفض بس (إعادة المحاولة كل دقيقة ما لازم تغرق التنبيهات).
             var branchName = await AlertText.BranchNameAsync(db, command.BranchId, cancellationToken);
             var cashierName = await AlertText.UserNameAsync(db, _currentUser.UserId, cancellationToken);
-            var dispatcher = new NotificationDispatcher(db, _senders, _dateTimeProvider, _dispatcherLogger);
+            var dispatcher = new NotificationDispatcher(db, _senders, _dateTimeProvider, _settingsProvider, _dispatcherLogger);
             await dispatcher.NotifyAsync(
                 "بيعة انرفضت من السيرفر",
                 $"الكاشير {cashierName} بفرع {branchName}: بيعة فيها {command.Items.Count} أصناف ومدفوع {attempt.PaidAmountHint:0.000} د.أ انرفضت ({error.Message}). " +

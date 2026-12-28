@@ -5,6 +5,7 @@
     <span class="subtitle">عُدّ الكاش اللي بالدرج واكتبه زي ما طلع معك. المتوقع والفرق بيبينوا للإدارة بس.</span>
   </div>
   <div class="head-actions">
+    @if (showExpected()) { <app-export-buttons [build]="closingsExport"></app-export-buttons> }
     <button type="button" class="btn-primary" (click)="openForm()">تقفيل جديد</button>
   </div>
 </div>

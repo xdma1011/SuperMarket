@@ -34,6 +34,7 @@
       <button type="button" class="btn-primary" [disabled]="statementLoading()" (click)="loadStatement()">
         {{ statementLoading() ? 'جارٍ الجلب…' : 'عرض الكشف' }}
       </button>
+      @if (statement()) { <app-export-buttons [build]="statementExport"></app-export-buttons> }
     </div>
 
     @if (statementError()) {

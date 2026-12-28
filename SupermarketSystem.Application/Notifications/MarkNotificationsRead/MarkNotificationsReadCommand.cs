@@ -53,6 +53,45 @@ public sealed class MarkNotificationReadHandler
     }
 }
 
+/// <summary>مجموعة تنبيهات من نفس النوع بكبسة ("مراجعة مطلوبة: 40"). بالأرقام بالضبط: تنبيه ما شافه حدا ما بينعلّم مقروء.</summary>
+public sealed record MarkNotificationsReadCommand(IReadOnlyList<Guid> NotificationIds);
+
+public sealed class MarkNotificationsReadHandler
+{
+    public const int MaxIds = 500;
+
+    private readonly IApplicationDbContext _context;
+    private readonly IDateTimeProvider _dateTimeProvider;
+    private readonly ICurrentUserContext _currentUser;
+
+    public MarkNotificationsReadHandler(IApplicationDbContext context, IDateTimeProvider dateTimeProvider, ICurrentUserContext currentUser)
+    {
+        _context = context;
+        _dateTimeProvider = dateTimeProvider;
+        _currentUser = currentUser;
+    }
+
+    public async Task<Result<int>> HandleAsync(MarkNotificationsReadCommand command, CancellationToken cancellationToken)
+    {
+        if (command.NotificationIds is null || command.NotificationIds.Count is 0 or > MaxIds)
+        {
+            return Result.Failure<int>(Error.Validation("Notification.IdsInvalid", $"اختار من تنبيه واحد لحد {MaxIds}."));
+        }
+
+        var ids = command.NotificationIds.Distinct().ToList();
+        var rows = await _context.Notifications
+            .Where(n => ids.Contains(n.Id) && n.Channel == NotificationChannel.InApp && n.Status != NotificationStatus.Read)
+            .ToListAsync(cancellationToken);
+        foreach (var notification in rows)
+        {
+            notification.MarkRead(_dateTimeProvider.UtcNow, _currentUser.UserId);
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success(rows.Count);
+    }
+}
+
 public sealed class MarkAllNotificationsReadHandler
 {
     private readonly IApplicationDbContext _context;

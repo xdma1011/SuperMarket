@@ -45,6 +45,10 @@ public sealed class TelegramNotificationSender : INotificationSender
         _settingsProvider = settingsProvider;
     }
 
+    public async Task<bool> IsConfiguredAsync(CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(await _settingsProvider.GetStringAsync(NotificationSettingsKeys.TelegramBotToken, null, cancellationToken))
+        && !string.IsNullOrWhiteSpace(await _settingsProvider.GetStringAsync(NotificationSettingsKeys.TelegramChatId, null, cancellationToken));
+
     public async Task<(bool Success, string? ErrorMessage)> SendAsync(
         string title, string message, CancellationToken cancellationToken)
     {

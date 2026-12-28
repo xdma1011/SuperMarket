@@ -136,6 +136,7 @@ public interface IApplicationDbContext
 
     // Notifications
     DbSet<Notification> Notifications { get; }
+    DbSet<NotificationLog> NotificationLogs { get; }
 
     // Audit
     DbSet<AuditLog> AuditLogs { get; }

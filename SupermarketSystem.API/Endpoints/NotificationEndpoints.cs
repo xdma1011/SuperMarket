@@ -46,6 +46,13 @@ public static class NotificationEndpoints
             .WithName("MarkNotificationRead")
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        manage.MapPost("/read", async (
+                MarkNotificationsReadCommand command, MarkNotificationsReadHandler handler, CancellationToken cancellationToken) =>
+                (await handler.HandleAsync(command, cancellationToken)).ToHttpResult(marked => Results.Ok(new { marked })))
+            .WithName("MarkNotificationsRead")
+            .WithSummary("تعليم مجموعة تنبيهات مقروءة بأرقامها.")
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
         manage.MapPost("/read-all", async (
                 NotificationSeverity? maxSeverity, MarkAllNotificationsReadHandler handler, CancellationToken cancellationToken) =>
                 Results.Ok(new { marked = await handler.HandleAsync(new MarkAllNotificationsReadCommand(maxSeverity), cancellationToken) }))

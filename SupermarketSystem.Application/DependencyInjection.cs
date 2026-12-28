@@ -335,6 +335,7 @@ public static class DependencyInjection
         services.AddScoped<CompleteAtCostWithdrawalHandler>();
         services.AddScoped<MarkNotificationReadHandler>();
         services.AddScoped<MarkAllNotificationsReadHandler>();
+        services.AddScoped<MarkNotificationsReadHandler>();
         services.AddScoped<GetNotificationSummaryHandler>();
         services.AddScoped<LookupCreditCustomerHandler>();
         services.AddScoped<GetTimeSettingsHandler>();
@@ -418,6 +419,7 @@ public static class DependencyInjection
         services.AddScoped<DeleteBackupHandler>();
 
         services.AddScoped<INotificationDispatcher, NotificationDispatcher>();
+        services.AddScoped<AlertDigest>();
         services.AddScoped<ICustomerPushNotifier, CustomerPushNotifier>();
         services.AddScoped<RegisterCustomerDeviceTokenHandler>();
 

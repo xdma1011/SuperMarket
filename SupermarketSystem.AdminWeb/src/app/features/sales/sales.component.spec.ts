@@ -242,4 +242,20 @@ describe('SalesComponent', () => {
       expect(component.expandedId()).toBeNull();
     });
   });
+
+  it('تصدير الفواتير: نفس الفلاتر، والملغاة برّا المجاميع، وحد أقصى للعدد', async () => {
+    const invoice = (id: string, statusCode: number, totalAmount: number) => ({
+      id, invoiceNumber: id, statusCode, statusTitle: 'x', totalAmount, totalPaidAmount: totalAmount, totalReturnedAmount: 0, createdAtUtc: '2026-09-01T10:00:00Z', customerName: null, customerPhone: null, remainingDebt: 0
+    });
+    apiClientSpy.get.and.returnValue(of({ items: [invoice('1', 1, 0.1), invoice('2', 1, 0.2), invoice('3', 2, 99)], totalCount: 3 }));
+    component.cashierUserId = 'c1';
+    const table = await component.invoicesExport();
+    if (typeof table === 'string') return fail(table);
+    expect(apiClientSpy.get.calls.mostRecent().args[3]).toEqual(jasmine.objectContaining({ cashierUserId: 'c1', pageSize: 500 }));
+    expect(table.rows.length).toBe(3);
+    expect(table.totals[0].value).toBe(2);
+    expect(table.totals[1].value).toBe(0.3);
+    component.totalCount.set(20_001);
+    expect(await component.invoicesExport()).toContain('ضيّق الفترة');
+  });
 });

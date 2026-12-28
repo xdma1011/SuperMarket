@@ -6,6 +6,8 @@ import { ApiClient } from '../../core/api/api-client.service';
 import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { StableRequestId } from '../../core/api/stable-request-id';
+import { ExportButtonsComponent } from '../../shared/components/export-buttons/export-buttons.component';
+import { ReportTable } from '../../core/export/report-table';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { BranchesOperation, FinanceOperation, PartnersOperation } from '../../core/api/operations';
 import { PaginationComponent } from '../../shared/components/pagination/pagination.component';
@@ -141,7 +143,7 @@ const MONTH_NAMES = [
 @Component({
   selector: 'app-finance',
   standalone: true,
-  imports: [CommonModule, FormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule, PaginationComponent, ExportButtonsComponent],
   templateUrl: './finance.component.html',
   styleUrl: './finance.component.css'
 })
@@ -257,6 +259,40 @@ export class FinanceComponent implements OnInit {
   }
 
   // === كشف الربح الشهري ===
+
+  /** كشف الربح المعروض بالضبط: كل بند بإشارته، والنتائج عريضة، والتحذيرات بتطلع مع الورقة عشان ما ينقرأ التقدير كأنه حقيقة. */
+  readonly statementExport = async (): Promise<ReportTable | string> => {
+    const s = this.statement();
+    if (!s) return 'اعرض الكشف أول.';
+    const rows: [string, number][] = [];
+    const strongRows: number[] = [];
+    const strong = (label: string, value: number) => { strongRows.push(rows.length); rows.push([label, value]); };
+    rows.push(['إجمالي المبيعات', s.totalSales], ['المرتجعات', -s.totalReturnedAmount]);
+    strong('صافي الإيراد', s.netRevenue);
+    rows.push(['تكلفة البضاعة المباعة', -s.costOfGoodsSold]);
+    strong('الربح الإجمالي', s.grossProfit);
+    const expenses: [string, number][] = s.expensesByType?.length
+      ? s.expensesByType.map(e => [e.typeName, e.amount]) : s.expensesByCategory.map(e => [this.categoryLabels[e.category], e.amount]);
+    for (const [name, amount] of expenses) rows.push([`مصروف: ${name}`, -amount]);
+    strong('إجمالي المصاريف', -s.totalExpenses);
+    rows.push(
+      ['فائض الجرد', s.stocktakeSurplusValue], ['نقص الجرد', -s.stocktakeShortageValue], ['التلف والهلاك', -s.wasteLossValue],
+      ['الضيافة والاستهلاك الداخلي (بالتكلفة)', -(s.complimentaryCostValue ?? 0)]);
+    if (s.negativeStockCostCorrection) rows.push(['فرق تكلفة بضاعة انباعت قبل ما توصل', -s.negativeStockCostCorrection]);
+    strong('صافي ربح الشهر', s.netProfit);
+
+    const excluded = s.itemsExcludedNoCostHistory + s.stocktakeMovementsExcludedNoCostHistory + s.wasteMovementsExcludedNoCostHistory
+      + (s.complimentaryMovementsExcludedNoCostHistory ?? 0);
+    return {
+      title: `كشف الربح ${this.monthNames[s.month - 1]} ${s.year}`,
+      details: [
+        `الفرع: ${this.branches().find(b => b.id === s.branchId)?.name ?? '—'}`,
+        ...((s.estimatedCostItemsCount ?? 0) > 0 ? [`تنبيه: ${s.estimatedCostItemsCount} بند بتكلفة تقديرية من سعر البيع، فالربح تقدير مش حقيقة`] : []),
+        ...(excluded > 0 ? [`تنبيه: ${excluded} بند بلا تكلفة معروفة مستبعد، فالربح الفعلي ممكن يختلف`] : [])
+      ],
+      totals: [], columns: [{ label: 'البند', type: 'text' }, { label: 'المبلغ (د.أ)', type: 'currency' }], rows, strongRows
+    };
+  };
 
   async loadStatement(): Promise<void> {
     if (!this.statementBranchId) return;

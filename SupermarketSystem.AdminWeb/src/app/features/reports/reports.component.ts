@@ -450,7 +450,7 @@ export class ReportsComponent implements OnInit {
         ],
         columns: [
           { label: 'المنتج', type: 'text' }, { label: 'الكمية المتوفرة', type: 'number' },
-          { label: 'متوسط التكلفة', type: 'currency' }, { label: 'القيمة الإجمالية', type: 'currency' }
+          { label: 'متوسط التكلفة', type: 'currency' }, { label: 'القيمة الإجمالية', type: 'currency', sum: true }
         ],
         rows: items.map(i => [i.productName, i.quantityOnHand, i.weightedAverageCost, i.totalValue])
       };
@@ -470,8 +470,8 @@ export class ReportsComponent implements OnInit {
           { label: 'الهامش', value: first.totalMargin, type: 'currency' }
         ],
         columns: [
-          { label: 'المنتج', type: 'text' }, { label: 'الكمية المباعة', type: 'number' }, { label: 'الإيراد الصافي', type: 'currency' },
-          { label: 'التكلفة', type: 'currency' }, { label: 'الهامش', type: 'currency' }, { label: 'نسبة الهامش', type: 'percent' },
+          { label: 'المنتج', type: 'text' }, { label: 'الكمية المباعة', type: 'number' }, { label: 'الإيراد الصافي', type: 'currency', sum: true },
+          { label: 'التكلفة', type: 'currency', sum: true }, { label: 'الهامش', type: 'currency', sum: true }, { label: 'نسبة الهامش', type: 'percent' },
           { label: 'أسطر بلا تكلفة معروفة', type: 'number' }
         ],
         rows: items.map(i => [i.productName, i.quantitySold, i.netRevenue, i.cost, i.margin, i.marginPercent, i.linesExcludedNoCostHistory])
@@ -488,8 +488,8 @@ export class ReportsComponent implements OnInit {
       return {
         title, details: [issued], totals: [{ label: 'إجمالي الديون', value: result.grandTotalDebt, type: 'currency' }],
         columns: [
-          { label: suppliers ? 'المورد' : 'الزبون', type: 'text' }, { label: 'إجمالي الفواتير', type: 'currency' }, { label: 'المدفوع', type: 'currency' },
-          { label: 'المتبقي (الدين)', type: 'currency' }, { label: 'فواتير غير مسدَّدة', type: 'number' }
+          { label: suppliers ? 'المورد' : 'الزبون', type: 'text' }, { label: 'إجمالي الفواتير', type: 'currency', sum: true }, { label: 'المدفوع', type: 'currency', sum: true },
+          { label: 'المتبقي (الدين)', type: 'currency', sum: true }, { label: 'فواتير غير مسدَّدة', type: 'number' }
         ],
         rows: rows.map(r => [r.name, r.totalInvoiced, r.totalPaid, r.remainingDebt, r.unpaidInvoiceCount])
       };
@@ -518,7 +518,7 @@ export class ReportsComponent implements OnInit {
         ...(config.requiresDateRange ? [period] : []), issued
       ],
       totals: [],
-      columns: config.columns.map(c => ({ label: c.label, type: c.type === 'currency' || c.type === 'number' ? c.type : 'text' })),
+      columns: config.columns.map(c => ({ label: c.label, sum: c.sum, type: c.type === 'currency' || c.type === 'number' ? c.type : 'text' })),
       rows: result.items.map(row => config.columns.map(c => {
         const value = row[c.key];
         if (value === null || value === undefined) return null;

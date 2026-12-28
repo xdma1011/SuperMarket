@@ -153,6 +153,7 @@ public class AppDbContext : DbContext, IApplicationDbContext
 
     // Notifications
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<NotificationLog> NotificationLogs => Set<NotificationLog>();
 
     // Audit
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();

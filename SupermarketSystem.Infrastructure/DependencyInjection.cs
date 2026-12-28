@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddHostedService<PendingReviewEscalationBackgroundService>();
         services.AddHostedService<PartnerStatementBackgroundService>();
         services.AddHostedService<WeeklyActivityDigestBackgroundService>();
+        services.AddHostedService<AlertDigestBackgroundService>();
 
         // مزوّدو قراءة فاتورة الشراء بالذكاء الاصطناعي — بترتيب الأولوية
         // بالضبط: Gemini، ثم Gemini Flash، ثم Claude (خط دفاع أخير).

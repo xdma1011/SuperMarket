@@ -41,6 +41,13 @@ const SEVERITY_LABELS: Record<NotificationSeverity, string> = {
   Info: 'منخفضة'
 };
 
+export interface AlertRow {
+  id: string;
+  item?: NotificationItemDto;
+  nested?: boolean;
+  group?: { key: string; kind: string; items: NotificationItemDto[] };
+}
+
 interface PagedResult<T> {
   items: T[];
   totalCount: number;
@@ -77,6 +84,53 @@ export class NotificationsComponent implements OnInit {
   readonly canMarkRead = computed(() => !this.permissions.loaded() || this.permissions.has('Notifications.Manage'));
 
   readonly unreadInTab = computed(() => this.notifications().filter(n => n.status !== 'Read').length);
+
+  /** تنبيهات غير مقروءة من نفس النوع (العنوان قبل " — ") بتنطوي ببطاقة وحدة لو وصلت هالعدد، عشان ما يضيع بينها تنبيه مختلف. */
+  static readonly GROUP_FROM = 4;
+  readonly openGroups = signal<ReadonlySet<string>>(new Set());
+  readonly rows = computed<AlertRow[]>(() => {
+    const keyOf = (n: NotificationItemDto) => `${n.severity}|${n.title.split(' — ')[0]}`;
+    const groups = new Map<string, NotificationItemDto[]>();
+    for (const n of this.notifications()) {
+      if (n.status !== 'Read') groups.set(keyOf(n), [...(groups.get(keyOf(n)) ?? []), n]);
+    }
+    const rows: AlertRow[] = [];
+    const placed = new Set<string>();
+    for (const n of this.notifications()) {
+      const key = keyOf(n);
+      const items = n.status === 'Read' ? [] : groups.get(key)!;
+      if (items.length < NotificationsComponent.GROUP_FROM) {
+        rows.push({ id: n.id, item: n });
+      } else if (!placed.has(key)) {
+        placed.add(key);
+        rows.push({ id: key, group: { key, kind: n.title.split(' — ')[0], items } });
+        if (this.openGroups().has(key)) rows.push(...items.map(item => ({ id: item.id, item, nested: true })));
+      }
+    }
+    return rows;
+  });
+
+  toggleGroup(key: string): void {
+    this.openGroups.update(open => {
+      const next = new Set(open);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }
+
+  async markGroupRead(items: NotificationItemDto[], event?: Event): Promise<void> {
+    event?.stopPropagation();
+    try {
+      await this.markMany(items);
+      await this.load();
+    } catch {
+      this.errorMessage.set('تعذّر تعليم التنبيهات كمقروءة.');
+    }
+  }
+
+  private markMany(items: NotificationItemDto[]): Promise<unknown> {
+    return firstValueFrom(this.apiClient.post(ApiController.Notifications, NotificationsOperation.MarkManyRead, { notificationIds: items.map(n => n.id) }));
+  }
 
   constructor(private readonly apiClient: ApiClient) {}
 
@@ -180,13 +234,12 @@ export class NotificationsComponent implements OnInit {
     const label = tab === 'all' ? 'كل التنبيهات' : `كل تنبيهات الأولوية ال${SEVERITY_LABELS[tab]}`;
     if (!confirm(`تعليم ${label} كمقروءة؟`)) return;
     try {
-      // السيرفر بيعلّم "لحد درجة" - لتبويب درجة وحدة بنعلّم عناصره وحدة وحدة (بس الظاهرة).
+      // السيرفر بيعلّم "لحد درجة" - لتبويب درجة وحدة بنعلّم عناصره بأرقامها (بس الظاهرة).
       if (tab === 'all') {
         await firstValueFrom(this.apiClient.post(ApiController.Notifications, NotificationsOperation.MarkAllRead, {}));
       } else {
         const unread = this.notifications().filter(n => n.status !== 'Read');
-        await Promise.all(unread.map(n =>
-          firstValueFrom(this.apiClient.post(ApiController.Notifications, NotificationsOperation.MarkRead, {}, { id: n.id }))));
+        if (unread.length > 0) await this.markMany(unread);
       }
       await this.load();
     } catch {

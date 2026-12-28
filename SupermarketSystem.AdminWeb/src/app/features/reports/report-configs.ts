@@ -8,6 +8,8 @@ export interface ReportColumn {
   type: ColumnType;
   /** مفتاحها اسم العضو بالـC# ("Defective") - الباك إند بيسلسل الـenums كنصوص (JsonStringEnumConverter عام بـProgram.cs). */
   enumMap?: Record<string, string>;
+  /** بينجمع بسطر المجموع عند التصدير (مبلغ، مش سعر وحدة أو متوسط). */
+  sum?: boolean;
 }
 
 export interface ReportConfig {
@@ -61,8 +63,8 @@ export const REPORT_CONFIGS: ReportConfig[] = [
       { key: 'invoiceNumber', label: 'رقم الإرجاع', type: 'text' },
       { key: 'cashierUsername', label: 'الكاشير', type: 'text' },
       { key: 'reason', label: 'السبب', type: 'enum', enumMap: returnReasonMap },
-      { key: 'totalAmount', label: 'الإجمالي', type: 'currency' },
-      { key: 'totalRefundedAmount', label: 'المسترجَع', type: 'currency' },
+      { key: 'totalAmount', label: 'الإجمالي', type: 'currency', sum: true },
+      { key: 'totalRefundedAmount', label: 'المسترجَع', type: 'currency', sum: true },
       { key: 'createdAtUtc', label: 'التاريخ', type: 'date' }
     ]
   },
@@ -73,7 +75,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
     requiresDateRange: true,
     columns: [
       { key: 'invoiceNumber', label: 'رقم الفاتورة', type: 'text' },
-      { key: 'totalAmount', label: 'الإجمالي', type: 'currency' },
+      { key: 'totalAmount', label: 'الإجمالي', type: 'currency', sum: true },
       { key: 'voidedByUsername', label: 'ألغاها', type: 'text' },
       { key: 'voidReason', label: 'السبب', type: 'enum', enumMap: voidReasonMap },
       { key: 'voidNotes', label: 'ملاحظات', type: 'text' },
@@ -89,7 +91,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
       { key: 'productName', label: 'المنتج', type: 'text' },
       { key: 'returnCount', label: 'عدد مرات الإرجاع', type: 'number' },
       { key: 'totalQuantityReturned', label: 'الكمية المرتجعة', type: 'number' },
-      { key: 'totalValueReturned', label: 'القيمة المرتجعة', type: 'currency' }
+      { key: 'totalValueReturned', label: 'القيمة المرتجعة', type: 'currency', sum: true }
     ]
   },
   {
@@ -100,7 +102,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
     columns: [
       { key: 'level', label: 'المستوى', type: 'text' },
       { key: 'invoiceNumber', label: 'رقم الفاتورة', type: 'text' },
-      { key: 'discountAmount', label: 'قيمة الخصم', type: 'currency' },
+      { key: 'discountAmount', label: 'قيمة الخصم', type: 'currency', sum: true },
       { key: 'createdAtUtc', label: 'التاريخ', type: 'date' }
     ]
   },
@@ -121,7 +123,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
     columns: [
       { key: 'cashierUsername', label: 'الكاشير', type: 'text' },
       { key: 'invoiceCount', label: 'عدد الفواتير', type: 'number' },
-      { key: 'totalSales', label: 'إجمالي المبيعات', type: 'currency' }
+      { key: 'totalSales', label: 'إجمالي المبيعات', type: 'currency', sum: true }
     ]
   },
   {
@@ -133,7 +135,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
       { key: 'fullName', label: 'الاسم', type: 'text' },
       { key: 'phone', label: 'الهاتف', type: 'text' },
       { key: 'invoiceCount', label: 'عدد الفواتير', type: 'number' },
-      { key: 'totalPurchases', label: 'إجمالي المشتريات', type: 'currency' }
+      { key: 'totalPurchases', label: 'إجمالي المشتريات', type: 'currency', sum: true }
     ]
   },
   {
@@ -210,7 +212,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
       { key: 'closingsCount', label: 'عدد التقفيلات', type: 'number' },
       { key: 'deficitCount', label: 'مرات العجز', type: 'number' },
       { key: 'surplusCount', label: 'مرات الزيادة', type: 'number' },
-      { key: 'totalVariance', label: 'إجمالي الفرق', type: 'currency' },
+      { key: 'totalVariance', label: 'إجمالي الفرق', type: 'currency', sum: true },
       { key: 'averageVariance', label: 'متوسط الفرق', type: 'currency' }
     ]
   },
@@ -251,7 +253,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
     columns: [
       { key: 'supplierName', label: 'المورد', type: 'text' },
       { key: 'invoiceNumber', label: 'رقم الفاتورة', type: 'text' },
-      { key: 'remainingDebt', label: 'المتبقي', type: 'currency' },
+      { key: 'remainingDebt', label: 'المتبقي', type: 'currency', sum: true },
       { key: 'dueDate', label: 'تاريخ الاستحقاق', type: 'date' },
       { key: 'daysRemaining', label: 'الأيام المتبقية', type: 'number' }
     ]
@@ -265,7 +267,7 @@ export const REPORT_CONFIGS: ReportConfig[] = [
       { key: 'returnInvoiceNumber', label: 'رقم الإرجاع', type: 'text' },
       { key: 'productName', label: 'المنتج', type: 'text' },
       { key: 'quantity', label: 'الكمية', type: 'number' },
-      { key: 'lineTotal', label: 'القيمة', type: 'currency' },
+      { key: 'lineTotal', label: 'القيمة', type: 'currency', sum: true },
       { key: 'reason', label: 'السبب', type: 'enum', enumMap: returnReasonMap },
       { key: 'returnedAtUtc', label: 'التاريخ', type: 'date' }
     ]

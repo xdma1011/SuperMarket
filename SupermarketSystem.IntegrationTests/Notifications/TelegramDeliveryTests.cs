@@ -90,6 +90,7 @@ public sealed class TelegramDeliveryTests : IntegrationTestBase
                 scope.ServiceProvider.GetRequiredService<IApplicationDbContext>(),
                 new INotificationSender[] { sender },
                 scope.ServiceProvider.GetRequiredService<IDateTimeProvider>(),
+                scope.ServiceProvider.GetRequiredService<ISettingsProvider>(),
                 NullLogger<NotificationDispatcher>.Instance);
 
             await dispatcher.NotifyAsync("عجز بتقفيل الصندوق 1.500", "الكاشير: أحمد (الفرق -1.500 د.أ)", CancellationToken.None,
@@ -136,6 +137,7 @@ public sealed class TelegramDeliveryTests : IntegrationTestBase
                 scope.ServiceProvider.GetRequiredService<IApplicationDbContext>(),
                 new INotificationSender[] { new TelegramNotificationSender(new HttpClient(api), settings) },
                 scope.ServiceProvider.GetRequiredService<IDateTimeProvider>(),
+                scope.ServiceProvider.GetRequiredService<ISettingsProvider>(),
                 NullLogger<NotificationDispatcher>.Instance);
             await dispatcher.NotifyAsync("إلغاء فاتورة", "فاتورة 15", CancellationToken.None);
 

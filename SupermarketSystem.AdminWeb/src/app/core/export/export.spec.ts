@@ -1,5 +1,5 @@
 import { buildReportHtml } from './print-report';
-import { ReportTable, exportFileName, formatExportValue } from './report-table';
+import { ReportTable, exportFileName, formatExportValue, totalRow } from './report-table';
 import { buildXlsx, columnName, crc32 } from './xlsx';
 
 describe('تصدير التقارير', () => {
@@ -41,5 +41,24 @@ describe('تصدير التقارير', () => {
 
   it('اسم الملف بلا رموز ممنوعة بويندوز', () => {
     expect(exportFileName('أ/ب: ج', '2026-12-23', 'xlsx')).toBe('أ ب  ج 2026-12-23.xlsx');
+  });
+
+  it('سطر المجموع: للأعمدة المعلَّمة بس، مقرّب للفلس، ومع الفلتر بـExcel', () => {
+    const money: ReportTable = {
+      title: 'ت', details: ['أ', 'ب'], totals: [],
+      columns: [{ label: 'الاسم', type: 'text' }, { label: 'سعر الوحدة', type: 'currency' }, { label: 'القيمة', type: 'currency', sum: true }],
+      rows: [['س', 1, 0.1], ['ص', 2, 0.2], ['ع', 3, null]]
+    };
+    expect(totalRow(money)).toEqual(['المجموع', null, 0.3]);
+    expect(totalRow(table)).toBeNull();
+    expect(totalRow({ ...money, rows: [] })).toBeNull();
+    const text = new TextDecoder().decode(buildXlsx(money));
+    // عنوان + سطرين تفاصيل + فاضي = الرأس بسطر 5، والبيانات 6-8.
+    expect(text).toContain('<f>SUBTOTAL(109,C6:C8)</f><v>0.3</v>');
+    expect(text).toContain('<autoFilter ref="A5:C8"/>');
+    expect(text).toContain('!$5:$5</definedName>');
+    expect(text).toContain('fitToWidth="1"');
+    const html = buildReportHtml(money, '', 'ت');
+    expect(html).toContain('class="strong"><td>المجموع</td><td class="n"></td><td class="n">0.300</td>');
   });
 });
