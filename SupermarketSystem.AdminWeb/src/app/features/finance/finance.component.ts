@@ -290,7 +290,8 @@ export class FinanceComponent implements OnInit {
         ...((s.estimatedCostItemsCount ?? 0) > 0 ? [`تنبيه: ${s.estimatedCostItemsCount} بند بتكلفة تقديرية من سعر البيع، فالربح تقدير مش حقيقة`] : []),
         ...(excluded > 0 ? [`تنبيه: ${excluded} بند بلا تكلفة معروفة مستبعد، فالربح الفعلي ممكن يختلف`] : [])
       ],
-      totals: [], columns: [{ label: 'البند', type: 'text' }, { label: 'المبلغ (د.أ)', type: 'currency' }], rows, strongRows
+      totals: [], columns: [{ label: 'البند', type: 'text' }, { label: 'المبلغ (د.أ)', type: 'currency' }], strongRows,
+      rows: rows.map(([label, value]) => [label, value || 0]) // -0 كان يطلع "-0.000"
     };
   };
 

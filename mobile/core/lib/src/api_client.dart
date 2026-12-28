@@ -197,7 +197,16 @@ class ApiClient extends ChangeNotifier {
       await _setSession(current.withTokens(j['accessToken'], j['refreshToken']));
       return true;
     }
-    if (const [400, 401, 403].contains(r.statusCode)) await _setSession(null); // الجلسة انلغت: شاشة الدخول
+    if (const [400, 401, 403].contains(r.statusCode)) {
+      // فحص التنبيهات بالخلفية (أو تبويب تاني) ممكن يكون جدّد بنفس اللحظة، فتوكننا صار قديم: بنستناه يحفظ قبل ما نطلّع المستخدم.
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      final other = await _store.read();
+      if (other != null && other['refreshToken'] != current.refreshToken) {
+        _session = Session.fromJson(other);
+        return true;
+      }
+      await _setSession(null); // الجلسة انلغت: شاشة الدخول
+    }
     return false;
   }
 

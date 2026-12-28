@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:spkt_core/spkt_core.dart';
 
+import '../alert_watch.dart';
 import '../shop_clock.dart';
 
 class AlertsPage extends StatefulWidget {
   final ApiClient api;
   final ShopClock clock;
-  const AlertsPage({super.key, required this.api, required this.clock});
+  final VoidCallback onReviewed;
+  const AlertsPage({super.key, required this.api, required this.clock, required this.onReviewed});
   @override
   State<AlertsPage> createState() => _AlertsPageState();
 }
@@ -19,23 +21,40 @@ class _AlertsPageState extends State<AlertsPage> {
   };
   String? _severity;
 
+  /// كم واحد راجعنا من كل درجة بعد آخر تحميل: العدّاد فوق بينزل بلا ما القائمة ترمش.
+  final _reviewed = <String, int>{};
+
+  Future<List<dynamic>> _load() async {
+    final d = await Future.wait<dynamic>([
+      widget.api.get('/notifications/summary'),
+      widget.api.get('/notifications', {'pageNumber': 1, 'pageSize': 50, if (_severity != null) 'severity': _severity}),
+    ]);
+    _reviewed.clear();
+    AlertWatch.markSeen([for (final n in d[1]['items']) if (n['severity'] == 'Critical' && n['id'] != null) n['id'] as String]).catchError((Object e) => debugPrint('seen: $e'));
+    return d;
+  }
+
+  Future<void> _review(Json alert) async {
+    await widget.api.post('/notifications/${alert['id']}/read', null);
+    alert['readAtUtc'] = widget.clock.nowUtc.toIso8601String();
+    if (mounted) setState(() => _reviewed.update(alert['severity'], (n) => n + 1, ifAbsent: () => 1));
+    widget.onReviewed();
+  }
+
   @override
   Widget build(BuildContext context) => Loader<List<dynamic>>(
         key: ValueKey(_severity),
-        load: () => Future.wait<dynamic>([
-          widget.api.get('/notifications/summary'),
-          widget.api.get('/notifications', {'pageNumber': 1, 'pageSize': 50, if (_severity != null) 'severity': _severity}),
-        ]),
+        load: _load,
         builder: (context, d, _) {
           final items = d[1]['items'] as List;
           return page([
             Row(children: [
-              for (final (i, e) in _kinds.entries.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: _filter(e.key, '${d[0][e.value.$2]}'))],
+              for (final (i, e) in _kinds.entries.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: _filter(e.key, '${d[0][e.value.$2] - (_reviewed[e.key] ?? 0)}'))],
             ]),
             SectionTitle(_severity == null ? 'آخر التنبيهات' : 'تنبيهات: ${_kinds[_severity]!.$1}',
                 trailing: _severity == null ? null : TextButton(onPressed: () => setState(() => _severity = null), child: const Text('اعرض الكل'))),
             if (items.isEmpty) const Panel(child: Text('ما في تنبيهات هون.', textAlign: TextAlign.center)),
-            for (final n in items) _AlertCard(n, kind: _kinds[n['severity']] ?? _kinds['Info']!, time: widget.clock.show(n['createdAtUtc'])),
+            for (final n in items) _AlertCard(n, key: ValueKey(n['id'] ?? n), review: () => _review(n), kind: _kinds[n['severity']] ?? _kinds['Info']!, time: widget.clock.show(n['createdAtUtc'])),
           ]);
         },
       );
@@ -70,13 +89,25 @@ class _AlertCard extends StatefulWidget {
   final Json alert;
   final (String, String, Tone, IconData) kind;
   final String time;
-  const _AlertCard(this.alert, {required this.kind, required this.time});
+  final Future<void> Function() review;
+  const _AlertCard(this.alert, {super.key, required this.kind, required this.time, required this.review});
   @override
   State<_AlertCard> createState() => _AlertCardState();
 }
 
 class _AlertCardState extends State<_AlertCard> {
-  bool _open = false;
+  bool _open = false, _busy = false;
+
+  Future<void> _review() async {
+    setState(() => _busy = true);
+    try {
+      await widget.review();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +131,13 @@ class _AlertCardState extends State<_AlertCard> {
                 const SizedBox(height: 4),
                 Text(widget.alert['message'], maxLines: _open ? null : 2, overflow: _open ? null : TextOverflow.ellipsis, style: const TextStyle(color: AppColors.ink2, height: 1.55)),
                 const SizedBox(height: 6),
-                Text(widget.time, style: const TextStyle(fontSize: 12.5, color: AppColors.ink2)),
+                Row(children: [
+                  Expanded(child: Text(widget.time, style: const TextStyle(fontSize: 12.5, color: AppColors.ink2))),
+                  if (unread)
+                    TextButton(key: Key('review-${widget.alert['id']}'), onPressed: _busy ? null : _review, child: Text(_busy ? 'لحظة…' : 'راجعته ✓'))
+                  else if (widget.alert['readByName'] != null)
+                    Flexible(child: Text('راجعه ${widget.alert['readByName']}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.ink2))),
+                ]),
               ]),
             ),
           ]),

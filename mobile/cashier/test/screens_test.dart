@@ -212,6 +212,8 @@ void main() {
       server.rejectRefresh = true;
       await t.tap(find.text('مزامنة'));
       await settle(t);
+      await t.pump(const Duration(seconds: 1)); // بنستنى لو جهة تانية جدّدت الجلسة
+      await settle(t);
       expect(find.byKey(const Key('username')), findsOneWidget);
       expect(await DeviceStore().keys('held.'), hasLength(1));
       await close(t);

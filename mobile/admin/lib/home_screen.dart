@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:spkt_core/spkt_core.dart';
 
+import 'alert_watch.dart';
 import 'pages/alerts_page.dart';
 import 'pages/debts_page.dart';
 import 'pages/partners_page.dart';
@@ -8,7 +9,7 @@ import 'pages/profit_page.dart';
 import 'pages/today_page.dart';
 import 'shop_clock.dart';
 
-/// متابعة بس، بلا أي تعديل. كل رقم بينعرض زي ما إجا من السيرفر: التطبيق ما بيحسب ربح ولا دين.
+/// متابعة بس: التعديل الوحيد هو «راجعته» على التنبيه. كل رقم بينعرض زي ما إجا من السيرفر: التطبيق ما بيحسب ربح ولا دين.
 class HomeScreen extends StatefulWidget {
   final ApiClient api;
   const HomeScreen({super.key, required this.api});
@@ -27,6 +28,20 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _countCritical();
+    AlertWatch.opened.addListener(_openAlerts);
+    AlertWatch.start();
+  }
+
+  @override
+  void dispose() {
+    AlertWatch.opened.removeListener(_openAlerts);
+    super.dispose();
+  }
+
+  void _openAlerts() {
+    if (!mounted) return;
+    Navigator.popUntil(context, (route) => route.isFirst);
+    _go(_alertsTab);
   }
 
   /// رقم الخطير غير المقروء على الجرس. فشله (أو مستخدم بلا صلاحية تنبيهات) ما بيوقف باقي التطبيق.
@@ -51,7 +66,9 @@ class _HomeScreenState extends State<HomeScreen> {
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('خروج')),
             ]));
-    if (ok == true) await widget.api.logout();
+    if (ok != true) return;
+    await AlertWatch.stop();
+    await widget.api.logout();
   }
 
   Future<void> _pickBranch(List<dynamic> branches, String current) async {
@@ -130,7 +147,7 @@ class _HomeScreenState extends State<HomeScreen> {
               constraints: const BoxConstraints(maxWidth: 760),
               child: switch (_tab) {
                 0 => TodayPage(key: ValueKey('s$id'), api: widget.api, branchId: id, clock: clock, critical: _critical, onAlerts: () => _go(_alertsTab)),
-                1 => AlertsPage(api: widget.api, clock: clock),
+                1 => AlertsPage(api: widget.api, clock: clock, onReviewed: _countCritical),
                 2 => ProfitPage(key: ValueKey('p$id'), api: widget.api, branchId: id, clock: clock),
                 3 => PartnersPage(key: ValueKey('r$id'), api: widget.api, branchId: id),
                 _ => DebtsPage(api: widget.api),

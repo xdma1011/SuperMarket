@@ -37,11 +37,19 @@ void main() {
             {'username': 'ب', 'openCount': 4, 'withoutReasonCount': 0, 'recentReasons': 'صرف', 'lastOpenedAtUtc': '2026-12-31T21:10:00'},
           ],
         },
+      '/reports/cashiers/best' => {'totalCount': 1, 'items': [{'cashierUserId': 'c1', 'cashierUsername': 'سامي', 'invoiceCount': 30, 'totalSales': 812.5}]},
+      '/reports/cashiers/variance' => {
+          'totalCount': 2, //
+          'items': [
+            {'userId': 'c1', 'username': 'سامي', 'closingsCount': 3, 'deficitCount': 1, 'totalVariance': -4.25},
+            {'userId': 'c2', 'username': 'رامي', 'closingsCount': 1, 'deficitCount': 1, 'totalVariance': -99.463},
+          ],
+        },
       '/cash-closings' => {
           'items': [
-            {'businessDate': '2026-12-31', 'shiftNumber': 2, 'variance': 1.25},
-            {'businessDate': '2026-12-31', 'shiftNumber': 1, 'variance': -99.463},
-            {'businessDate': '2026-12-30', 'shiftNumber': 1, 'variance': 0},
+            {'businessDate': '2026-12-31', 'shiftNumber': 2, 'variance': 1.25, 'closedAtUtc': '2026-12-31T21:00:00', 'expectedCash': 1, 'countedCash': 2.25, 'unexplainedVariance': 0, 'pendingSalesCount': 0, 'pendingSalesAmount': 0},
+            {'businessDate': '2026-12-31', 'shiftNumber': 1, 'variance': -99.463, 'closedAtUtc': '2026-12-31T20:00:00', 'expectedCash': 199.463, 'countedCash': 100, 'unexplainedVariance': -9.463, 'pendingSalesCount': 2, 'pendingSalesAmount': 7.5},
+            {'businessDate': '2026-12-30', 'shiftNumber': 1, 'variance': 0, 'closedAtUtc': '2026-12-30T20:00:00', 'expectedCash': 5, 'countedCash': 5, 'unexplainedVariance': 0, 'pendingSalesCount': 0, 'pendingSalesAmount': 0},
           ],
         },
       '/finance/profit-statement' => {
@@ -55,7 +63,8 @@ void main() {
       '/sales/customer-debts' => {'grandTotalDebt': 17275.115, 'customers': [{'customerName': 'زبون', 'unpaidInvoiceCount': 2, 'remainingDebt': 17275.115}]},
       '/purchase-invoices/supplier-debts' => {'grandTotalDebt': 5, 'suppliers': [{'supplierName': 'مورد', 'unpaidInvoiceCount': 1, 'remainingDebt': 5}]},
       '/notifications/summary' => {'unreadCritical': 4, 'unreadWarning': 5, 'unreadInfo': 6},
-      '/notifications' => {'items': [{'title': 'تنبيه', 'message': 'نص', 'severity': 'Critical', 'createdAtUtc': '2026-12-24T21:52:24.1753123'}]},
+      '/notifications' => {'items': [{'id': 'n1', 'title': 'تنبيه', 'message': 'نص', 'severity': 'Critical', 'createdAtUtc': '2026-12-24T21:52:24.1753123'}]},
+      '/notifications/n1/read' => <String, Object>{},
       _ => null,
     };
   }
@@ -82,7 +91,7 @@ void main() {
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     final client = MockClient((r) async {
       asked.add(r.url);
-      if (forbidden && r.url.path.contains('/finance/')) return _json({}, 403);
+      if (forbidden && (r.url.path.contains('/finance/') || r.url.path.endsWith('/read'))) return _json({}, 403);
       final a = answer(r.url);
       return a == null ? _json({'detail': 'مش موجود'}, 404) : _json(a);
     });
@@ -161,6 +170,50 @@ void main() {
     expect(find.text('SI-77'), findsOneWidget);
     expect(find.text('كاشير ١ · الزبون لغى'), findsOneWidget);
     expect(find.text('اليوم 00:10'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('الكاشيرية: بيع كل واحد وفرقه، واللي قفّل بلا بيع بيبين، وفلتر الفروقات', (t) async {
+    await open(t, 1.3);
+    await t.scrollUntilVisible(find.byKey(const Key('closings')), 150, scrollable: find.byType(Scrollable).last);
+    await t.ensureVisible(find.byKey(const Key('closings')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('closings')));
+    await settle(t);
+    await settle(t);
+    expect(find.text('سامي'), findsOneWidget);
+    expect(find.text('812.500'), findsOneWidget);
+    expect(find.text('-4.250'), findsOneWidget);
+    expect(find.text('رامي'), findsOneWidget);
+    expect(asked.lastWhere((u) => u.path.endsWith('/cashiers/best')).queryParameters['fromUtc'], '2026-12-31T21:00:00.000Z');
+    final page = find.byType(Scrollable).last;
+    await t.scrollUntilVisible(find.byKey(const Key('onlyVariance')), 100, scrollable: page);
+    await t.tap(find.byKey(const Key('onlyVariance')));
+    await settle(t);
+    await t.scrollUntilVisible(find.text('بيعات كانت معلّقة'), 100, scrollable: page);
+    expect(find.text('-9.463'), findsOneWidget);
+    expect(find.text('مطابق'), findsNothing);
+    await t.tap(find.text('الشهر'));
+    await settle(t);
+    expect(asked.lastWhere((u) => u.path.endsWith('/cashiers/best')).queryParameters['fromUtc'], '2026-12-31T21:00:00.000Z');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('«راجعته»: بيتعلّم عند السيرفر، والعدّاد بينزل، وفشله بيبين وما بيغيّر إشي', (t) async {
+    await open(t, 1.3);
+    await t.tap(find.text('التنبيهات'));
+    await settle(t);
+    forbidden = true;
+    await t.tap(find.byKey(const Key('review-n1')));
+    await settle(t);
+    expect(find.text('ما عندك صلاحية لهالعملية.'), findsOneWidget);
+    expect(find.byKey(const Key('review-n1')), findsOneWidget);
+    forbidden = false;
+    await t.tap(find.byKey(const Key('review-n1')));
+    await settle(t);
+    expect(asked.any((u) => u.path.endsWith('/notifications/n1/read')), isTrue);
+    expect(find.byKey(const Key('review-n1')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('filter-Critical')), matching: find.text('3')), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 

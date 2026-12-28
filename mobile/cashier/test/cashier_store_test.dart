@@ -295,6 +295,20 @@ void main() {
     });
   });
 
+  test('جهة تانية جدّدت الجلسة بنفس اللحظة: ما بنطلّع المستخدم', () async {
+    freshDevice();
+    final server = FakeServer()
+      ..expireToken = true
+      ..rejectRefresh = true;
+    final api = await signedInClient(server.client);
+    final asked = api.get('/payment-methods');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await SessionStore().write({...session, 'accessToken': 'new', 'refreshToken': 'r9'});
+    server.expireToken = false;
+    expect(await asked, isNotEmpty);
+    expect(api.session!.accessToken, 'new');
+  });
+
   test('بيعة بلا نت بعد ما التلفون نام: وقتها الفعلي، والكمبيوتر ما بيتأثر بساعته', () async {
     for (final (platform, slept) in [(TargetPlatform.android, true), (TargetPlatform.windows, false)]) {
       debugDefaultTargetPlatformOverride = platform;

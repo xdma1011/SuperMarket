@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:spkt_core/spkt_core.dart';
 
 import '../shop_clock.dart';
+import 'closings_page.dart';
 import 'watch_page.dart';
 
 class TodayPage extends StatelessWidget {
@@ -66,7 +67,11 @@ class TodayPage extends StatelessWidget {
               AmountRow('عدد الفواتير', '${month['invoiceCount']}'),
             ]),
           ),
-          const SectionTitle('آخر تقفيلات الصندوق'),
+          SectionTitle('الكاشيرية والتقفيلات',
+              trailing: TextButton(
+                  key: const Key('closings'),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ClosingsPage(api: api, branchId: branchId, clock: clock))),
+                  child: const Text('التفاصيل'))),
           Panel(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: closings.isEmpty
