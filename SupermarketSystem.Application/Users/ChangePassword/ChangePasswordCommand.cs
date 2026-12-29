@@ -89,9 +89,10 @@ public sealed class ChangePasswordHandler
             : await ApplyAsync(user, command.NewPassword, keepSessionId: null, cancellationToken);
     }
 
-    private static Error? Validate(string? password) =>
+    /// <summary>نفس القاعدة لإنشاء مستخدم، ولتغيير كلمة سره وتصفيرها.</summary>
+    internal static Error? Validate(string? password) =>
         string.IsNullOrWhiteSpace(password) || password.Length < MinLength
-            ? Error.Validation("User.PasswordTooShort", $"كلمة السر الجديدة لازم {MinLength} خانات أو أكتر.")
+            ? Error.Validation("User.PasswordTooShort", $"كلمة السر لازم {MinLength} خانات أو أكتر.")
             : null;
 
     private async Task<Result> ApplyAsync(User user, string newPassword, Guid? keepSessionId, CancellationToken cancellationToken)

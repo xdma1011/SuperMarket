@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
+using SupermarketSystem.Application.Users.ChangePassword;
 using SupermarketSystem.Domain.Identity;
 
 namespace SupermarketSystem.Application.Users.CreateUser;
@@ -29,9 +30,9 @@ public static class CreateUserValidator
             return Error.Validation("User.UsernameRequired", "اسم المستخدم مطلوب.");
         }
 
-        if (string.IsNullOrWhiteSpace(command.Password) || command.Password.Length < 3)
+        if (ChangePasswordHandler.Validate(command.Password) is { } passwordError)
         {
-            return Error.Validation("User.PasswordTooShort", "كلمة السر قصيرة جدًا.");
+            return passwordError;
         }
 
         return null;

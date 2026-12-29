@@ -152,6 +152,19 @@ describe('UsersComponent', () => {
       expect(apiClientSpy.put).toHaveBeenCalled();
     });
 
+    it('كلمة سر أقل من 6 خانات ما بتنبعت، لا بالإنشاء ولا بالتعديل', async () => {
+      component.fullName = 'س';
+      component.username = 's';
+      component.selectedRoleId = 'r1';
+      component.selectedBranchId = 'b1';
+      component.password = '12345';
+
+      await component.submit();
+
+      expect(component.formError()).toContain('6 خانات');
+      expect(apiClientSpy.post).not.toHaveBeenCalled();
+    });
+
     it('التعديل بكلمة سر جديدة بيبعتها لـreset-password، وبلاها ما بيبعت', async () => {
       apiClientSpy.put.and.returnValue(of({}));
       apiClientSpy.post.and.returnValue(of({}));

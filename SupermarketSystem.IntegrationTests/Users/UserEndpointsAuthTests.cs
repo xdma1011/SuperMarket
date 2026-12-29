@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Xunit;
 
 namespace SupermarketSystem.IntegrationTests.Users;
@@ -30,5 +31,20 @@ public sealed class UserEndpointsAuthTests : IntegrationTestBase
 
         var response = await cashierClient.GetAsync("/api/v1/users");
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task كلمة_سر_المستخدم_الجديد_ست_خانات_على_الأقل()
+    {
+        var admin = await CreateAuthenticatedClientAsync();
+        Task<HttpResponseMessage> Create(string username, string password) => admin.PostAsJsonAsync("/api/v1/users", new
+        {
+            fullName = "موظف", username, email = $"{username}@local.test", password, roleId = UsersTestDataHelper.CashierRoleId, branchId = Fixture.TestBranchId
+        });
+
+        var tooShort = await Create("short.pw", "12345");
+        Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
+        Assert.Contains("6 خانات", await tooShort.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, (await Create("ok.pw", "123456")).StatusCode);
     }
 }

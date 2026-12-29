@@ -193,6 +193,10 @@ export class UsersComponent implements OnInit {
       this.formError.set('اسم المستخدم وكلمة السر مطلوبان عند الإنشاء.');
       return;
     }
+    if (this.password && this.password.length < 6) {
+      this.formError.set('كلمة السر لازم 6 خانات أو أكتر.');
+      return;
+    }
 
     this.submitting.set(true);
     this.formError.set(null);
