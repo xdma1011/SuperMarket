@@ -64,10 +64,12 @@ public sealed class GlobalSearchHandler
     {
         if (await can(PermissionCodes.CatalogManage))
         {
+            // UNION مش OR - راجع GetProductsHandler.
+            var matching = _context.Products.Where(p => EF.Functions.Like(p.Name.Replace("أ", "ا").Replace("إ", "ا").Replace("آ", "ا").Replace("ة", "ه").Replace("ى", "ي"), like)).Select(p => p.Id)
+                .Union(_context.ProductBarcodes.Where(b => EF.Functions.Like(b.BarcodeValue, like)).Select(b => b.ProductId));
             var products = await _context.Products.AsNoTracking()
+                .Where(p => matching.Contains(p.Id))
                 .Select(p => new { p.Id, p.Name, p.SuggestedRetailPrice, Key = p.Name.Replace("أ", "ا").Replace("إ", "ا").Replace("آ", "ا").Replace("ة", "ه").Replace("ى", "ي") })
-                .Where(x => EF.Functions.Like(x.Key, like)
-                    || _context.ProductBarcodes.Any(b => b.ProductId == x.Id && EF.Functions.Like(b.BarcodeValue, like)))
                 .OrderByDescending(x => EF.Functions.Like(x.Key, starts)).ThenBy(x => x.Name).Take(PerSection)
                 .ToListAsync(cancellationToken);
             hits.AddRange(products.Select(p => new SearchHitDto(

@@ -42,9 +42,11 @@ public sealed class UserEndpointsAuthTests : IntegrationTestBase
             fullName = "موظف", username, email = $"{username}@local.test", password, roleId = UsersTestDataHelper.CashierRoleId, branchId = Fixture.TestBranchId
         });
 
-        var tooShort = await Create("short.pw", "12345");
+        // المستخدمين بيضلوا بين التشغيلات (Respawn ما بيمسحهم): اسم ثابت بيوقع تاني مرة.
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var tooShort = await Create($"short.{suffix}", "12345");
         Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
         Assert.Contains("6 خانات", await tooShort.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Created, (await Create("ok.pw", "123456")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Create($"ok.{suffix}", "123456")).StatusCode);
     }
 }

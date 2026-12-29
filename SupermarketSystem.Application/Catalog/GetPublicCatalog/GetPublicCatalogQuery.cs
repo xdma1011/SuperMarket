@@ -80,13 +80,17 @@ public sealed class GetPublicCatalogHandler
             productsQuery = productsQuery.Where(x => EF.Functions.Like(x.Product.Name, pattern));
         }
 
+        // مجموع الرصيد مرة وحدة لكل الأصناف وبعدها ربط، مش استعلام لكل صنف (وكان بيتكرر بكل شرط ظهور).
+        // نفس سبب IgnoreQueryFilters فوق - Stock كيان Branch-owned كمان.
+        var stockTotals = _context.Stocks.AsNoTracking().IgnoreQueryFilters()
+            .Where(s => s.BranchId == query.BranchId)
+            .GroupBy(s => s.ProductId)
+            .Select(g => new { ProductId = g.Key, OnHand = g.Sum(s => s.QuantityOnHand) });
         var withStock =
             from x in productsQuery
-            // نفس سبب IgnoreQueryFilters فوق - Stock كيان Branch-owned كمان.
-            let stockOnHand = _context.Stocks.AsNoTracking().IgnoreQueryFilters()
-                .Where(s => s.ProductId == x.Product.Id && s.BranchId == query.BranchId)
-                .Sum(s => (decimal?)s.QuantityOnHand) ?? 0
-            select new { x.Product, x.Branch, x.CategoryName, StockOnHand = stockOnHand };
+            join s in stockTotals on x.Product.Id equals s.ProductId into stock
+            from s in stock.DefaultIfEmpty()
+            select new { x.Product, x.Branch, x.CategoryName, StockOnHand = (decimal?)s.OnHand ?? 0 };
 
         var visible = withStock.Where(x =>
             x.Branch.SellingPrice > highPriceThreshold ? x.StockOnHand >= minStockHigh :

@@ -61,8 +61,10 @@ public sealed class GetProductsHandler
         {
             // بالاسم أو الباركود (بحث الكتالوج، 28/9/2026 - كان بالاسم بس).
             var pattern = $"%{paging.Search.Trim()}%";
-            products = products.Where(p => EF.Functions.Like(p.Name, pattern)
-                || _context.ProductBarcodes.Any(b => b.ProductId == p.Id && EF.Functions.Like(b.BarcodeValue, pattern)));
+            // UNION مش OR: مع OR، SQL Server بيفحص كل الباركودات لكل صنف (17 ثانية على 4,000 صنف، 29/12/2026).
+            var matching = _context.Products.Where(p => EF.Functions.Like(p.Name, pattern)).Select(p => p.Id)
+                .Union(_context.ProductBarcodes.Where(b => EF.Functions.Like(b.BarcodeValue, pattern)).Select(b => b.ProductId));
+            products = products.Where(p => matching.Contains(p.Id));
         }
 
         products = ApplySort(products, paging);
