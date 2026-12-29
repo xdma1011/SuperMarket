@@ -19,6 +19,7 @@ builder.Configuration
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddAppRateLimiting(builder.Configuration);
+builder.Services.AddAppCompression();
 
 // سجل بملف يومي (2-أ بند 4) - بلا حزمة جديدة، راجع DailyFileLoggerProvider. المجلد الافتراضي `logs` جنب الـAPI.
 if (builder.Configuration.GetValue("Logging:File:Enabled", true))
@@ -117,6 +118,8 @@ var app = builder.Build();
 // محلي، بلا نشر سحابي أو بيئة إنتاج فعلية - راجع CLAUDE.md)، فمافي داعي
 // شرط بيئة كان بيسبب لخبطة "وين الـSwagger" كل ما ASPNETCORE_ENVIRONMENT
 // ما يكون مضبوط بالضبط بالطريقة اللي تشغّل فيها المشروع.
+// أول إشي: بيلفّ كل اللي بعده، ومنه ردود الأخطاء.
+app.UseResponseCompression();
 app.UseSwagger();
 app.UseSwaggerUI();
 
