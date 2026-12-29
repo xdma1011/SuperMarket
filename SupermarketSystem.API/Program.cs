@@ -127,6 +127,7 @@ app.UseSwaggerUI();
 // already carry it.
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
+app.UseAdminWebFiles();
 app.UseMiddleware<ClientVersionMiddleware>();
 
 // CORS لازم يسبق المصادقة والتخويل — طلبات preflight (OPTIONS) لازم
@@ -175,6 +176,7 @@ app.MapReportingEndpoints();
 app.MapFinanceEndpoints();
 app.MapPartnersEndpoints();
 app.MapEmployeeEndpoints();
+app.MapAdminWebPages();
 
 // فحص Migrations ناقصة عند الإقلاع (2-أ بند 1، 8/10/2026): نسيان `dotnet ef database update` بعد تحديث كان بيطلع 500 غامضة بنص
 // الاستخدام. هون بس بنكتب رسالة واضحة بالسجل (ما بنطبّق شي تلقائيًا - قاعدة صاحب المشروع الحقيقية، هو بيطبّقها يدويًا §1.4).
@@ -206,9 +208,6 @@ app.Run();
 // STILL NOT IMPLEMENTED (deliberate, tracked):
 //   - HTTPS redirection enforcement — deployment concerns,
 //     added with the hosting decision rather than guessed at now.
-//   - CORS origins are hardcoded to localhost:4200 for local development.
-//     A production deployment must move this list into configuration
-//     (appsettings/environment variables) rather than editing this file.
 
 // Top-level statements generate an *internal* Program class by default —
 // WebApplicationFactory<Program> (SupermarketSystem.IntegrationTests) needs

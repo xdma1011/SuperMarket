@@ -4,7 +4,7 @@ using SupermarketSystem.Application.Authentication.Passkeys;
 
 namespace SupermarketSystem.API.Endpoints;
 
-/// <summary>دخول لوحة الإدارة بالبصمة (WebAuthn). المواقع المسموحة نفس قائمة CORS (Cors:AdditionalOrigins) - المتصفح بيطلب HTTPS إلا على localhost.</summary>
+/// <summary>دخول لوحة الإدارة بالبصمة (WebAuthn). المواقع المسموحة نفس قائمة CORS (Cors:AdditionalOrigins)، وعنوان السيرفر نفسه لو بيقدّم اللوحة - المتصفح بيطلب HTTPS إلا على localhost.</summary>
 public static class PasskeyEndpoints
 {
     public static IEndpointRouteBuilder MapPasskeyEndpoints(this IEndpointRouteBuilder app, IReadOnlyCollection<string> allowedOrigins)
@@ -23,7 +23,7 @@ public static class PasskeyEndpoints
                 var command = new PasskeyLoginCommand(
                     request.Challenge, request.CredentialId, request.ClientDataJson, request.AuthenticatorData, request.Signature, request.BranchId,
                     http.Connection.RemoteIpAddress?.ToString(), string.IsNullOrWhiteSpace(device) ? null : device);
-                return (await handler.LoginAsync(command, allowedOrigins, cancellationToken)).ToHttpResult();
+                return (await handler.LoginAsync(command, http.AdminWebOrigins(allowedOrigins), cancellationToken)).ToHttpResult();
             })
             .WithName("PasskeyLogin")
             .WithSummary("دخول بالبصمة - نفس جلسة الدخول العادي.")
@@ -46,8 +46,8 @@ public static class PasskeyEndpoints
             .Produces<PasskeyRegistrationOptionsDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        mine.MapPost("/", async (RegisterPasskeyCommand command, PasskeyHandler handler, CancellationToken cancellationToken) =>
-                (await handler.RegisterAsync(command, allowedOrigins, cancellationToken)).ToHttpResult())
+        mine.MapPost("/", async (RegisterPasskeyCommand command, HttpContext http, PasskeyHandler handler, CancellationToken cancellationToken) =>
+                (await handler.RegisterAsync(command, http.AdminWebOrigins(allowedOrigins), cancellationToken)).ToHttpResult())
             .WithName("RegisterPasskey")
             .WithSummary("حفظ مفتاح البصمة لهالجهاز.")
             .Produces<PasskeyDto>(StatusCodes.Status200OK)

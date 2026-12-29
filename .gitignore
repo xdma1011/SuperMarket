@@ -25,3 +25,6 @@ run/simulation-results/
 
 # تقارير التغطية (ng test --code-coverage)
 SupermarketSystem.AdminWeb/coverage/
+
+# نتيجة run\14-publish-one-site.bat (فيها appsettings.json)
+/publish/
