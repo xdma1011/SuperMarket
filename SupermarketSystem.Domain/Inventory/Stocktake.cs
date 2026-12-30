@@ -174,4 +174,7 @@ public class StocktakeItem : Entity
     /// جرد تاني لنفس الصنف انعتمد بعد ما انعدّ هون: تصحيحه صار بالرصيد، فبينضاف للمتوقع عشان نفس الفرق ما يتطبّق مرتين.
     /// </summary>
     public void AbsorbLaterCorrections(decimal netCorrection) => ExpectedQuantity += netCorrection;
+
+    /// <summary>جرد تاني عدّ نفس الصنف بعد هالعدّ وانعتمد: هو الأصح، وهون ما في فرق يتطبّق.</summary>
+    public void SupersedeByNewerCount() => ExpectedQuantity = CountedQuantity ?? ExpectedQuantity;
 }

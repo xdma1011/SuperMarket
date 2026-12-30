@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SupermarketSystem.Domain.Notifications;
 using Microsoft.Extensions.Hosting;
@@ -35,6 +36,7 @@ public static class PendingReviewSettingsKeys
 /// </summary>
 public sealed class PendingReviewEscalationBackgroundService : BackgroundService
 {
+    private const string TitlePrefix = "تصعيد: ";
     private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -58,7 +60,8 @@ public sealed class PendingReviewEscalationBackgroundService : BackgroundService
         while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    private async Task RunEscalationCheckAsync(CancellationToken cancellationToken)
+    /// <summary>دورة وحدة. public للاختبار.</summary>
+    public async Task RunEscalationCheckAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -86,12 +89,21 @@ public sealed class PendingReviewEscalationBackgroundService : BackgroundService
                 return;
             }
 
+            // إعادة تشغيل السيرفر كم مرة باليوم ما بتبعت نفس التنبيه الخطير كل مرة.
+            var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var since = dateTimeProvider.UtcNow.AddHours(-23);
+            if (await db.Notifications.IgnoreQueryFilters().AsNoTracking()
+                    .AnyAsync(n => n.Title.StartsWith(TitlePrefix) && n.CreatedAtUtc > since, cancellationToken))
+            {
+                return;
+            }
+
             var body = string.Join(
                 "\n",
                 overdue.Select(i => $"- [{i.TypeTitle}] {i.Title} — {i.OccurredAtUtc:yyyy-MM-dd HH:mm} UTC"));
 
             await notificationDispatcher.NotifyAsync(
-                $"تصعيد: {overdue.Count} عملية بانتظار مراجعة منذ أكثر من {thresholdDays:0} يوم",
+                $"{TitlePrefix}{overdue.Count} عملية بانتظار مراجعة منذ أكثر من {thresholdDays:0} يوم",
                 body,
                 cancellationToken,
                 NotificationSeverity.Critical,

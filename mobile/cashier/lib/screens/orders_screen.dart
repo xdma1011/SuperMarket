@@ -470,7 +470,7 @@ class _CashDialog extends StatefulWidget {
 }
 
 class _CashDialogState extends State<_CashDialog> {
-  late final _amount = TextEditingController(text: widget.max.money);
+  late final _amount = TextEditingController(text: widget.max.money.replaceAll(',', '')); // الفاصلة بالخانة عشرية، فـ"1,234.500" ما كانت تنقرا
 
   @override
   void dispose() {

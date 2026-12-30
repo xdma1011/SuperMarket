@@ -245,6 +245,20 @@ describe('StockTransfersComponent', () => {
       expect(component.formOpen()).toBeFalse();
     });
 
+    it('الرد ضاع وانبعت مرة تانية: نفس مفتاح عدم التكرار', async () => {
+      const keyOf = () => (apiClientSpy.post.calls.mostRecent().args[2] as Record<string, unknown>)['clientRequestId'];
+      component.sourceBranchId = 'b1';
+      component.destinationBranchId = 'b2';
+      component.lines = [validLine];
+      apiClientSpy.post.and.returnValue(throwError(() => new Error('timeout')));
+      await component.submit();
+      const first = keyOf();
+      await component.submit();
+
+      expect(first).toBeTruthy();
+      expect(keyOf()).toBe(first);
+    });
+
     it('يعرض رسالة الخطأ التفصيلية من الباك إند لو موجودة', async () => {
       component.sourceBranchId = 'b1';
       component.destinationBranchId = 'b2';

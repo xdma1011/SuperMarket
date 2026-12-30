@@ -92,6 +92,26 @@ void main() {
     await close(t);
   });
 
+  testWidgets('كبس مبلغ كاش وبعدها دفع فيزا: ما بيطلع باقي للزبون', (t) async {
+    await open(t);
+    await scan(t, '1002');
+    await t.ensureVisible(find.byKey(const Key('quick-1')));
+    await t.tap(find.byKey(const Key('quick-1')));
+    await t.pump();
+    expect(find.text('2.600'), findsOneWidget);
+    await t.ensureVisible(find.text('فيزا'));
+    await t.tap(find.text('فيزا'));
+    await t.pump();
+    expect(find.text('2.600'), findsNothing);
+    await t.ensureVisible(find.byKey(const Key('complete')));
+    await t.tap(find.byKey(const Key('complete')));
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump(const Duration(milliseconds: 200));
+    expect(server.sales.values.single['payments'][0]['amount'], 2.4);
+    expect(find.text('رجّع للزبون'), findsNothing);
+    await close(t);
+  });
+
   testWidgets('الكيبورد مفتوح على تلفون صغير بخط كبير: بلا Overflow وزر البيع بينوصل', (t) async {
     await open(t, text: 1.3);
     await scan(t, '1002');

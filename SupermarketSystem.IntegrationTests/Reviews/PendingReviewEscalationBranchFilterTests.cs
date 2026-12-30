@@ -1,3 +1,5 @@
+using SupermarketSystem.Infrastructure.Services;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SupermarketSystem.Application.Inventory.RecordComplimentaryIssue;
 using SupermarketSystem.Application.Reviews.GetPendingReviews;
@@ -51,5 +53,33 @@ public sealed class PendingReviewEscalationBranchFilterTests : IntegrationTestBa
 
         var withIgnore = await reviewsHandler.HandleAsync(CancellationToken.None, ignoreBranchFilter: true);
         Assert.Contains(withIgnore.Items, i => i.Type == PendingReviewType.ComplimentaryIssue);
+    }
+
+    [Fact]
+    public async Task إعادة_تشغيل_السيرفر_ما_بتكرر_تنبيه_التصعيد_بنفس_اليوم()
+    {
+        using (var setupScope = CreateScope())
+        {
+            await TestDataBuilder.ActAsAdminAsync(setupScope, Fixture);
+            var db = CreateDbContext(setupScope);
+            var (product, unit) = await TestDataBuilder.CreateActiveProductAsync(db, "منتج ضيافة قديمة", isComplimentaryAllowed: true);
+            await TestDataBuilder.SetStockAsync(db, product.Id, Fixture.TestBranchId, 100m);
+            var issued = await setupScope.ServiceProvider.GetRequiredService<RecordComplimentaryIssueHandler>().HandleAsync(
+                new RecordComplimentaryIssueCommand(product.Id, unit.Id, Fixture.TestBranchId, Quantity: 15m, Reason: "اختبار"), CancellationToken.None);
+            Assert.True(issued.IsSuccess);
+            await db.StockMovements.IgnoreQueryFilters().Where(m => m.ProductId == product.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.OccurredAtUtc, DateTime.UtcNow.AddDays(-10)));
+        }
+
+        for (var start = 0; start < 3; start++)
+        {
+            await new PendingReviewEscalationBackgroundService(
+                Fixture.Factory.Services.GetRequiredService<IServiceScopeFactory>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<PendingReviewEscalationBackgroundService>.Instance).RunEscalationCheckAsync(CancellationToken.None);
+        }
+
+        using var scope = CreateScope();
+        Assert.Equal(1, await CreateDbContext(scope).Notifications.IgnoreQueryFilters()
+            .CountAsync(n => n.Channel == Domain.Notifications.NotificationChannel.InApp && n.Title.StartsWith("تصعيد: ")));
     }
 }

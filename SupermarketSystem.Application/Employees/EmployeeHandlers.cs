@@ -298,7 +298,8 @@ public sealed class RecordEmployeePaymentHandler
         var deducted = command.Type == EmployeePaymentType.Salary ? Math.Round(command.AdvanceDeducted, 3, MidpointRounding.AwayFromZero) : 0m;
 
         var totals = (await EmployeeBalances.LoadAsync(_context, new[] { employee.Id }, cancellationToken))[employee.Id];
-        if (deducted > totals.OutstandingAdvance)
+        // رصيد سالب (إله بقية من بضاعة رجّعها بعد ما انخصمت) ما بيمنع راتب بلا خصم.
+        if (deducted > 0 && deducted > totals.OutstandingAdvance)
         {
             return Result.Failure<(RecordEmployeePaymentResponse Response, EmployeePayment Payment)>(Error.BusinessRule("EmployeePayment.DeductionExceedsAdvance",
                 $"الخصم ({deducted:0.000}) أكتر من اللي على الموظف من سلف وبضاعة ({totals.OutstandingAdvance:0.000})."));

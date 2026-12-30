@@ -259,11 +259,12 @@ public sealed class CompleteSaleHandler
     /// <summary>
     /// بيع طلب زبون: afterSaved بيشتغل جوّا نفس معاملة البيعة بعد حفظها (بيسكّر الطلب)، فشله بيرجّع البيعة كلها. قبل هيك الطلب كان
     /// يتسكّر بمعاملة تانية، فبيعة منجزة ممكن طلبها ينرفض وكوبونها يرجع.
+    /// goodsAlreadyOut = البضاعة طلعت مع السائق والزبون دفع: صنف انوقف وهو بالطريق بيتسجّل وبيتعلّم للمراجعة، مش بيعلّق المصاري بلا فاتورة.
     /// </summary>
     public Task<Result<CompleteSaleResponse>> HandleOrderAsync(
         CompleteSaleCommand command, CouponSaleDiscount? coupon,
-        Func<CompleteSaleResponse, CancellationToken, Task<Result>> afterSaved, CancellationToken cancellationToken) =>
-        HandleCoreAsync(command, atCost: null, coupon, cancellationToken, afterSaved);
+        Func<CompleteSaleResponse, CancellationToken, Task<Result>> afterSaved, CancellationToken cancellationToken, bool goodsAlreadyOut = false) =>
+        HandleCoreAsync(command, atCost: null, coupon, cancellationToken, afterSaved, goodsAlreadyOut);
 
     /// <summary>
     /// سحب بضاعة لصاحب المحل/شريك بسعر التكلفة (28/9/2026) - نفس مسار البيع بالكامل (مخزون ذري، رقم
@@ -285,7 +286,8 @@ public sealed class CompleteSaleHandler
         AtCostMode? atCost,
         CouponSaleDiscount? coupon,
         CancellationToken cancellationToken,
-        Func<CompleteSaleResponse, CancellationToken, Task<Result>>? afterSaved = null)
+        Func<CompleteSaleResponse, CancellationToken, Task<Result>>? afterSaved = null,
+        bool goodsAlreadyOut = false)
     {
         var validationError = CompleteSaleValidator.Validate(command);
         if (validationError is not null)
@@ -484,7 +486,15 @@ public sealed class CompleteSaleHandler
                     Error.NotFound("Sale.ProductNotFound", "في صنف بالفاتورة مش موجود."));
             }
 
-            if (product.Status != Domain.Catalog.ProductStatus.Active)
+            var stoppedWhileOut = goodsAlreadyOut
+                && (product.Status != Domain.Catalog.ProductStatus.Active
+                    || productBranches.TryGetValue(item.ProductId, out var outBranch) && !outBranch.IsAvailableForSale);
+            if (stoppedWhileOut)
+            {
+                reviewFlags.Add($"الصنف '{product.Name}' انوقف بيعه والطلب مع السائق - انسجّل لأن البضاعة طلعت.");
+            }
+
+            if (!stoppedWhileOut && product.Status != Domain.Catalog.ProductStatus.Active)
             {
                 return Result.Failure<CompleteSaleResponse>(
                     Error.BusinessRule("Sale.ProductNotActive", $"الصنف '{product.Name}' موقوف وما بينباع."));
@@ -510,7 +520,7 @@ public sealed class CompleteSaleHandler
                         $"الصنف '{product.Name}' ما إله سعر بهالفرع. اربطه بالفرع وحدد سعره من دليل الأصناف."));
             }
 
-            if (!productBranch.IsAvailableForSale)
+            if (!stoppedWhileOut && !productBranch.IsAvailableForSale)
             {
                 return Result.Failure<CompleteSaleResponse>(
                     Error.BusinessRule("Sale.ProductNotAvailableAtBranch", $"الصنف '{product.Name}' مش متاح للبيع بهالفرع."));

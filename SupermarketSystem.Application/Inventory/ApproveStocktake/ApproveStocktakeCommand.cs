@@ -5,6 +5,7 @@ using SupermarketSystem.Application.Common.Notifications;
 using SupermarketSystem.Application.Common.Interfaces;
 using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Domain.Identity;
+using SupermarketSystem.Domain.Common;
 using SupermarketSystem.Domain.Inventory;
 using SupermarketSystem.Application.Inventory.ReturnedPendingStocktake;
 
@@ -87,20 +88,8 @@ public sealed class ApproveStocktakeHandler
                 Error.BusinessRule("Stocktake.NotCompleted", $"لا يمكن اعتماد جرد بحالة {stocktake.Status}؛ يجب إكماله أولًا."));
         }
 
-        await AbsorbLaterCorrectionsAsync(stocktake, cancellationToken);
-
-        var variantItems = stocktake.Items.Where(i => i.VarianceQuantity is not 0 and not null)
-            .OrderBy(i => i.ProductId).ThenBy(i => i.ProductBatchId).ToList();
-
-        if (variantItems.Count == 0)
-        {
-            stocktake.Approve(_currentUser.UserId ?? User.SystemUserId, _dateTimeProvider.UtcNow);
-            await _context.SaveChangesAsync(cancellationToken);
-            return Result.Success(new ApproveStocktakeResponse(stocktake.Id, stocktake.StocktakeNumber, Array.Empty<ApproveStocktakeAppliedCorrectionDto>()));
-        }
-
         // وحدة أساسية لكل منتج معني — دفعة واحدة، لا استعلام داخل الحلقة.
-        var productIds = variantItems.Select(i => i.ProductId).Distinct().ToList();
+        var productIds = stocktake.Items.Where(i => i.CountedAtUtc is not null).Select(i => i.ProductId).Distinct().ToList();
         var baseUnitByProduct = await _context.ProductUnits.AsNoTracking()
             .Where(u => productIds.Contains(u.ProductId) && u.IsBaseUnit)
             .ToDictionaryAsync(u => u.ProductId, u => u.Id, cancellationToken);
@@ -113,6 +102,15 @@ public sealed class ApproveStocktakeHandler
 
         var result = await _transactionalExecutor.ExecuteAsync<ApproveStocktakeResponse>(async ct =>
         {
+            // اعتماد جردين لنفس الفرع بنفس اللحظة: بلا القفل ولا واحد بيشوف تصحيح التاني ونفس الفرق بينطرح مرتين (نفس قفل التقفيل).
+            await _context.BranchDocumentSequences.IgnoreQueryFilters()
+                .Where(q => q.BranchId == stocktake.BranchId && q.DocumentType == DocumentType.StockTransfer)
+                .ExecuteUpdateAsync(u => u.SetProperty(q => q.CurrentValue, q => q.CurrentValue), ct);
+
+            await ReconcileWithOtherStocktakesAsync(stocktake, ct);
+            var variantItems = stocktake.Items.Where(i => i.VarianceQuantity is not 0 and not null)
+                .OrderBy(i => i.ProductId).ThenBy(i => i.ProductBatchId).ToList();
+
             var appliedCorrections = new List<ApproveStocktakeAppliedCorrectionDto>();
             var movements = new List<StockMovement>();
 
@@ -303,8 +301,11 @@ public sealed class ApproveStocktakeHandler
             link: linkSaleNumber is null ? $"/stocktakes/{stocktake.Id}" : $"/returns?search={Uri.EscapeDataString(linkSaleNumber)}");
     }
 
-    /// <summary>جردين مفتوحين لنفس الصنف: التاني ما بيطبّق فرق صحّحه الأول بعد ما انعدّ الصنف هون (راجع StocktakeItem.AbsorbLaterCorrections).</summary>
-    private async Task AbsorbLaterCorrectionsAsync(Stocktake stocktake, CancellationToken cancellationToken)
+    /// <summary>
+    /// جردين مفتوحين لنفس الصنف. عدّ أحدث منه انعتمد = هو الصح، وهالعدّ القديم ما بيصحّح إشي (قبل كان بيرجّع اللي صحّحه الأحدث:
+    /// رصيد زايد وفائض وهمي بكشف الربح، انمسك 30/12/2026). عدّ أقدم انعتمد بعد ما انعدّ الصنف هون = تصحيحه بينضاف للمتوقع عشان ما يتطبّق مرتين.
+    /// </summary>
+    private async Task ReconcileWithOtherStocktakesAsync(Stocktake stocktake, CancellationToken cancellationToken)
     {
         var counted = stocktake.Items.Where(i => i.CountedAtUtc is not null).ToList();
         if (counted.Count == 0)
@@ -314,6 +315,14 @@ public sealed class ApproveStocktakeHandler
 
         var productIds = counted.Select(i => i.ProductId).Distinct().ToList();
         var firstCountAtUtc = counted.Min(i => i.CountedAtUtc!.Value);
+
+        var newerCounts = await _context.Stocktakes.AsNoTracking()
+            .Where(s => s.BranchId == stocktake.BranchId && s.Id != stocktake.Id && s.Status == StocktakeStatus.Approved)
+            .SelectMany(s => s.Items)
+            .Where(i => productIds.Contains(i.ProductId) && i.CountedAtUtc > firstCountAtUtc)
+            .Select(i => new { i.ProductId, i.ProductBatchId, i.CountedAtUtc })
+            .ToListAsync(cancellationToken);
+
         var corrections = await _context.StockMovements.AsNoTracking()
             .Where(m => m.BranchId == stocktake.BranchId && productIds.Contains(m.ProductId) && m.OccurredAtUtc > firstCountAtUtc
                 && (m.MovementType == MovementType.StocktakeCorrectionIncrease || m.MovementType == MovementType.StocktakeCorrectionDecrease))
@@ -322,6 +331,12 @@ public sealed class ApproveStocktakeHandler
 
         foreach (var item in counted)
         {
+            if (newerCounts.Any(c => c.ProductId == item.ProductId && c.ProductBatchId == item.ProductBatchId && c.CountedAtUtc > item.CountedAtUtc))
+            {
+                item.SupersedeByNewerCount();
+                continue;
+            }
+
             var net = corrections
                 .Where(c => c.ProductId == item.ProductId && c.ProductBatchId == item.ProductBatchId && c.OccurredAtUtc > item.CountedAtUtc)
                 .Sum(c => c.MovementType == MovementType.StocktakeCorrectionIncrease ? c.QuantityBase : -c.QuantityBase);

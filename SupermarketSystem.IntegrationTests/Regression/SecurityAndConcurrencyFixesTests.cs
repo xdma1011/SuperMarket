@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using SupermarketSystem.Application.Common.Results;
 using SupermarketSystem.Application.Customers.RedeemLoyaltyPoints;
 using SupermarketSystem.Application.Employees;
 using SupermarketSystem.Application.Ordering.Coupons;
@@ -13,6 +14,7 @@ using SupermarketSystem.Application.Partners;
 using SupermarketSystem.Application.System.UpdateSecretSetting;
 using SupermarketSystem.Domain.Customers;
 using SupermarketSystem.Domain.Employees;
+using SupermarketSystem.Domain.Identity;
 using SupermarketSystem.Domain.Ordering;
 using SupermarketSystem.Domain.Partners;
 using SupermarketSystem.IntegrationTests.Common;
@@ -211,6 +213,27 @@ public sealed class SecurityAndConcurrencyFixesTests : IntegrationTestBase
         Assert.True(await PayAsync(EmployeePaymentType.Advance, 100m, 0m));
         var results = await Task.WhenAll(Enumerable.Range(0, Parallel).Select(_ => PayAsync(EmployeePaymentType.Salary, 300m, 100m)));
         Assert.Equal(1, results.Count(ok => ok));
+    }
+
+    [Fact]
+    public async Task موظف_إله_بقية_بيقبض_راتبه_بلا_خصم_والخصم_بيضل_مرفوض()
+    {
+        using var scope = CreateScope();
+        await TestDataBuilder.ActAsAdminAsync(scope, Fixture);
+        var db = CreateDbContext(scope);
+        var employee = new Employee(Fixture.TestBranchId, "موظف إله بقية", null, 300m, null);
+        db.Employees.Add(employee);
+        // انخصم منه 5 حق بضاعة وبعدها رجّعها: رصيده -5
+        db.EmployeePayments.Add(EmployeePayment.Salary(employee.Id, Fixture.TestBranchId, 300m, 5m, 2026, 10, false, DateTime.UtcNow.AddDays(-1), null, User.SystemUserId, Guid.NewGuid()));
+        await db.SaveChangesAsync();
+
+        Task<Result<RecordEmployeePaymentResponse>> PayAsync(decimal deducted) => scope.ServiceProvider.GetRequiredService<RecordEmployeePaymentHandler>().HandleAsync(
+            new RecordEmployeePaymentCommand(employee.Id, EmployeePaymentType.Salary, 300m, deducted, 2026, 11, false, null, null, Guid.NewGuid()), CancellationToken.None);
+
+        Assert.True((await PayAsync(1m)).IsFailure);
+        var paid = await PayAsync(0m);
+        Assert.True(paid.IsSuccess, paid.Error?.Message);
+        Assert.Equal(-5m, paid.Value.OutstandingAdvance);
     }
 
     // ===== كود الشريك =====

@@ -256,7 +256,7 @@ export class EmployeesComponent implements OnInit {
       this.errorMessage.set('خصم السلفة لازم يكون بين صفر والراتب.');
       return;
     }
-    if (deduct > employee.outstandingAdvance + 0.0005) {
+    if (deduct > 0 && deduct > employee.outstandingAdvance + 0.0005) {
       this.errorMessage.set(`الخصم أكتر من السلف المتبقية (${employee.outstandingAdvance.toFixed(3)}).`);
       return;
     }

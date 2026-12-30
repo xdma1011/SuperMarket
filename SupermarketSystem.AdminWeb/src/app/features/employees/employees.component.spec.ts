@@ -101,6 +101,17 @@ describe('EmployeesComponent', () => {
     expect(component.successMessage()).toContain('برّا الصندوق');
   });
 
+  it('موظف إله بقية (رصيد سالب): راتبه بينصرف بلا خصم', async () => {
+    component.openPayForm({ ...KHALED, outstandingAdvance: -5 }, 'Salary');
+    component.payAmount = 300;
+    component.payDeduct = 0;
+
+    await component.submitPayment();
+
+    expect(component.errorMessage()).toBeNull();
+    expect((api.post.calls.mostRecent().args[2] as Record<string, unknown>)['advanceDeducted']).toBe(0);
+  });
+
   it('راتب تاني لنفس الشهر: بينصرف بس بينبّه', async () => {
     api.post.and.returnValue(of({ netPaid: 10, outstandingAdvance: 0, paidBeforeForPeriod: 300 }));
     component.openPayForm({ ...KHALED, outstandingAdvance: 0 }, 'Salary');

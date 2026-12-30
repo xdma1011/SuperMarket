@@ -1,3 +1,4 @@
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { Component, OnInit, signal, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -63,6 +64,7 @@ export class PurchasingDraftsComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
 
   readonly uploadModalOpen = signal(false);
+  private readonly uploadKey = new StableRequestId();
   readonly uploading = signal(false);
   readonly uploadError = signal<string | null>(null);
 
@@ -147,7 +149,14 @@ export class PurchasingDraftsComponent implements OnInit {
       const formData = new FormData();
       formData.append('file', this.selectedFile);
 
-      const queryParams: Record<string, string> = { branchId: this.selectedBranchId };
+      // الرد ممكن يضيع والقراءة الآلية بطيئة: نفس الملف = نفس المفتاح، فالمدفوع للمورد ما بيطلع من الدرج مرتين.
+      const file = this.selectedFile;
+      const queryParams: Record<string, string> = {
+        branchId: this.selectedBranchId,
+        clientRequestId: this.uploadKey.for([
+          this.selectedBranchId, file.name, file.size, file.lastModified, this.paidNow ? this.paidNowAmount : null, this.paidNow ? this.paidNowPaymentMethodId : null
+        ])
+      };
       if (this.paidNow && this.paidNowAmount && this.paidNowPaymentMethodId) {
         queryParams['paidNowAmount'] = String(this.paidNowAmount);
         queryParams['paidNowPaymentMethodId'] = this.paidNowPaymentMethodId;
@@ -163,6 +172,7 @@ export class PurchasingDraftsComponent implements OnInit {
         )
       );
 
+      this.uploadKey.done();
       this.closeUploadModal();
       await this.router.navigate(['/purchases/drafts', response.draftId]);
     } catch (err: unknown) {

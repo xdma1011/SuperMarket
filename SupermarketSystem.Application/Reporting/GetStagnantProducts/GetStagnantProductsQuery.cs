@@ -59,19 +59,23 @@ public sealed class GetStagnantProductsHandler
                 (pb, p) => new { pb, p })
             // كان الترتيب بـProductId (عشوائي فعليًا، بلا معنى للمستخدم) —
             // الآن أبجديًا بالاسم، قابل للتصفّح فعليًا.
-            .OrderBy(x => x.p.Name)
+            .OrderBy(x => x.p.Name).ThenBy(x => x.p.Id)
             .Skip(paging.Skip)
             .Take(paging.PageSize)
-            // GroupJoin مع Stock — منتج ممكن ما يكون إله صف Stock أصلًا
-            // (لسه ما اتشرى قط)، فرصيده الحالي null، لا صفر مضلَّل.
-            .GroupJoin(_context.Stocks.AsNoTracking().Where(s => s.BranchId == query.BranchId),
-                x => x.pb.ProductId, s => s.ProductId,
-                (x, stocks) => new { x.pb, x.p, stocks })
-            .SelectMany(
-                x => x.stocks.DefaultIfEmpty(),
-                (x, s) => new StagnantProductItemDto(x.p.Id, x.p.Name, x.pb.SellingPrice, s != null ? s.QuantityOnHand : (decimal?)null))
+            .Select(x => new { x.p.Id, x.p.Name, x.pb.SellingPrice })
             .ToListAsync(cancellationToken);
 
-        return new PagedResult<StagnantProductItemDto>(page, totalCount, paging.PageNumber, paging.PageSize);
+        // الرصيد مجموع كل الدفعات (صف Stock لكل دفعة، وكان الصنف بيتكرر بعدد دفعاته). بلا أي صف = لسه ما اتشرى قط: null مش صفر مضلَّل.
+        var productIds = page.Select(x => x.Id).ToList();
+        var stockByProduct = await _context.Stocks.AsNoTracking()
+            .Where(s => s.BranchId == query.BranchId && productIds.Contains(s.ProductId))
+            .GroupBy(s => s.ProductId)
+            .Select(g => new { ProductId = g.Key, OnHand = g.Sum(s => s.QuantityOnHand) })
+            .ToDictionaryAsync(s => s.ProductId, s => s.OnHand, cancellationToken);
+        var items = page
+            .Select(x => new StagnantProductItemDto(x.Id, x.Name, x.SellingPrice, stockByProduct.TryGetValue(x.Id, out var onHand) ? onHand : null))
+            .ToList();
+
+        return new PagedResult<StagnantProductItemDto>(items, totalCount, paging.PageNumber, paging.PageSize);
     }
 }

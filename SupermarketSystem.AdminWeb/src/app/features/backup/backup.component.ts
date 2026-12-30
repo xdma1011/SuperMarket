@@ -2,6 +2,7 @@ import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { MAX_PAGE_SIZE } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { BackupsOperation } from '../../core/api/operations';
@@ -68,7 +69,7 @@ export class BackupComponent implements OnInit {
 
     try {
       const result = await this.listRequest.run(
-        this.apiClient.get<GetBackupsResponse>(ApiController.Backups, BackupsOperation.List)
+        this.apiClient.get<GetBackupsResponse>(ApiController.Backups, BackupsOperation.List, undefined, { pageSize: MAX_PAGE_SIZE })
       );
       this.backups.set(result.items.items);
       this.stats.set(result.stats);

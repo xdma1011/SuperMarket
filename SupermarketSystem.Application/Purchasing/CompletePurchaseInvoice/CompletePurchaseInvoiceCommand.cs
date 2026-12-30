@@ -328,7 +328,7 @@ public sealed class CompletePurchaseInvoiceHandler
                 from item in _context.PurchaseInvoiceItems.AsNoTracking()
                 join invoice in _context.PurchaseInvoices.AsNoTracking() on item.PurchaseInvoiceId equals invoice.Id
                 join unit in _context.ProductUnits.AsNoTracking() on item.ProductUnitId equals unit.Id
-                where item.ProductId == productId && unit.ConversionFactorToBase > 0
+                where item.ProductId == productId && unit.ConversionFactorToBase > 0 && item.UnitCost > 0 // هدية المورد (ببلاش) مش سعر معتاد
                 orderby invoice.CreatedAtUtc descending
                 select item.UnitCost / unit.ConversionFactorToBase)
                 .Take(5)

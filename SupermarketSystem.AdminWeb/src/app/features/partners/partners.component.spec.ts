@@ -75,6 +75,22 @@ describe('PartnersComponent', () => {
     expect(component.partnerFormOpen()).toBeFalse();
   });
 
+  it('رقم تلغرام مرفوض وحفظ مرة تانية: بيعدّل نفس الشريك وما بيضيف واحد تاني', async () => {
+    api.post.and.returnValue(of({ partnerId: 'new' }));
+    api.put.and.returnValue(throwError(() => ({ error: { detail: 'الرقم مش صحيح' } })));
+    await component.openPartnerForm();
+    component.formName = 'سامي';
+    component.formTelegramPhone = '12';
+    await component.savePartner();
+    expect(component.errorMessage()).toBe('الرقم مش صحيح');
+
+    api.put.and.returnValue(of({}));
+    component.formTelegramPhone = '0791112222';
+    await component.savePartner();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(component.partnerFormOpen()).toBeFalse();
+  });
+
   it('سحب من الجيب بيبعت المصدر ومفتاح عدم التكرار', async () => {
     spyOn(window, 'confirm').and.returnValue(true);
     api.post.and.returnValue(of({}));

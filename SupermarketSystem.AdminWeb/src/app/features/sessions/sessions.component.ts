@@ -2,6 +2,7 @@ import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
+import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { AuthSessionsOperation } from '../../core/api/operations';
@@ -54,7 +55,7 @@ export class SessionsComponent implements OnInit {
 
     try {
       const result = await this.listRequest.run(
-        this.apiClient.get<PagedResult<ActiveSessionItemDto>>(ApiController.AuthSessions, AuthSessionsOperation.List)
+        allPages<PagedResult<ActiveSessionItemDto>>(this.apiClient, ApiController.AuthSessions, AuthSessionsOperation.List)
       );
       this.sessions.set(result.items);
     } catch (err) {

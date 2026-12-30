@@ -76,7 +76,9 @@ public sealed class PartnerStatementBackgroundService : BackgroundService
                     continue;
                 }
 
-                var title = $"ما نزل كشف الشركاء عن {previousMonth.Month}/{previousMonth.Year}";
+                // اسم الفرع بالعنوان: بلاه فرع تاني بنفس اليوم كان ينحسب "منبّه عنه" وما بيوصل تنبيهه.
+                var branchName = await db.Branches.AsNoTracking().Where(b => b.Id == branchId).Select(b => b.Name).FirstOrDefaultAsync(cancellationToken);
+                var title = $"ما نزل كشف الشركاء — {branchName} عن {previousMonth.Month}/{previousMonth.Year}";
                 var alreadyNotified = await db.Notifications.AsNoTracking()
                     .AnyAsync(n => n.Title == title && n.CreatedAtUtc > now.AddDays(-1), cancellationToken);
                 if (!alreadyNotified)

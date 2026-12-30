@@ -5,6 +5,7 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client.service';
 import { allPages } from '../../core/api/all-pages';
 import { isRequestCancelled, latestRequest } from '../../core/api/latest-request';
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { ApiController } from '../../core/api/api-controller.enum';
 import { StockTransfersOperation, BranchesOperation, ProductsOperation } from '../../core/api/operations';
 import { ListSearchComponent, searchFromRoute } from '../../shared/components/list-search/list-search.component';
@@ -105,6 +106,7 @@ export class StockTransfersComponent implements OnInit {
   readonly products = signal<ProductDto[]>([]);
 
   readonly formOpen = signal(false);
+  private readonly transferKey = new StableRequestId();
   readonly submitting = signal(false);
   readonly formError = signal<string | null>(null);
 
@@ -262,20 +264,23 @@ export class StockTransfersComponent implements OnInit {
     this.submitting.set(true);
     this.formError.set(null);
 
+    const body = {
+      sourceBranchId: this.sourceBranchId,
+      destinationBranchId: this.destinationBranchId,
+      items: this.lines.map(l => ({
+        productId: l.productId,
+        productUnitId: l.unitId,
+        quantity: l.quantity,
+        sourceProductBatchId: l.isBatchTracked ? l.selectedBatchId : null
+      }))
+    };
+
     try {
       await firstValueFrom(
-        this.apiClient.post(ApiController.StockTransfers, StockTransfersOperation.Create, {
-          sourceBranchId: this.sourceBranchId,
-          destinationBranchId: this.destinationBranchId,
-          items: this.lines.map(l => ({
-            productId: l.productId,
-            productUnitId: l.unitId,
-            quantity: l.quantity,
-            sourceProductBatchId: l.isBatchTracked ? l.selectedBatchId : null
-          }))
-        })
+        this.apiClient.post(ApiController.StockTransfers, StockTransfersOperation.Create, { ...body, clientRequestId: this.transferKey.for([body]) })
       );
 
+      this.transferKey.done();
       this.closeForm();
       this.pageNumber.set(1);
       await this.loadAll();

@@ -1,3 +1,4 @@
+using SupermarketSystem.IntegrationTests.Common;
 using Microsoft.Extensions.DependencyInjection;
 using SupermarketSystem.Application.Common.Pagination;
 using SupermarketSystem.Application.Reporting.GetCurrentCapitalValue;
@@ -157,6 +158,27 @@ public sealed class GetStagnantProductsTests : IntegrationTestBase
         Assert.Equal(7m, item.SellingPrice);
         // ما اتشرى قط - رصيد Stock null لا صفر مضلَّل.
         Assert.Null(item.CurrentStock);
+    }
+
+    [Fact]
+    public async Task صنف_راكد_بكذا_دفعة_بيطلع_مرة_وحدة_بمجموع_رصيده()
+    {
+        using var scope = CreateScope();
+        scope.ActAsCrossBranchUser();
+        var db = CreateDbContext(scope);
+        var (product, _) = await TestDataBuilder.CreateActiveProductAsync(db, "راكد بدفعات", isBatchTracked: true);
+        await ReportingTestDataBuilder.CreateProductBranchAsync(db, product.Id, Fixture.TestBranchId, 7m);
+        foreach (var (number, stock) in new[] { ("A", 5m), ("B", 7m), ("C", 0m) })
+        {
+            var batch = await TestDataBuilder.CreateBatchAsync(db, product.Id, Fixture.TestBranchId, number, 1m, null);
+            await TestDataBuilder.SetStockAsync(db, product.Id, Fixture.TestBranchId, stock, batch.Id);
+        }
+
+        var result = await scope.ServiceProvider.GetRequiredService<GetStagnantProductsHandler>().HandleAsync(
+            new GetStagnantProductsQuery(new PagedRequest(), Fixture.TestBranchId, DateTime.UtcNow.AddDays(-30)), CancellationToken.None);
+
+        Assert.Equal(12m, Assert.Single(result.Items).CurrentStock);
+        Assert.Equal(1, result.TotalCount);
     }
 }
 

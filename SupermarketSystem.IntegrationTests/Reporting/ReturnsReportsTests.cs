@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SupermarketSystem.Application.Common.Pagination;
 using SupermarketSystem.Application.Reporting.GetRecentReturnedItems;
@@ -102,5 +103,30 @@ public sealed class GetReturnFrequencyByProductTests : IntegrationTestBase
         Assert.Equal(2, item.ReturnCount);
         Assert.Equal(3m, item.TotalQuantityReturned);
         Assert.Equal(30m, item.TotalValueReturned);
+    }
+
+    [Fact]
+    public async Task كرتونة_وحبتين_مرتجعات_بينجمعوا_بالحبة()
+    {
+        using var scope = CreateScope();
+        scope.ActAsCrossBranchUser();
+        var db = CreateDbContext(scope);
+        var categoryId = await ReportingTestDataBuilder.CreateCategoryAsync(db, "تصنيف");
+        var (productId, unitId) = await ReportingTestDataBuilder.CreateProductAsync(db, categoryId, "منتج بكرتونة");
+        var product = await db.Products.Include(p => p.Units).FirstAsync(p => p.Id == productId);
+        var carton = product.AddUnit("كرتونة", 12m, isBaseUnit: false);
+        db.ProductUnits.Add(carton);
+        await db.SaveChangesAsync();
+
+        var cartonSale = await ReportingTestDataBuilder.CreateCompletedSaleAsync(db, Fixture.TestBranchId, productId, carton.Id, 1, 12m);
+        var pieceSale = await ReportingTestDataBuilder.CreateCompletedSaleAsync(db, Fixture.TestBranchId, productId, unitId, 2, 1m);
+        await ReportingTestDataBuilder.CreateReturnAsync(db, cartonSale, productId, carton.Id, 1, 12m, ReturnReason.Defective);
+        await ReportingTestDataBuilder.CreateReturnAsync(db, pieceSale, productId, unitId, 2, 1m, ReturnReason.Defective);
+
+        var result = await scope.ServiceProvider.GetRequiredService<GetReturnFrequencyByProductHandler>().HandleAsync(
+            new GetReturnFrequencyByProductQuery(new PagedRequest(), Fixture.TestBranchId, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(5)),
+            CancellationToken.None);
+
+        Assert.Equal(14m, Assert.Single(result.Items).TotalQuantityReturned);
     }
 }

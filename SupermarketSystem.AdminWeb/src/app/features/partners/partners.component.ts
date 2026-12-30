@@ -398,6 +398,8 @@ export class PartnersComponent implements OnInit {
           this.apiClient.post<{ partnerId: string }>(ApiController.Partners, PartnersOperation.Create, { ...body, branchId: this.branchId, type: this.formType })
         );
         partnerId = created.partnerId;
+        // انحفظ. لو رقم التلغرام انرفض وحفظ مرة تانية، بيعدّل نفس الشريك بدل ما يضيف واحد تاني.
+        this.editingPartnerId = partnerId;
       }
       if (partnerId && telegramPhone !== previousTelegramPhone) {
         await firstValueFrom(this.apiClient.put(ApiController.Partners, PartnersOperation.TelegramPhone, { telegramPhone }, { id: partnerId }));

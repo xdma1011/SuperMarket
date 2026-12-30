@@ -155,16 +155,22 @@ public sealed class CompleteOrderHandler
                 // الطلب الأصلي ما بيحدد دفعة، فهاي أفضل قاعدة افتراضية آمنة.
                 // المخزون بالوحدة الأساسية: "كرتونة وحدة" لازم دفعة فيها 12 حبة، مش حبة.
                 var neededBase = item.Quantity * conversionFactors.GetValueOrDefault(item.ProductUnitId, 1m);
-                var earliestBatch = await (
+                var today = DateOnly.FromDateTime(_dateTimeProvider.UtcNow);
+                var batches = await (
                     from stock in _context.Stocks.AsNoTracking()
                     join batch in _context.ProductBatches.AsNoTracking() on stock.ProductBatchId equals batch.Id
                     where stock.ProductId == item.ProductId && stock.BranchId == order.BranchId
-                          && stock.ProductBatchId != null && stock.QuantityOnHand >= neededBase
-                    orderby batch.ExpiryDate ?? DateOnly.MaxValue
-                    select batch.Id)
-                    .FirstOrDefaultAsync(cancellationToken);
+                          && stock.ProductBatchId != null && stock.QuantityOnHand > 0
+                    select new { batch.Id, batch.ExpiryDate, stock.QuantityOnHand })
+                    .ToListAsync(cancellationToken);
 
-                if (earliestBatch == default)
+                // المنتهية بآخر الدور. ما في دفعة وحدة بتكفي (6 + 6 والطلب 10) = الأكبر، ورصيدها بيصير سالب ومعلَّم حسب إعداد البيع
+                // بالسالب - كان الطلب يعلق بعد ما انقبل وانقبضت مصاريه. تقسيم السطر على دفعتين بيغيّر حساب العرض والتقريب.
+                var earliestBatch = batches.Where(b => b.QuantityOnHand >= neededBase)
+                        .OrderBy(b => b.ExpiryDate < today).ThenBy(b => b.ExpiryDate ?? DateOnly.MaxValue).Select(b => (Guid?)b.Id).FirstOrDefault()
+                    ?? batches.OrderBy(b => b.ExpiryDate < today).ThenByDescending(b => b.QuantityOnHand).Select(b => (Guid?)b.Id).FirstOrDefault();
+
+                if (earliestBatch is null)
                 {
                     return Result.Failure<CompleteSaleResponse>(Error.BusinessRule(
                         "Order.NoBatchAvailable", $"لا توجد دفعة كافية للمنتج '{item.ProductId}' لإكمال الطلب."));
@@ -193,7 +199,8 @@ public sealed class CompleteOrderHandler
         Coupon? coupon = couponRedemption is null
             ? null
             : await _context.Coupons.AsNoTracking().FirstOrDefaultAsync(c => c.Id == couponRedemption.CouponId, cancellationToken);
-        var couponDiscount = coupon is null ? null : new CouponSaleDiscount(coupon.DiscountFor);
+        // طلع مع سائق: الخصم متثبّت من لحظة الطلعة (السائق قبض على أساسه)، حتى لو تعدّل الكوبون وهو بالطريق.
+        var couponDiscount = coupon is null ? null : new CouponSaleDiscount(delivery is null ? coupon.DiscountFor : _ => delivery.CouponDiscount);
 
         var loyaltyEnabled = await _settingsProvider.GetBoolAsync(OrderingPolicyKeys.LoyaltyEnabled, false, cancellationToken);
         var pointsPerUnit = loyaltyEnabled
@@ -247,7 +254,7 @@ public sealed class CompleteOrderHandler
             return Result.Success();
         }
 
-        var saleResult = await _completeSaleHandler.HandleOrderAsync(completeSaleCommand, couponDiscount, CloseOrderAsync, cancellationToken);
+        var saleResult = await _completeSaleHandler.HandleOrderAsync(completeSaleCommand, couponDiscount, CloseOrderAsync, cancellationToken, goodsAlreadyOut: delivery is not null);
         if (saleResult.IsFailure)
         {
             return saleResult;

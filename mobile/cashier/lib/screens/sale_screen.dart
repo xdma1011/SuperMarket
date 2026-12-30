@@ -478,7 +478,7 @@ class _SaleScreenState extends State<SaleScreen> {
           setState(() {
             _emptyCart();
             _busy = false;
-            _lastChange = !credit && received != null && received > total ? (received, received - total) : null;
+            _lastChange = cash && !credit && received != null && received > total ? (received, received - total) : null;
             _message = ('$what: ${total.money} د.أ', BannerKind.success);
           });
           _searchFocus.requestFocus();
@@ -865,7 +865,8 @@ class _SaleScreenState extends State<SaleScreen> {
 
   Widget _payPane(bool wide) {
     final total = _total, received = Dec.tryParseInput(_received.text), chosen = _chosen;
-    final change = received == null ? null : received - total;
+    // الباقي للكاش بس: كبس «5» وبعدها غيّر لفيزا = ما في إشي بيرجع للزبون من الدرج.
+    final change = received == null || !(chosen?.isCash ?? false) ? null : received - total;
     final canSell = _cart.isNotEmpty && !_busy;
     final money = FittedBox(
         fit: BoxFit.scaleDown,

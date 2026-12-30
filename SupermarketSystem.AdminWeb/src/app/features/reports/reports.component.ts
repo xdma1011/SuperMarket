@@ -159,8 +159,10 @@ export class ReportsComponent implements OnInit {
     const report = this.route?.snapshot.queryParamMap.get('report');
     const special = ['sales-summary', 'capital-value', 'supplier-debts', 'product-margin', 'customer-debts'];
     if (report && (special.includes(report) || REPORT_CONFIGS.some(r => r.id === report))) this.activeReportId.set(report);
-    this.loadBranches();
-    this.loadActiveReport();
+    // تقرير الفرع بيستنى الفروع، وإلا بيفتح على «حدّد فرع» مع إنه الفرع بينختار بعدها بلحظة.
+    const branches = this.loadBranches();
+    if (this.activeConfig?.requiresBranch) branches.then(() => this.loadActiveReport());
+    else this.loadActiveReport();
   }
 
   private async loadBranches(): Promise<void> {

@@ -41,7 +41,7 @@ public class StockTransfer : AuditableEntity, IHasRowVersion
 
     public StockTransfer(
         Guid sourceBranchId, Guid destinationBranchId, string transferNumber,
-        Guid dispatchedByUserId, DateTime dispatchedAtUtc)
+        Guid dispatchedByUserId, DateTime dispatchedAtUtc, Guid? id = null) : base(id ?? Guid.NewGuid())
     {
         if (sourceBranchId == destinationBranchId)
         {

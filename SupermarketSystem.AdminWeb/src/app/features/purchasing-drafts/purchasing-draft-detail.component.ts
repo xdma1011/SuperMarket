@@ -222,10 +222,10 @@ export class PurchasingDraftDetailComponent implements OnInit {
 
     try {
       const product = await firstValueFrom(
-        this.apiClient.get<ProductSearchResultDto>(
+        this.apiClient.get<{ productId: string; productName: string; isBatchTracked: boolean }>(
           ApiController.Products, ProductsOperation.GetByBarcode, { barcodeValue: item.barcodeInput.trim() })
       );
-      await this.selectProduct(item, product);
+      await this.selectProduct(item, { id: product.productId, name: product.productName, isBatchTracked: product.isBatchTracked });
       item.barcodeInput = '';
     } catch {
       this.errorMessage.set(`لم يُعثر على منتج بالباركود "${item.barcodeInput}".`);

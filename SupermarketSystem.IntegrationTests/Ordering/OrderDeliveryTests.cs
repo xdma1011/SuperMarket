@@ -1,3 +1,4 @@
+using SupermarketSystem.Domain.Ordering;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -56,12 +57,12 @@ public sealed class OrderDeliveryTests : IntegrationTestBase
     }
 
     /// <summary>طلب مقبول بـ20 د.أ.</summary>
-    private async Task<Guid> OrderAsync(string phone)
+    private async Task<Guid> OrderAsync(string phone, string? coupon = null)
     {
         var (customer, _) = await OrderingTestDataHelper.CustomerClientAsync(Fixture, phone);
         var id = (await JsonAsync(await customer.PostAsJsonAsync("/api/v1/orders", new
         {
-            branchId = Fixture.TestBranchId, items = new[] { new { productId = _product, productUnitId = _unit, quantity = 2 } }
+            branchId = Fixture.TestBranchId, items = new[] { new { productId = _product, productUnitId = _unit, quantity = 2 } }, couponCode = coupon
         }))).GetProperty("orderId").GetGuid();
         await JsonAsync(await _cashier.PostAsync($"/api/v1/orders/{id}/accept", null));
         return id;
@@ -161,6 +162,68 @@ public sealed class OrderDeliveryTests : IntegrationTestBase
         await JsonAsync(await _cashier.PostAsJsonAsync(repay, new { amount = 2m, remaining = 2m }));
         Assert.Empty((await JsonAsync(await _cashier.GetAsync("/api/v1/orders/driver-shortages"))).EnumerateArray());
         await CloseBalancedAsync(5m);
+    }
+
+    [Fact]
+    public async Task تعديل_الكوبون_وإيقاف_الصنف_والسائق_بالطريق_ما_بيعلّقوا_الطلب()
+    {
+        await SetupAsync();
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            db.Coupons.Add(new Coupon("ROAD10", "خصم الطريق", CouponDiscountType.Percent, 10m, null, 0m,
+                DateTime.UtcNow.AddHours(-1), DateTime.UtcNow.AddDays(7), null, 5, null));
+            await db.SaveChangesAsync();
+        }
+
+        var order = await OrderAsync("0794000021", "ROAD10");
+        Assert.Equal(18m, (await JsonAsync(await DispatchAsync(order, 0m, _driver))).GetProperty("amountDue").GetDecimal());
+
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            await db.Coupons.Where(c => c.Code == "ROAD10").ExecuteUpdateAsync(s => s.SetProperty(c => c.Value, 5m));
+            await db.ProductBranches.IgnoreQueryFilters().Where(p => p.Id == _productBranch).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsAvailableForSale, false));
+        }
+
+        var settled = await JsonAsync(await SettleAsync(order, Cash, 18m, 18m));
+        Assert.Contains(settled.GetProperty("reviewFlags").EnumerateArray(), f => f.GetString()!.Contains("انوقف بيعه"));
+        var invoice = Assert.Single((await StateAsync(order)).Invoices);
+        Assert.Equal((18m, 18m, 2m), (invoice.TotalAmount, invoice.TotalPaidAmount, invoice.DiscountAmountSnapshot));
+    }
+
+    [Fact]
+    public async Task طلب_أكبر_من_أي_دفعة_لحالها_بيتسكّر_والمنتهية_ما_بتنختار()
+    {
+        await SetupAsync();
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var (product, unit) = await TestDataBuilder.CreateActiveProductAsync(db, "صنف دفعات توصيل", isBatchTracked: true);
+            await TestDataBuilder.CreateProductBranchAsync(db, product.Id, Fixture.TestBranchId, 10m);
+            foreach (var (number, days, stock) in new[] { ("OLD", -3, 9m), ("A", 5, 1m), ("B", 30, 1.5m) })
+            {
+                var batch = await TestDataBuilder.CreateBatchAsync(db, product.Id, Fixture.TestBranchId, number, 1m, today.AddDays(days));
+                await TestDataBuilder.SetStockAsync(db, product.Id, Fixture.TestBranchId, stock, batch.Id);
+            }
+            (_product, _unit) = (product.Id, unit.Id);
+        }
+
+        // في دفعة منتهية بتكفي لحالها، وهي بآخر الدور بس أحسن من ما يعلق الطلب.
+        var order = await OrderAsync("0794000022");
+        await JsonAsync(await SettleAsync(order, Cash, 20m, null));
+        Assert.Equal(9.5m, (await StateAsync(order)).Stock);
+
+        // بلا المنتهية: 1 + 1.5 والطلب 2 = من الأكبر، والمجموع مضبوط.
+        using (var scope = CreateScope())
+        {
+            var db = CreateDbContext(scope);
+            await db.Stocks.IgnoreQueryFilters().Where(s => s.ProductId == _product && s.QuantityOnHand > 5m).ExecuteUpdateAsync(s => s.SetProperty(x => x.QuantityOnHand, 0m));
+        }
+        var second = await OrderAsync("0794000023");
+        await JsonAsync(await SettleAsync(second, Cash, 20m, null));
+        Assert.Equal(0.5m, (await StateAsync(second)).Stock);
     }
 
     [Fact]

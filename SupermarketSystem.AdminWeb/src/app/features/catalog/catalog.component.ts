@@ -266,7 +266,7 @@ export class CatalogComponent implements OnInit {
 
     try {
       const [categoriesResult, branchesResult, unitsOfMeasureResult] = await this.lookupsRequest.run(forkJoin([
-        this.apiClient.get<PagedResult<CategoryDto>>(ApiController.ProductCategories, ProductCategoriesOperation.List),
+        allPages<PagedResult<CategoryDto>>(this.apiClient, ApiController.ProductCategories, ProductCategoriesOperation.List),
         allPages<PagedResult<BranchDto>>(this.apiClient, ApiController.Branches, BranchesOperation.List),
         this.apiClient.get<UnitOfMeasureDto[]>(ApiController.UnitsOfMeasure, UnitsOfMeasureOperation.List, undefined, { activeOnly: true })
       ]));

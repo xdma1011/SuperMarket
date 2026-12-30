@@ -218,6 +218,71 @@ public sealed class MoneyAndStockFixesTests : IntegrationTestBase
         Assert.Equal(25m, await OnHandAsync(db, productId, Fixture.TestBranchId));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task جرد_أقدم_بينعتمد_بعد_الأحدث_ما_بيرجّع_اللي_صحّحه_الأحدث(bool newerFindsShortage)
+    {
+        using var scope = await AdminScopeAsync();
+        var db = CreateDbContext(scope);
+        var (productId, _) = await ProductAsync(db, 100m);
+        var older = await StartStocktakeAsync(scope, productId);
+        var newer = await StartStocktakeAsync(scope, productId);
+        // الأحدث لقى نقص 5، أو لقى الرصيد صح والقديم كان غلطان بالعدّ: بالحالتين الأحدث هو الصح.
+        await CountAsync(scope, older, newerFindsShortage ? 100m : 95m);
+        await CountAsync(scope, newer, newerFindsShortage ? 95m : 100m);
+
+        using (var approve1 = await AdminScopeAsync()) await ApproveAsync(approve1, newer);
+        using (var approve2 = await AdminScopeAsync()) await ApproveAsync(approve2, older);
+
+        Assert.Equal(newerFindsShortage ? 95m : 100m, await OnHandAsync(db, productId, Fixture.TestBranchId));
+        Assert.Equal(newerFindsShortage ? 1 : 0, await db.StockMovements.CountAsync(m => m.ProductId == productId
+            && (m.MovementType == MovementType.StocktakeCorrectionIncrease || m.MovementType == MovementType.StocktakeCorrectionDecrease)));
+    }
+
+    [Fact]
+    public async Task اعتماد_جردين_بنفس_اللحظة_بيطبّق_الفرق_مرة_وحدة()
+    {
+        using var scope = await AdminScopeAsync();
+        var db = CreateDbContext(scope);
+        for (var round = 0; round < 5; round++)
+        {
+            var (productId, _) = await ProductAsync(db, 30m);
+            var first = await StartStocktakeAsync(scope, productId);
+            var second = await StartStocktakeAsync(scope, productId);
+            await CountAsync(scope, first, 25m);
+            await CountAsync(scope, second, 25m);
+
+            await Task.WhenAll(new[] { first, second }.Select(async stocktake =>
+            {
+                using var own = await AdminScopeAsync();
+                await ApproveAsync(own, stocktake);
+            }));
+
+            Assert.Equal(25m, await OnHandAsync(db, productId, Fixture.TestBranchId));
+        }
+    }
+
+    [Fact]
+    public async Task إعادة_إرسال_نفس_النقل_بترجّع_نفسه_وما_بتخصم_مرتين()
+    {
+        using var scope = await AdminScopeAsync();
+        var db = CreateDbContext(scope);
+        var (productId, unitId) = await ProductAsync(db, 50m);
+        var destination = await TestDataBuilder.CreateBranchAsync(db, "فرع وجهة الإعادة", "RETRYDST");
+        var command = new CreateStockTransferCommand(Fixture.TestBranchId, destination.Id,
+            new[] { new CreateStockTransferItemDto(productId, unitId, 10m, null) }, Guid.NewGuid());
+
+        var first = await Get<CreateStockTransferHandler>(scope).HandleAsync(command, CancellationToken.None);
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        using var retryScope = await AdminScopeAsync();
+        var retry = await Get<CreateStockTransferHandler>(retryScope).HandleAsync(command, CancellationToken.None);
+
+        Assert.Equal(first.Value, retry.Value);
+        Assert.Equal(command.ClientRequestId, first.Value.StockTransferId);
+        Assert.Equal(40m, await OnHandAsync(db, productId, Fixture.TestBranchId));
+    }
+
     // ===== التلف والضيافة =====
 
     private async Task<(Guid ProductId, Guid UnitId, Guid Early, Guid Late)> BatchProductAsync(AppDbContext db, decimal early, decimal late)

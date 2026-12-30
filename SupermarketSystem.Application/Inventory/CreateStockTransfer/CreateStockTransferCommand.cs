@@ -19,7 +19,9 @@ public sealed record CreateStockTransferItemDto(
 public sealed record CreateStockTransferCommand(
     Guid SourceBranchId,
     Guid DestinationBranchId,
-    IReadOnlyList<CreateStockTransferItemDto> Items);
+    IReadOnlyList<CreateStockTransferItemDto> Items,
+    // مفتاح عدم التكرار = رقم النقل نفسه: إعادة إرسال بعد انقطاع النت بترجّع نفس النقل بدل ما تخصم البضاعة مرتين.
+    Guid? ClientRequestId = null);
 
 public sealed record CreateStockTransferResponse(Guid StockTransferId, string TransferNumber);
 
@@ -112,6 +114,14 @@ public sealed class CreateStockTransferHandler
                 Error.Forbidden("StockTransfer.BranchNotAllowed", "ما بتقدر تنقل بضاعة من فرع غير فرعك."));
         }
 
+        if (command.ClientRequestId is { } requestId
+            && await _context.StockTransfers.IgnoreQueryFilters().AsNoTracking()
+                .Where(t => t.Id == requestId && t.SourceBranchId == command.SourceBranchId).Select(t => t.TransferNumber)
+                .FirstOrDefaultAsync(cancellationToken) is { } savedNumber)
+        {
+            return Result.Success(new CreateStockTransferResponse(requestId, savedNumber));
+        }
+
         var sourceExists = await _context.Branches.AsNoTracking().AnyAsync(b => b.Id == command.SourceBranchId, cancellationToken);
         if (!sourceExists)
         {
@@ -189,7 +199,7 @@ public sealed class CreateStockTransferHandler
         var actorUserId = _currentUser.UserId ?? User.SystemUserId;
         var occurredAtUtc = _dateTimeProvider.UtcNow;
 
-        var transfer = new StockTransfer(command.SourceBranchId, command.DestinationBranchId, invoiceNumber, actorUserId, occurredAtUtc);
+        var transfer = new StockTransfer(command.SourceBranchId, command.DestinationBranchId, invoiceNumber, actorUserId, occurredAtUtc, command.ClientRequestId);
         var newStockMovements = new List<StockMovement>();
 
         // تكلفة البضاعة لحظة خروجها: بتروح معها للفرع الوجهة (دفعة = تكلفة دفعتها، غيرها = متوسط الفرع المصدر).

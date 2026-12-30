@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { delay, of, throwError } from 'rxjs';
 import { ReportsComponent } from './reports.component';
 import { ApiClient } from '../../core/api/api-client.service';
 
@@ -36,6 +36,19 @@ describe('ReportsComponent', () => {
     await fixture.whenStable();
 
     expect(component.selectedBranchId).toBe('b1');
+  });
+
+  it('رابط لتقرير فرع بيستنى الفروع وبيفتح التقرير بدل «حدّد فرع»', async () => {
+    const report = component.standardReports.find(r => r.requiresBranch)!;
+    component.activeReportId.set(report.id);
+    apiClientSpy.get.and.callFake(((controller: string) =>
+      controller === 'branches' ? of({ items: [{ id: 'b1', name: 'الرئيسي' }] }).pipe(delay(5)) : of({ items: [{ x: 1 }], totalCount: 1 })) as unknown as typeof apiClientSpy.get);
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(component.errorMessage()).toBeNull();
+    expect(component.totalCount()).toBe(1);
   });
 
   describe('isSpecial', () => {

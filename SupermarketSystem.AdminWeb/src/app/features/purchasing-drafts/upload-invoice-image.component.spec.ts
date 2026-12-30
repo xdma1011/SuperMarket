@@ -85,6 +85,25 @@ describe('UploadInvoiceImageComponent', () => {
   });
 
   describe('upload', () => {
+    it('الرد ضاع وانرفعت مرة تانية: نفس مفتاح عدم التكرار، وملف تاني مفتاح جديد', async () => {
+      const keyOf = () => (apiClientSpy.post.calls.mostRecent().args[4] as Record<string, string>)['clientRequestId'];
+      const file = new File(['x'], 'inv.jpg', { type: 'image/jpeg', lastModified: 1 });
+      component.selectedBranchId = 'b1';
+      component.selectedFile = file;
+      apiClientSpy.post.and.returnValue(throwError(() => new Error('timeout')));
+      await component.upload();
+      const first = keyOf();
+      await component.upload();
+      expect(first).toBeTruthy();
+      expect(keyOf()).toBe(first);
+
+      apiClientSpy.post.and.returnValue(of({}));
+      await component.upload();
+      component.selectedFile = file;
+      await component.upload();
+      expect(keyOf()).not.toBe(first);
+    });
+
     it('يرفض الرفع بلا فرع أو صورة مختارة', async () => {
       component.selectedBranchId = '';
       component.selectedFile = null;

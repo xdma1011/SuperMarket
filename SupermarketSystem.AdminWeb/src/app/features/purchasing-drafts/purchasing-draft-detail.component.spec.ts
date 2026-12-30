@@ -184,7 +184,7 @@ describe('PurchasingDraftDetailComponent', () => {
 
     it('يطابق المنتج ويمسح حقل الباركود عند النجاح', async () => {
       apiClientSpy.get.and.callFake(((controller: string, operation: string) => {
-        if (operation === 'by-barcode/{barcodeValue}') return of({ id: 'p1', name: 'سكر', isBatchTracked: false });
+        if (operation === 'by-barcode/{barcodeValue}') return of({ productId: 'p1', productName: 'سكر', categoryId: 'c1', categoryName: 'بقالة', isBatchTracked: false });
         return of([{ id: 'u1', unitName: 'كيلو', isBaseUnit: true }]);
       }) as unknown as typeof apiClientSpy.get);
       const i = item();

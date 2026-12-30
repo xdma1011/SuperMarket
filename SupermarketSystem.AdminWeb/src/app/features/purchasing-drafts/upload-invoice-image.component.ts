@@ -1,3 +1,4 @@
+import { StableRequestId } from '../../core/api/stable-request-id';
 import { Component, OnInit, signal, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -47,6 +48,7 @@ export class UploadInvoiceImageComponent implements OnInit {
 
   readonly branches = signal<BranchDto[]>([]);
   readonly paymentMethods = signal<PaymentMethodDto[]>([]);
+  private readonly uploadKey = new StableRequestId();
   readonly uploading = signal(false);
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
@@ -112,7 +114,14 @@ export class UploadInvoiceImageComponent implements OnInit {
       const formData = new FormData();
       formData.append('file', this.selectedFile);
 
-      const queryParams: Record<string, string> = { branchId: this.selectedBranchId };
+      // الرد ممكن يضيع والقراءة الآلية بطيئة: نفس الملف = نفس المفتاح، فالمدفوع للمورد ما بيطلع من الدرج مرتين.
+      const file = this.selectedFile;
+      const queryParams: Record<string, string> = {
+        branchId: this.selectedBranchId,
+        clientRequestId: this.uploadKey.for([
+          this.selectedBranchId, file.name, file.size, file.lastModified, this.paidNow ? this.paidNowAmount : null, this.paidNow ? this.paidNowPaymentMethodId : null
+        ])
+      };
       if (this.paidNow && this.paidNowAmount && this.paidNowPaymentMethodId) {
         queryParams['paidNowAmount'] = String(this.paidNowAmount);
         queryParams['paidNowPaymentMethodId'] = this.paidNowPaymentMethodId;
@@ -122,6 +131,7 @@ export class UploadInvoiceImageComponent implements OnInit {
         this.apiClient.post(ApiController.PurchaseInvoices, PurchaseInvoiceDraftsOperation.CreateFromImage, formData, undefined, queryParams)
       );
 
+      this.uploadKey.done();
       this.successMessage.set(
         this.paidNow
           ? 'تم رفع الفاتورة وقراءتها، وسُجّل المبلغ المدفوع بدرج الكاش فورًا - بانتظار مراجعة الإدارة لاعتماد الفاتورة نفسها.'

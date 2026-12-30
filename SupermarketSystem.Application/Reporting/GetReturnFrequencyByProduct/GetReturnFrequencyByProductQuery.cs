@@ -41,6 +41,11 @@ public sealed class GetReturnFrequencyByProductHandler
                 item => item.ReturnInvoiceId,
                 header => header.Id,
                 (item, header) => new { item, header })
+            // المرتجع بيتسجّل بوحدة البيع: كرتونة 12 + حبتين = 14 حبة، مش 3.
+            .Join(_context.ProductUnits.AsNoTracking(),
+                x => x.item.ProductUnitId,
+                unit => unit.Id,
+                (x, unit) => new { x.item, x.header, unit.ConversionFactorToBase })
             .Where(x => x.header.CreatedAtUtc >= query.FromUtc && x.header.CreatedAtUtc <= query.ToUtc);
 
         if (query.BranchId is { } branchId)
@@ -54,7 +59,7 @@ public sealed class GetReturnFrequencyByProductHandler
             {
                 ProductId = g.Key,
                 ReturnCount = g.Select(x => x.header.Id).Distinct().Count(),
-                TotalQuantityReturned = g.Sum(x => x.item.Quantity),
+                TotalQuantityReturned = g.Sum(x => x.item.Quantity * x.ConversionFactorToBase),
                 TotalValueReturned = g.Sum(x => x.item.LineTotal)
             });
 
